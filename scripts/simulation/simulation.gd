@@ -240,17 +240,9 @@ static func power_cooldown_months(world: WorldState, power_id: String) -> int:
 	return int(ceil(remaining_ticks / 3.0))
 
 
-static func apply_power(world: WorldState, power_id: String, selection: Dictionary) -> Dictionary:
-	if not POWERS.has(power_id):
-		return {"ok": false, "message": "Unknown power."}
-	if str(world.settings.get("mode", "observer")) != "steward":
-		return {"ok": false, "message": "Only the Steward role can use world powers."}
-	var cd: int = power_cooldown_months(world, power_id)
-	if cd > 0:
-		return {"ok": false, "message": "%s is not ready for another %d months." % [str(POWERS[power_id]["name"]), cd]}
-	var pdef: Dictionary = POWERS[power_id]
-	var target_type: String = str(pdef.get("target", "region"))
-	# Resolve selection into region, settlement, and/or civ.
+## Resolves any map selection into the [region, settlement, civilization] a power acts on.
+## Trade routes stand in for their first settlement; wars stand in for the selected side.
+static func _resolve_power_selection(world: WorldState, selection: Dictionary) -> Array:
 	var r: RegionState = null
 	var s: SettlementState = null
 	var civ: CivilizationState = null
@@ -263,6 +255,13 @@ static func apply_power(world: WorldState, power_id: String, selection: Dictiona
 			s = world.settlement(sel_id)
 			if s != null:
 				r = world.region(s.region_id)
+		"route":
+			for rt: TradeRouteState in world.trade_routes:
+				if rt.id == sel_id:
+					s = world.settlement(rt.a_settlement)
+					if s != null:
+						r = world.region(s.region_id)
+					break
 		"civ":
 			civ = world.civ(sel_id)
 		"notable":
@@ -281,15 +280,53 @@ static func apply_power(world: WorldState, power_id: String, selection: Dictiona
 		civ = world.civ(s.civ_id)
 	if civ == null and r != null and r.owner >= 0:
 		civ = world.civ(r.owner)
-	# Validate targets.
-	if target_type == "region" and r == null:
-		return {"ok": false, "message": "Select a land region on the map first, then use Gentle Rains."}
-	if target_type == "region" and not r.land:
-		return {"ok": false, "message": "Choose a land region, not open water."}
-	if target_type == "settlement" and s == null:
-		return {"ok": false, "message": "Select a settlement on the map first, then use %s." % str(pdef["name"])}
-	if target_type == "civ" and (civ == null or not civ.alive):
-		return {"ok": false, "message": "Select a settlement, region, or realm first, then use Spark of Insight."}
+	return [r, s, civ]
+
+
+## Single source of truth for whether a power can target the current selection.
+## The Powers dialog and apply_power both use this function.
+static func power_target_status(world: WorldState, power_id: String, selection: Dictionary) -> Dictionary:
+	if world == null or not POWERS.has(power_id):
+		return {"ok": false, "hint": "Unknown power."}
+	var pdef: Dictionary = POWERS[power_id]
+	var target_type: String = str(pdef.get("target", "region"))
+	var resolved: Array = _resolve_power_selection(world, selection)
+	var r: RegionState = resolved[0]
+	var s: SettlementState = resolved[1]
+	var civ: CivilizationState = resolved[2]
+	if target_type == "region":
+		if r == null:
+			return {"ok": false, "hint": "Select a land district (or a settlement in one) on the map first."}
+		if not r.land:
+			return {"ok": false, "hint": "Choose a land district, not open water."}
+		return {"ok": true, "hint": "The current selection is a valid target."}
+	if target_type == "settlement":
+		if s == null:
+			return {"ok": false, "hint": "Select a settlement (or a district with a settlement) on the map first."}
+		return {"ok": true, "hint": "The current selection is a valid target."}
+	if target_type == "civ":
+		if civ == null or not civ.alive:
+			return {"ok": false, "hint": "Select a realm, one of its settlements, a district it owns, a notable person, a trade route, or a war it fights."}
+		return {"ok": true, "hint": "The current selection is a valid target."}
+	return {"ok": false, "hint": "This power has no valid target type."}
+
+
+static func apply_power(world: WorldState, power_id: String, selection: Dictionary) -> Dictionary:
+	if not POWERS.has(power_id):
+		return {"ok": false, "message": "Unknown power."}
+	if str(world.settings.get("mode", "observer")) != "steward":
+		return {"ok": false, "message": "Only the Steward role can use world powers."}
+	var cd: int = power_cooldown_months(world, power_id)
+	if cd > 0:
+		return {"ok": false, "message": "%s is not ready for another %d months." % [str(POWERS[power_id]["name"]), cd]}
+	var pdef: Dictionary = POWERS[power_id]
+	var status: Dictionary = power_target_status(world, power_id, selection)
+	if not bool(status.get("ok", false)):
+		return {"ok": false, "message": str(status.get("hint", "Select a valid target first."))}
+	var resolved: Array = _resolve_power_selection(world, selection)
+	var r: RegionState = resolved[0]
+	var s: SettlementState = resolved[1]
+	var civ: CivilizationState = resolved[2]
 	var loc_name: String = ""
 	if s != null:
 		loc_name = s.name

@@ -47,10 +47,10 @@ chronicle and have cooldowns measured in months:
 
 | Power | Target | Cooldown | Effect |
 | --- | --- | --- | --- |
-| Gentle Rains | Land district (or a settlement in it) | 24 months | Ends drought, restores soil moisture and soil health. |
-| Bountiful Harvest | Settlement (or a district whose settlement it is) | 48 months | Adds grain, vegetables, and livestock to the granary. |
-| Spark of Insight | Realm (or its settlement, district, notable, or war) | 36 months | Grants 28 research points to the realm's current study. |
-| Aid Caravan | Settlement | 18 months | Sends food, clothing, tools, and building goods. |
+| Gentle Rains | Land district (or a settlement or district with a settlement) | 24 months | Ends a drought if one is active; raises soil health (+0.07) and woodland (+0.015), lifts settlement satisfaction, and gives 4 months of disaster calm. |
+| Bountiful Harvest | Settlement (or a district whose settlement it is) | 48 months | Adds grain, vegetables, and livestock scaled to the population to the granary, and raises soil health (+0.04). |
+| Spark of Insight | Realm (or its settlement, an owned district, a notable, a trade route, or a war it fights) | 36 months | Adds 28 research points to the realm's current focus (choosing a focus first if none is set). |
+| Aid Caravan | Settlement (or a district whose settlement it is) | 18 months | Adds grain, vegetables, clothing, tools, timber, and stone to the settlement and 12 gold to its realm's treasury. |
 
 The Powers window tells you whether each power is ready, recovering, or needs a different
 selection.
@@ -78,6 +78,10 @@ You rule **one realm**; all other realms remain autonomous. Select your capital 
 - Centre: **Pause** / speeds **1×**, **2×**, **3×**, **+ Month**, **+ Year**. Stepping time pauses
   automatic time so you can read the results.
 - Right: **Powers**, **Atlas**, **Save**, **Settings**, **Help**, **Menu**.
+
+Keyboard: `Space` pauses or resumes, `0`–`3` set the speed, `F` fits the map, `T` opens the chronicle, and `Esc` closes an open window; with no window it returns to the world overview, and on the overview it pauses or resumes time.
+
+A trade route selected on the Trade layer counts as its first settlement for powers and inspection; selecting a war counts as the war's attacker for realm powers.
 
 ### Left rail — ten map layers
 
@@ -163,7 +167,7 @@ bottom.
 
 ## 6. Saving and loading
 
-- The game **autosaves once per year** and when you return to the main menu from the pause menu.
+- The game **autosaves once per year**, when you use **Menu → Autosave and Return to Main Menu**, and when you save manually from the game menu.
 - **Save** opens six numbered slots plus the autosave. **Save Here** writes the current world into
   a slot. Overwriting a slot keeps the previous save as a backup.
 - **Load** opens the same list. A slot whose main file is damaged is shown in amber and loads its

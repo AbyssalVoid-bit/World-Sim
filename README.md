@@ -82,7 +82,7 @@ The main scene is `res://scenes/main/Main.tscn`.
 | `0`, `1`, `2`, `3` | Pause, slow, normal, fast speed |
 | `F` | Fit the map to the screen |
 | `T` | Open the chronicle |
-| `Esc` | Close a window, return to the world overview, or open the pause menu |
+| `Esc` | Close an open window; otherwise return to the world overview; otherwise pause or resume time |
 | Top bar | Pause/speeds, + Month, + Year, Powers, Atlas, Save, Settings, Help, Menu |
 | Left rail | Switch between the ten map layers |
 
@@ -97,7 +97,8 @@ The repository ships two headless Godot test entry points:
 # 392 data, simulation, causality, economy, diplomacy, war, save/load checks
 godot --headless --path . --script res://tests/run_tests.gd
 
-# Boots the real Main scene, opens every dialog, switches roles, steps time, saves and loads
+# Boots the real Main scene in an isolated test save folder, opens every dialog, switches roles,
+# steps time, saves and loads, and invokes the Manage action handlers through the inspector
 godot --headless --path . --script res://tests/ui_smoke.gd
 ```
 
@@ -135,7 +136,7 @@ scenes/main/Main.tscn  Entry scene
 scripts/
   core/                GameData loader/validator, RNG streams
   world/               State models and WorldGen (deterministic generation)
-  history/             Chronicle (event records, causal links, compaction) and Explain
+  history/             Chronicle (event records, causal links, compaction)
   civilizations/       Notable person factory
   simulation/          Simulation orchestrator + development, economy, population,
                        environment, technology, politics, diplomacy, conflict,

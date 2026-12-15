@@ -72,6 +72,12 @@ and on desktop.
   scrolling; the settings dialog body collapsed to zero height.
 - New World preview biome chips showed "Ocean" for every land biome.
 - Top-bar date line was clipped in Manage mode.
+- Founding-site titles were clipped mid-word; titles now wrap beside the action button.
+- The Powers dialog and the action code each validated targets separately and could disagree;
+  both now use one `Simulation.power_target_status` function, including trade-route and war
+  selections.
+- The UI smoke test wrote into real player save locations; it now uses an isolated test directory.
+- Unused helper code and a duplicated inspector refresh were removed.
 
 ### Known limitations
 

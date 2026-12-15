@@ -24,7 +24,8 @@ godot --headless --path . --export-release "Web" build/web/index.html
 Results:
 
 - **Simulation/data suite:** `TOTAL: 392 passed, 0 failed` (about 7–9 s on the test machine).
-- **UI smoke:** exit 0, `UI SMOKE DONE errors=0`.
+- **UI smoke:** exit 0, `UI SMOKE DONE errors=0`; isolated test saves; Manage action handlers
+  checked: `tax, focus, build, infra, law:grain_dole, reform:monarchy, gift, found` (8 actions).
 - **Web export:** exit 0; `index.html`, `index.js`, `index.wasm`, `index.pck` written.
 - **Data packs:** all 8 JSON files parse and pass cross-reference validation.
 
@@ -35,7 +36,7 @@ Results:
 | data packs | 14 | Counts, required fields, resource/building/tech/law references |
 | world generation | 154 | Sizes, neighbours, land share, biomes, coastline, rivers, deposits, capitals, rulers, invariants, determinism, divergence |
 | determinism | 6 | Same seed 5 years identical; calendar; settings overrides |
-| long-run invariants and events | 27 | 12 years seed 12345 and 10 years seed 777: invariants, event causal contract, techs, routes, treaties, snapshots, speed, powers, roles, manage mode |
+| long-run invariants and events | 28 | 12 years seed 12345 and 10 years seed 777: invariants, event causal contract, techs, routes, treaties, snapshots, speed, powers, roles, manage mode |
 | production and prices | 8 | Production occurs; food produced; supply/demand price movement; bounds |
 | drought, scarcity, migration | 6 | Drought + empty granaries → lower coverage, food need, satisfaction, stored months; hungry settlement sends migrants to more attractive connected settlements |
 | technology and diffusion | 70 | Tech availability/prerequisites, research accumulation, events, 2+ realms sharing a tech |
@@ -44,8 +45,10 @@ Results:
 | war and peace | 15 | Declaration, causes, 6 months of battles, invariants, event contract, negotiated peace and truce |
 | construction and founding | 21 | Building cost/level/event, infrastructure upgrade, founding site validity, new settlement, ownership, cost, invariants |
 | save/load/recovery/rejection | 34 | Exact round-trip, deterministic continuation, metadata, backup recovery, double corruption, newer version, wrong format, truncated, no temp leftovers, autosave, delete, settings round-trip |
+| UI smoke (separate script) | 0 errors | Main.tscn boots; every menu and in-game modal opens; Steward and Manage worlds start; selection panels render; save/load/delete flow; layers; 8 Manage inspector handlers (tax, research focus, build, infrastructure, law toggle, reform, gift, founding) act on the live world; isolated `user://test_ui_saves` |
 
-Recorded diagnostic lines from the final run:
+Recorded diagnostic lines from the final run (the UI smoke run additionally printed
+`manage actions checked (8): tax, focus, build, infra, law:grain_dole, reform:monarchy, gift, found`):
 
 ```
 seed 12345 small 12y: alive=4 settlements=10 pop=1554 events=67 techs=8 routes=6 wars=0 years_ms=1685
@@ -120,6 +123,22 @@ were explicit Standard worlds.
    founder needs, and refusal reasons are readable.
 8. **Text was too small in the 1008×659 preview.** `UITheme.fs` adds a 1.08 reading-size boost
    on top of the user scale (minimum 9 px). Layouts were re-checked after the change.
+9. **Founding-site names were clipped mid-word** (e.g. "Found at Tropical Rainforest Di…")
+   because the title shared one line with the Found button. `_list_button` now wraps the title
+   beside the button. Re-verified on the final export: names such as "Found at Temperate Forest
+   District 30,8" wrap onto two lines above the full requirement line.
+10. **The UI smoke test wrote into real player save locations.** It now calls
+    `SaveManager.configure_for_tests("user://test_ui_saves")`, cleans that directory before and
+    after, and never touches `user://saves` or `user://settings.json`.
+11. **The Powers dialog duplicated target rules** and could disagree with the action (for
+    example, a selected trade route showed "Select a settlement…" while the action accepted it).
+    Target validation now lives in `Simulation.power_target_status` and is shared by the dialog
+    and `apply_power`; route and war selections resolve the same way in both.
+12. **Documentation and in-game Help drift** corrected: the resource list, spoilage, building
+    categories, international trade rules (a trade agreement is required), foreign migration
+    (destination needs Open Borders), power effects, Esc behaviour (it does not open the pause
+    menu), and the long-run check count. Dead code (unused explain helper, duplicate pause
+    branches, double refresh, unreachable loop branch) was removed.
 
 ## 4. Browser verification log
 
@@ -156,9 +175,11 @@ What was actually seen in the preview browser (after final fixes unless noted):
 - **Manage mode (re-verified on the final export):** created a fresh Standard world as Manage
   (realm Oriuesh); the full top-bar date line fits; the realm panel showed stats, ruler, goals,
   and settlements. Selecting the capital Azesh showed its settlement panel; mouse-wheel scrolling
-  over the cards revealed social classes, granaries and stores, building rows (full cost lines
+  over the cards revealed social classes, granaries and stores,   building rows (full cost lines
   such as "Level 1 · food · 58 gold, 2 timber" with Build/Upgrade buttons, disabled buttons with
   "—" for unavailable buildings), and founding sites with requirements and Found buttons.
+  On the final export, founding-site names now wrap cleanly onto two lines (verified in a new
+  Manage world, Oreth / Branhelm, settlement Kalrulockstead).
   Scrollbar track clicks also scroll. While time runs, the panel refreshes monthly; pause before
   scrolling to read long lists.
 - **Autosave persistence:** after reloading the page, Continue restored the autosaved world.
@@ -167,8 +188,11 @@ What was actually seen in the preview browser (after final fixes unless noted):
 
 - Clicking every Build / Upgrade / Found / law / tax / research / reform / gift / treaty / embargo /
   war / peace / power-use button and confirming the resulting toasts and state changes on screen.
-  These code paths are exercised by the simulation suite and headless UI smoke (modals open,
-  selection panels render), but not each button press in the browser.
+  The underlying inspector handlers for tax, research focus, build, infrastructure, law toggle,
+  reform, gift, and founding are now invoked in the headless UI smoke against the live world (8
+  actions, all passing), and simulation logic for the rest is covered by the 392-check suite. The
+  auditor also upgraded a marketplace and founded a settlement with real browser clicks. Treaty
+  proposals, embargo, war/peace buttons, and power-use buttons were not clicked in the browser.
 - Load modal layout and clicking Load / Restore Backup / Delete in the browser (save flow was
   verified; load/recovery is covered by automated tests and headless UI smoke).
 - Delete confirmation (there is no confirmation dialog; Delete acts immediately and the list

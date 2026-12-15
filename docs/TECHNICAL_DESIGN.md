@@ -5,7 +5,7 @@
 - **Engine:** Godot 4.8 Stable, GDScript, GL Compatibility renderer, 2D.
 - **Viewport:** 1440×900 logical, resizable, `canvas_items` stretch with `expand` aspect.
 - **Entry scene:** `res://scenes/main/Main.tscn` (root `Control` with `scripts/ui/main.gd`).
-- **35 GDScript files, ~13,300 lines**, plus JSON data packs and documentation.
+- **34 GDScript files, ~13,080 lines**, plus JSON data packs and documentation.
 
 ```
 scripts/
@@ -26,7 +26,6 @@ scripts/
     notable_factory.gd    Ruler, governor, courtier creation
   history/
     chronicle.gd          Event creation, cause/consequence linking, compaction, queries
-    explain.gd            Human-readable explanation helpers
   simulation/
     simulation.gd         Orchestrator, powers, snapshots, simulation_years
     environment_sim.gd    Seasons, climate, soil, forest, pollution, anomalies, disasters
@@ -140,7 +139,10 @@ and steps manually via `step_months(n)`, which pauses automatic time.
 
 `Simulation.apply_power(world, power_id, selection)` validates role (must be Steward and mode set
 accordingly), power id, cooldown (from `world.power_cooldowns` against tick count), and selection
-compatibility (world, region, settlement, civ, notable, war, route), applies effects, records a
+compatibility. Target rules live in `Simulation.power_target_status(world, power_id, selection)`,
+which both `apply_power` and the Powers dialog call; `_resolve_power_selection` turns a region,
+settlement, civ, notable, war, or trade route selection into the affected region/settlement/civ.
+`apply_power` then applies effects, records a
 chronicle event with causes and immediate outcome, starts the cooldown, and returns a result
 dictionary `{ok, message, event_id?, …}`. `power_cooldown_months` reports remaining months.
 
@@ -270,10 +272,13 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
   Tests use `SaveManager.configure_for_tests("user://test_saves")` and clean up files before and
   after. World-state hashing canonicalises ints/floats and sorts keys so exact JSON comparisons
   ignore numeric type representation.
-- `tests/ui_smoke.gd`: instantiates `res://scenes/main/Main.tscn`, opens every menu modal, starts
-  Steward and Manage worlds, steps time, exercises selection variants, saves/loads/deletes,
-  returns to the menu, opens all in-game modals, switches layers, and reports errors via exit
-  code.
+- `tests/ui_smoke.gd`: instantiates `res://scenes/main/Main.tscn` using an isolated save
+  directory (`user://test_ui_saves`, configured with `SaveManager.configure_for_tests` and cleaned
+  up afterwards, so player saves are never touched), opens every menu modal, starts Steward and
+  Manage worlds, steps time, exercises selection variants, saves/loads/deletes, returns to the
+  menu, opens all in-game modals, switches layers, invokes the Manage inspector action handlers
+  (tax, research focus, build, infrastructure, law toggle, reform, gift, founding) against the
+  live world, and reports errors via exit code.
 - Developer probes: `tests/balance_probe.gd` accepts `-- seed1,seed2 years` and prints campaign
   diagnostics and invariants; `tests/perf_probe.gd` profiles systems; `tests/smoke_check.gd`
   performs an early generation/simulation sanity check. Not run in CI.

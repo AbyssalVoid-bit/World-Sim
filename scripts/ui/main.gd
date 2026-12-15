@@ -499,10 +499,7 @@ func _input(event: InputEvent) -> void:
 			return
 		if ke.keycode == KEY_ESCAPE:
 			if modal != "":
-				if modal == "pause" or modal == "new_world" or modal == "load":
-					close_modal()
-				else:
-					close_modal()
+				close_modal()
 				get_viewport().set_input_as_handled()
 			elif state == "game":
 				if str(selection.get("type", "world")) != "world":

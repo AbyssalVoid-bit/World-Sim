@@ -149,13 +149,13 @@ func _chip_flow(parent: Control, texts: Array) -> HFlowContainer:
 
 
 func _list_button(parent: Control, title: String, sub: String, on_press: Callable, btn_text: String = "View", variant: String = "secondary", disabled: bool = false, tooltip: String = "") -> Button:
-	# Title and action share one line; the detail line runs the full card width
-	# below them so long costs and reasons wrap instead of being cut off.
+	# Title wraps beside the action button; the detail line runs the full card
+	# width below them so long names, costs, and reasons are never cut off.
 	var h: HBoxContainer = UIKit.hbox(8)
 	parent.add_child(h)
 	var tl: Label = UIKit.label(title, 12, UITheme.text())
 	tl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	tl.clip_text = true
+	tl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	tl.tooltip_text = title
 	tl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	h.add_child(tl)
@@ -230,14 +230,6 @@ func _region_label(r: RegionState) -> String:
 		if s != null:
 			return s.name
 	return "%s District %d,%d" % [r.biome_display(), r.x + 1, r.y + 1]
-
-
-func _point_button(parent: Control, text: String, on_press: Callable, variant: String = "ghost") -> Button:
-	var b: Button = UIKit.small_button(text, variant, 11)
-	b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	b.pressed.connect(on_press)
-	parent.add_child(b)
-	return b
 
 
 func _event_button(parent: Control, e: Dictionary) -> void:
@@ -1083,7 +1075,6 @@ func _after_action(ok: bool, message: String) -> void:
 	if ok:
 		app._validate_selection()
 		app._refresh_ui()
-		refresh()
 	else:
 		refresh()
 

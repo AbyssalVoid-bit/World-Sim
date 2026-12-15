@@ -18,7 +18,7 @@ Design pillars:
 3. **People and institutions.** People are counted in cohorts and classes, have needs, move when
    life is better elsewhere, and follow named rulers and notables whose traits and skills influence
    decisions. Governments, laws, legitimacy, and factions shape what a realm can do.
-4. **Explainable history.** Every event answer the questions *what, where, when, who, why, and
+4. **Explainable history.** Every event answers the questions *what, where, when, who, why, and
    what next*. Causes are stored as text and as links to earlier entries. Later entries link back
    through `followed_by`. Nothing is left as an unexplained number.
 5. **A calm, legible strategy surface.** A hand-drawn-feeling dark interface, serif display type,
@@ -32,14 +32,19 @@ Design pillars:
 | **Steward** | A guardian spirit | Four world powers with cooldowns on valid targets; otherwise read-only | All realms autonomous |
 | **Manage** | Ruler of one realm | Direct buildings, roads, pioneers, taxes, laws, research focus, government reform, and diplomacy for your realm | Your realm is skipped by AI decision loops; other realms stay autonomous |
 
-World powers (Steward): Gentle Rains (land district, 24 months), Bountiful Harvest (settlement,
-48 months), Spark of Insight (realm, 36 months), Aid Caravan (settlement, 18 months). Powers are
-recorded as chronicle events, respect role restrictions, refuse invalid targets, and cool down in
-proportion to their strength. In Manage mode, realm-level actions are available only on your own
+World powers (Steward): Gentle Rains (land target, 24 months), Bountiful Harvest (settlement,
+48 months), Spark of Insight (realm target, 36 months), Aid Caravan (settlement, 18 months).
+Powers are recorded as chronicle events, respect role restrictions, refuse invalid targets (one
+shared validation function in `Simulation` drives both the action and the Powers dialog), and
+cool down in proportion to their strength. Trade routes stand in for their first settlement and
+wars for their selected side. In Manage mode, realm-level actions are available only on your own
 realm's panels; other realms' panels are informational.
 
 There is no "game over". Realms can be eliminated, and your managed realm can be conquered, but
 the world continues and the chronicle remains.
+
+Keyboard controls: `Space` pause/resume, `0`–`3` speed, `F` fit map, `T` chronicle, `Esc` closes
+an open window, otherwise returns to the world overview, otherwise pauses or resumes time.
 
 ## 3. World
 
@@ -55,12 +60,13 @@ the world continues and the chronicle remains.
   market, council hall, well), and stores.
 - **Cultures (8):** each has naming style, values, and starting dispositions that colour names,
   rulers, and AI personality.
-- **Governments (6):** monarchy, republic, city-state, theocracy, oligarchy, and a tribal
-  confederation-style order, each with succession rules, legitimacy/stability/tax/admin modifiers,
-  and AI weights.
-- **Laws (13):** toggleable policies (for example open borders, land reform, public schooling,
-  grain dole, and others) with requirements, costs, and effects on classes, economy, research,
-  stability, and diplomacy.
+- **Governments (6):** Monarchy, Republic, City-State, Theocracy, Oligarchy, and Tribal
+  Confederation, each with succession rules, legitimacy/stability/tax/admin modifiers, and AI
+  weights.
+- **Laws (13):** toggleable policies — Grain Dole, Public Schooling, Public Health, Open Borders,
+  Tariff Walls, Guild Charters, Land Reform, Military Conscription, Toleration Edict, Communal
+  Granaries, Free Cities, Forest Stewardship, and Debt Relief — with requirements (some need a
+  technology), cooldowns, and effects on classes, economy, research, stability, and diplomacy.
 
 ## 4. Simulation systems
 
@@ -82,33 +88,39 @@ Settlements track population in children, adults, and elders, split into seven s
 (farmers, laborers, artisans, merchants, scholars, officials, landowners). Every month needs are
 updated: food, clothing, comfort, employment, prosperity, and more; class satisfaction responds
 differently to each need. Satisfaction drives natural growth, health, and unrest. When food
-coverage or satisfaction falls too low, people migrate to more attractive connected settlements
-(same-realm land or sea corridors, or foreign realms under open-border conditions). The dead are
-recorded; epidemics and hunger kill. Housing caps from buildings set crowding penalties.
+coverage or satisfaction falls too low, people migrate to more attractive connected settlements: within the
+same realm along land or coastal sea corridors, or to a foreign realm that has the **Open
+Borders** law, is not at war or under embargo, lies within ten districts, and is notably more
+attractive (such moves are reduced to about a third and capped per month). The dead are recorded;
+epidemics and hunger kill. Housing caps from buildings set crowding penalties.
 
 ### 4.3 Economy
 
-- **Resources (20):** food (grain, vegetables, fish, meat, livestock, and preserved/other foods),
-  raw materials (timber, stone, clay, iron ore, copper ore, coal, tools, building materials),
-  manufactured goods (metal goods, clothing, pottery, luxury goods, and similar), and abstract
-  services. Each has a base price, category, and spoilage properties.
-- **Buildings (30):** each has a category, levels (up to 3), level scaling, costs in gold and goods,
-  workers, terrain requirements, optional technology requirements, inputs/outputs (recipes), and
-  effects (housing, storage, health, water, education, research, commerce, order, legitimacy,
-  admin, plague resistance). Starting buildings are cheap; advanced ones require materials and
-  technologies. Public works include wells, waterworks, schools, libraries, hospices, markets,
-  roads (infrastructure), council halls, and more.
+- **Resources (20, four categories):** **Food** — grain, vegetables, fruit, livestock, bread;
+  **Raw Materials** — timber, stone, clay, iron ore, copper ore, coal; **Refined Goods** — lumber,
+  flour, iron, copper; **Crafted Goods** — tools, clothing, furniture, building materials, pottery.
+  Each has a base price and category, and food resources add nutrition. Spoilage is applied by
+  category: food loses about 2.2% a month (less with granary reserves) plus 5.5% of any amount
+  above storage capacity; raw materials lose about 0.12% and other goods about 0.3%.
+- **Buildings (30 across six categories):** Housing, Food, Extraction, Industry, Trade & Storage,
+  and Civic. Each has levels (up to 3), per-level scaling and cost multipliers, costs in gold and
+goods, workers, terrain requirements where relevant, optional technology requirements,
+  inputs/outputs (recipes), and effects (housing, storage, health, water, education, research,
+  commerce, order, legitimacy, admin, plague resistance). Starting buildings are cheap; advanced
+  ones require refined materials and technologies. Civic works include wells, waterworks, schools,
+  libraries, hospices, markets, council halls, and more; roads are improved as settlement
+  infrastructure.
 - **Production:** each month every building with staff produces outputs from inputs, scaled by
-  its level, staffing, weather and fertility (for farming, herding, forestry, fishing), technology
-  and law modifiers, and season. Real stocks are added to the settlement inventory.
-- **Consumption and spoilage:** people eat from local stocks (or imported supplies); clothing and
-  comfort goods are consumed. Durable goods spoil very slowly; food spoils at a modest base rate
-  plus overflow above storage capacity.
+  its level, staffing, weather and fertility (for farming, herding, and forestry), technology and
+  law modifiers, and season. Real stocks are added to the settlement inventory.
+- **Consumption and spoilage:** people eat from local food stocks by nutrition value; clothing
+  and comfort goods are consumed too. Food spoils at the rate above; durable goods barely spoil.
 - **Trade:** settlements have target stocks for each good and trade surpluses and deficits with
   reachable partners — first within their own realm along connected land or coastal lanes, then
-  with other realms holding a trade agreement or open borders, up to land range improved by trade
-  capacity. Trades move real goods and gold between settlements; grouped flows become visible
-  **trade routes** with cargo, volume, and value. Embargoes and wars block exchange.
+  with other realms that hold a **trade agreement** with them (trade is blocked by embargoes and
+  war), within land range improved by trade capacity (with a small border bonus) or coastal sea
+  range. Trades move real goods and gold between settlements; grouped flows become visible
+  **trade routes** with cargo, volume, and value.
 - **Prices:** twenty global markets track monthly supply and demand flows plus stock coverage.
   Prices adjust gradually toward a target that reflects demand/supply ratio and stock coverage,
   and gently revert toward base value; a floor and ceiling keep prices bounded.
@@ -182,11 +194,21 @@ are remapped while preserving chains. The UI explains missing links honestly.
 
 ### 4.9 World powers
 
-Steward powers modify state directly with bounds: Gentle Rains ends drought and restores soil/water;
-Harvest adds real food stocks to a settlement; Inspiration adds research points to the realm's
-current focus; Aid adds food, clothing, tools, and building materials. Each use validates role,
-target type, and cooldown, records a linked event, and starts its cooldown. Powers are refused in
-Observer and Manage worlds.
+Steward powers modify state directly with bounds:
+
+- **Gentle Rains** (land target, 24 months) ends an active drought, raises soil health by 0.07 and
+  woodland by 0.015, gives 4 months of disaster calm, and lifts a settlement's satisfaction by
+  0.035.
+- **Bountiful Harvest** (settlement target, 48 months) adds grain (0.16 per person), vegetables
+  (0.07), and livestock (0.025) to stores and raises soil health by 0.04.
+- **Spark of Insight** (realm target, 36 months) adds 28 research points to the realm's current
+  focus, choosing one first if none is set.
+- **Aid Caravan** (settlement target, 18 months) adds grain, vegetables, clothing, tools, timber,
+  and stone, plus 12 gold to the realm's treasury.
+
+Each use validates role, target type, and cooldown through the same functions that render the
+Powers dialog, records a linked event, and starts its cooldown. Powers are refused in Observer
+and Manage worlds.
 
 ## 5. Map layers and interface
 

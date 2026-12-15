@@ -547,8 +547,6 @@ static func _consume_settlement(world: WorldState, s: SettlementState) -> void:
 		provided += eat * nutr
 		s.last_consumption[fid] = float(s.last_consumption.get(fid, 0.0)) + eat
 		world.market_demand[fid] = float(world.market_demand.get(fid, 0.0)) + eat
-		if fid == "flour":
-			pass
 	s.food_nutrition_provided = provided
 	s.last_food_ratio = clampf(provided / maxf(need_nutrition, 0.001), 0.0, 1.0)
 	if provided < need_nutrition:

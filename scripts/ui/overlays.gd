@@ -954,7 +954,7 @@ func _build_help() -> void:
 	var v: VBoxContainer = shell["v"]
 	var body: VBoxContainer = _scroll_body(v)
 	_help_block(body, "The idea", "WORLDSEED simulates a living world from the ground up. Every settlement grows food, makes goods, trades real stock, sets prices from supply and demand, collects taxes, and raises buildings. People are born, move, sicken, recover, and die. Rulers age and are replaced. Ideas spread. Treaties, embargoes, and wars grow out of material interests and old grudges. Your world is generated from a seed, and the same seed and options always produce the same world.")
-	_help_block(body, "Your role", "Observer — you watch. No actions are needed; the world runs on its own.\n\nSteward — you cannot edit realms, but you can use four world powers from the Powers window. Select a land district, settlement, realm, or war on the map first, then choose a power. Each power has a cooldown of several months.\n\nManage — you govern one realm. Open one of your settlements to build or upgrade buildings, improve roads, or send pioneers to found a new settlement. In your realm's panel you can set taxes, raise or lower spending priorities through laws, choose research, and reform the government. In diplomacy you can send gifts, propose treaties, impose embargoes, or declare war. Other realms remain fully autonomous.")
+	_help_block(body, "Your role", "Observer — you watch. No actions are needed; the world runs on its own.\n\nSteward — you cannot edit realms, but you can use four world powers from the Powers window. Select a land district, settlement, realm, or war on the map first, then choose a power. Each power has a cooldown of several months.\n\nManage — you govern one realm. Open one of your settlements to build or upgrade buildings, improve roads, or send pioneers to found a new settlement. In your realm's panel you can set taxes, toggle laws when their requirements and cooldown allow, choose a research focus, and reform the government. In diplomacy you can send gifts, propose treaties, impose embargoes, or declare war. Other realms remain fully autonomous.")
 	_help_block(body, "Map controls", "Click or drag: click a settlement marker to inspect it, or click open land for its district.\nDrag: pan the map.\nScroll wheel: zoom around the pointer.\nKeys: Space pauses or resumes; 0, 1, 2, 3 set the speed; F fits the map; T opens the chronicle; Esc closes a window or returns to the world overview.\n\nThe left rail switches between ten map layers: Terrain, Political, Population, Climate, Resources, Economy, Infrastructure, Trade, Culture, and Environment. Hover any district for a layer-aware tooltip.")
 	_help_block(body, "Reading an inspector", "Settlement panels show real numbers: population, satisfaction, food coverage and months stored, housing use, workforce, trade, services, class contentment, stores, buildings, and local history. Bars are coloured green, amber, or red by how healthy the value is. Charts are built from yearly snapshots, not decorative curves.\n\nRealm panels list the ruler, goals, recent decisions, settlements, notables, active wars, laws, technology, and diplomacy. Each foreign realm shows its relations score and the exact reasons behind it.")
 	_help_block(body, "Why events happen", "The chronicle records what happened, where, when, who was involved, why it happened (causes), what followed at once (immediate effects), and which later entries it led to. Open the Timeline or click a ticker headline. Select any entry to read its causes and jump to linked earlier or later entries. If a cause or consequence was never recorded, the interface says so rather than inventing one.")
@@ -1024,49 +1024,6 @@ func _owner_text(r: RegionState, world: WorldState) -> String:
 	return "unclaimed"
 
 
-func _power_target_ok(target: String) -> bool:
-	if app == null or app.world == null:
-		return false
-	var sel: Dictionary = app.selection
-	var t: String = str(sel.get("type", "world"))
-	if target == "region":
-		if t == "region":
-			var r: RegionState = app.world.region(int(sel.get("id", -1)))
-			return r != null and r.land
-		if t == "settlement":
-			var s: SettlementState = app.world.settlement(int(sel.get("id", -1)))
-			if s == null:
-				return false
-			var r2: RegionState = app.world.region(s.region_id)
-			return r2 != null and r2.land
-		return false
-	if target == "settlement":
-		if t == "settlement":
-			return app.world.settlement(int(sel.get("id", -1))) != null
-		if t == "region":
-			var r3: RegionState = app.world.region(int(sel.get("id", -1)))
-			return r3 != null and r3.settlement_id >= 0
-		return false
-	if target == "civ":
-		match t:
-			"civ":
-				var c: CivilizationState = app.world.civ(int(sel.get("id", -1)))
-				return c != null and c.alive
-			"settlement":
-				var s2: SettlementState = app.world.settlement(int(sel.get("id", -1)))
-				return s2 != null
-			"region":
-				var r4: RegionState = app.world.region(int(sel.get("id", -1)))
-				return r4 != null and r4.owner >= 0
-			"notable":
-				return app.find_notable(sel) != null
-			"war":
-				return true
-			"route":
-				return true
-	return false
-
-
 func _build_powers() -> void:
 	var world: WorldState = app.world
 	var is_steward: bool = app.is_steward()
@@ -1086,13 +1043,13 @@ func _build_powers() -> void:
 		warn.add_child(UIKit.wrapped(wtxt, 12, UITheme.warn()))
 		v.add_child(warn)
 	var body: VBoxContainer = _scroll_body(v)
-	var hints: Dictionary = {"region": "Select a land district on the map first.", "settlement": "Select a settlement (or a district with a settlement) on the map first.", "civ": "Select a realm, one of its settlements, a district it owns, a notable person, or a war it fights."}
 	var order: Array[String] = ["rain", "harvest", "inspiration", "aid"]
 	for pid: String in order:
 		var pdef: Dictionary = Simulation.POWERS.get(pid, {})
 		var target: String = str(pdef.get("target", "region"))
 		var cd: int = Simulation.power_cooldown_months(world, pid)
-		var target_ok: bool = _power_target_ok(target) and is_steward
+		var target_status: Dictionary = Simulation.power_target_status(world, pid, app.selection)
+		var target_ok: bool = bool(target_status.get("ok", false)) and is_steward
 		var ready: bool = cd <= 0 and is_steward
 		var card: PanelContainer = UIKit.card(14, 12)
 		var col: VBoxContainer = UIKit.vbox(6)
@@ -1122,7 +1079,7 @@ func _build_powers() -> void:
 		elif target_ok:
 			hint_text = "The current selection is a valid target."
 		else:
-			hint_text = str(hints.get(target, ""))
+			hint_text = str(target_status.get("hint", ""))
 		var hint_l: Label = UIKit.wrapped(hint_text, 11, UITheme.good() if (target_ok and cd <= 0 and is_steward) else UITheme.faint())
 		hint_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(hint_l)
