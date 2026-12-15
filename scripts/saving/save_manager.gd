@@ -174,12 +174,13 @@ static func load_slot(key: String, allow_backup: bool = true) -> Dictionary:
 		return {"ok": false, "message": "The save data is incomplete.", "world": null}
 	if world.settlements.is_empty():
 		return {"ok": false, "message": "The save has no living settlements.", "world": null}
-	# Rebuild lists and modifiers that are derived rather than trusted from disk.
-	# Saved service values and stocks are trusted as-is so that a loaded game
-	# continues along exactly the same timeline as the world that was saved.
+	# Rebuild settlement ownership lists, but trust saved service values, stocks,
+	# and modifiers as-is so a loaded game continues along the exact same
+	# timeline. Older saves that lack persisted modifiers get them refreshed.
 	world.rebuild_civ_settlement_lists()
 	for c: CivilizationState in world.civs:
-		Effects.refresh(c)
+		if c.modifiers.is_empty():
+			Effects.refresh(c)
 	world._trade_partners_sig = ""
 	world._reach_cache.clear()
 	return {"ok": true, "world": world, "recovered": used_backup,

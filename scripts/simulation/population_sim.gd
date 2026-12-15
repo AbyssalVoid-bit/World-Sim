@@ -139,20 +139,25 @@ static func _demography_month(world: WorldState, civ: CivilizationState, s: Sett
 	var prosperity: float = float(needs.get("prosperity", 0.5))
 	var community: float = float(needs.get("community", 0.5))
 	var at_war: bool = _civ_at_war(world, civ.id)
-	# Births respond to food, housing, health, and hope.
+	# Births respond to food, housing, health, and hope. Fertility drops steeply
+	# when food is short, so populations settle near what their land can feed
+	# instead of growing into permanent famine.
+	var crowd_pressure: float = clampf((s.population / maxf(s.housing_cap, 1.0) - 0.95) / 0.5, 0.0, 1.0)
 	var fertility: float = 0.42 + 0.62 * food + 0.24 * housing + 0.22 * health + 0.2 * (s.satisfaction - 0.5) + 0.1 * prosperity + 0.08 * community
+	fertility *= clampf((food - 0.68) / 0.32, 0.2, 1.0)
+	fertility *= (1.0 - 0.35 * crowd_pressure)
 	if at_war:
 		fertility -= 0.15
 	if s.epidemic_months > 0:
 		fertility -= 0.25 * s.epidemic_severity
 	fertility = clampf(fertility, 0.22, 1.65)
-	var births: float = adults * 0.0086 * fertility
+	var births: float = adults * 0.0055 * fertility
 	# Mortality rises with hunger, bad water, epidemic, crowding, and war.
 	var hunger: float = maxf(0.0, 1.0 - food)
-	var mortality: float = 1.0 + hunger * 1.35 + maxf(0.0, 0.55 - food) * 2.2
+	var mortality: float = 1.0 + hunger * 4.0 + maxf(0.0, 0.55 - food) * 2.2
 	mortality += maxf(0.0, 0.85 - float(needs.get("water", 0.7))) * 0.5
 	mortality += maxf(0.0, 0.5 - health) * 0.65
-	mortality += clampf((s.housing_cap * 0.85 - s.population) / maxf(s.housing_cap, 1.0), 0.0, 1.0) * 0.35
+	mortality += crowd_pressure * 0.45
 	if s.epidemic_months > 0:
 		mortality += 0.8 + 1.5 * s.epidemic_severity
 	if at_war:
@@ -170,6 +175,7 @@ static func _demography_month(world: WorldState, civ: CivilizationState, s: Sett
 	s.cohorts["adults"] = adults
 	s.cohorts["elders"] = elders
 	s.population = maxf(0.0, children + adults + elders)
+	s.tier = s.tier_for_population(s.population)
 	# Keep class shares consistent even if population collapses quickly.
 	if s.population > 1.0:
 		s.classes = _normalized_classes(s.classes)

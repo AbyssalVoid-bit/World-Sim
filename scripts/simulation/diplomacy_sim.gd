@@ -9,15 +9,164 @@ const ALLIANCE_THRESHOLD: float = 60.0
 const UNION_THRESHOLD: float = 82.0
 const TREATY_KINDS: Array[String] = ["trade", "non_aggression", "alliance"]
 const TREATY_NAMES: Dictionary = {"trade": "Trade Agreement", "non_aggression": "Non-Aggression Pact", "alliance": "Alliance"}
+# Pacts are not eternal: non-aggression and alliance terms expire, can be
+# renounced when relations sour, and need a cooling-off gap before renewal.
+const NAP_TERM_MONTHS: int = 432
+const ALLIANCE_TERM_MONTHS: int = 720
+const NAP_RENEW_GAP_MONTHS: int = 96
+const ALLIANCE_RENEW_GAP_MONTHS: int = 144
+const NAP_BREAK_RELATION: float = 18.0
+const ALLIANCE_BREAK_RELATION: float = 36.0
+const INCIDENT_BASE_CHANCE: float = 0.010
+
+
+static func _pact_expiry_key(kind: String, other_id: int) -> String:
+	return "pact_%s_%d" % [kind, other_id]
+
+
+static func _pact_renew_key(kind: String, other_id: int) -> String:
+	return "renew_%s_%d" % [kind, other_id]
+
+
+static func _pact_term(kind: String) -> float:
+	if kind == "alliance":
+		return float(ALLIANCE_TERM_MONTHS)
+	return float(NAP_TERM_MONTHS)
+
+
+static func _pact_gap(kind: String) -> float:
+	if kind == "alliance":
+		return float(ALLIANCE_RENEW_GAP_MONTHS)
+	return float(NAP_RENEW_GAP_MONTHS)
+
+
+static func _set_pact_term(a: CivilizationState, b: CivilizationState, kind: String, world: WorldState) -> void:
+	var until: float = float(world.tick_count) + _pact_term(kind)
+	a.law_cooldowns[_pact_expiry_key(kind, b.id)] = until
+	b.law_cooldowns[_pact_expiry_key(kind, a.id)] = until
+
+
+static func recent_shared_event_id(world: WorldState, a_id: int, b_id: int, types: Array = []) -> int:
+	var count: int = world.events.size()
+	var lowest: int = maxi(0, count - 400)
+	for idx: int in range(count - 1, lowest - 1, -1):
+		var ev: Dictionary = world.events[idx]
+		if not types.is_empty() and not types.has(str(ev.get("type", ""))):
+			continue
+		var civs: Array = ev.get("civ_ids", [])
+		if civs.has(a_id) and civs.has(b_id):
+			return int(ev.get("id", 0))
+	return 0
+
+
+static func _renounce_pact(world: WorldState, civ: CivilizationState, other: CivilizationState, kind: String, reason: String, lapsed: bool = false) -> void:
+	if not civ.alive or not other.alive:
+		return
+	if not civ.treaty_with(other.id, kind):
+		return
+	civ.treaties[str(other.id)][kind] = false
+	other.treaties[str(civ.id)][kind] = false
+	var gap_until: float = float(world.tick_count) + _pact_gap(kind)
+	civ.law_cooldowns[_pact_renew_key(kind, other.id)] = gap_until
+	other.law_cooldowns[_pact_renew_key(kind, civ.id)] = gap_until
+	var hit: float = 6.0 if lapsed else 10.0
+	civ.goodwill[str(other.id)] = clampf(float(civ.goodwill.get(str(other.id), 0.0)) - hit, -30.0, 30.0)
+	other.goodwill[str(civ.id)] = clampf(float(other.goodwill.get(str(civ.id), 0.0)) - hit, -30.0, 30.0)
+	update_relation(world, civ, other, false)
+	update_relation(world, other, civ, false)
+	var title: String = ""
+	if lapsed:
+		if kind == "alliance":
+			title = "%s and %s let their alliance lapse" % [civ.name, other.name]
+		else:
+			title = "%s and %s let their non-aggression pact lapse" % [civ.name, other.name]
+	else:
+		if kind == "alliance":
+			title = "%s and %s dissolve their alliance" % [civ.name, other.name]
+		else:
+			title = "%s tears up its non-aggression pact with %s" % [civ.name, other.name]
+	var cause_ids: Array[int] = []
+	var recent: int = recent_shared_event_id(world, civ.id, other.id, ["diplomacy", "war", "politics"])
+	if recent > 0:
+		cause_ids.append(recent)
+	world.record_event("diplomacy", title,
+		"%s %s" % [reason, "The agreement has run its term and both courts decline to renew it at once." if lapsed else "Envoys return home and the pledge is struck from the treaty rolls."], 2, {
+			"civ_ids": [civ.id, other.id], "causes": [reason], "cause_ids": cause_ids,
+			"immediate": "%s and %s are no longer bound by %s." % [civ.name, other.name, str(TREATY_NAMES.get(kind, kind)).to_lower()],
+			"location": "%s & %s" % [civ.name, other.name], "icon": "scroll"
+		})
+
+
+static func _check_pact_lifecycle(world: WorldState, civ: CivilizationState, other: CivilizationState) -> bool:
+	# Returns true when a pact was ended this quarter.
+	var changed: bool = false
+	for kind: String in ["alliance", "non_aggression"]:
+		if not civ.treaty_with(other.id, kind):
+			continue
+		var expiry_key: String = _pact_expiry_key(kind, other.id)
+		if not civ.law_cooldowns.has(expiry_key) and not other.law_cooldowns.has(_pact_expiry_key(kind, civ.id)):
+			# Treaties carried over from older saves receive a full fresh term.
+			_set_pact_term(civ, other, kind, world)
+			continue
+		var until: float = float(civ.law_cooldowns.get(expiry_key, other.law_cooldowns.get(_pact_expiry_key(kind, civ.id), 0.0)))
+		if until <= float(world.tick_count):
+			_renounce_pact(world, civ, other, kind, "The %s reached the end of its term." % str(TREATY_NAMES.get(kind, kind)).to_lower(), true)
+			changed = true
+			continue
+		var rel: float = mutual_relation(civ, other)
+		var floor: float = ALLIANCE_BREAK_RELATION if kind == "alliance" else NAP_BREAK_RELATION
+		if rel < floor:
+			_renounce_pact(world, civ, other, kind, "Relations between %s and %s have fallen to %d." % [civ.name, other.name, int(round(rel))])
+			changed = true
+	return changed
+
+
+static func _pair_key(a: int, b: int) -> String:
+	return "%d:%d" % [mini(a, b), maxi(a, b)]
+
+
+static func _monthly_context(world: WorldState) -> Dictionary:
+	# One pass per month builds the trade, war, and border tables every pair needs,
+	# instead of scanning all routes, wars, and regions for each ordered pair.
+	var trade_by_pair: Dictionary = {}
+	for rt: TradeRouteState in world.trade_routes:
+		if not rt.active or rt.a_civ == rt.b_civ:
+			continue
+		var tk: String = _pair_key(rt.a_civ, rt.b_civ)
+		trade_by_pair[tk] = float(trade_by_pair.get(tk, 0.0)) + rt.value
+	var wars: Dictionary = {}
+	for w: WarState in world.wars:
+		if w.active:
+			wars[_pair_key(w.attacker, w.defender)] = true
+	var borders: Dictionary = {}
+	for r: RegionState in world.regions:
+		if not r.land or r.owner < 0:
+			continue
+		var seen_other: Dictionary = {}
+		for nid: int in r.neighbors:
+			var n: RegionState = world.region(nid)
+			if n != null and n.land and n.owner >= 0 and n.owner != r.owner:
+				seen_other[n.owner] = true
+		for other_owner: Variant in seen_other:
+			var bk: String = "%d:%d" % [r.owner, int(other_owner)]
+			borders[bk] = int(borders.get(bk, 0)) + 1
+	return {"trade": trade_by_pair, "wars": wars, "borders": borders}
+
+
+static func _ctx_at_war(world: WorldState, ctx: Dictionary, a: int, b: int) -> bool:
+	if ctx.has("wars"):
+		return bool((ctx["wars"] as Dictionary).get(_pair_key(a, b), false))
+	return world.at_war(a, b)
 
 
 static func simulate_month(world: WorldState) -> void:
 	var alive: Array[CivilizationState] = world.alive_civs()
+	var ctx: Dictionary = _monthly_context(world)
 	for i: int in range(alive.size()):
 		for j: int in range(alive.size()):
 			if i == j:
 				continue
-			update_relation(world, alive[i], alive[j], false)
+			update_relation(world, alive[i], alive[j], false, ctx)
 	# Goodwill from gifts and envoys decays very slowly.
 	if world.tick_count % 24 == 0:
 		for c: CivilizationState in alive:
@@ -25,7 +174,7 @@ static func simulate_month(world: WorldState) -> void:
 				c.goodwill[k] = float(c.goodwill[k]) * 0.92
 
 
-static func update_relation(world: WorldState, civ: CivilizationState, other: CivilizationState, initial: bool = false) -> void:
+static func update_relation(world: WorldState, civ: CivilizationState, other: CivilizationState, initial: bool = false, ctx: Dictionary = {}) -> void:
 	if civ == null or other == null or civ.id == other.id:
 		return
 	var key: String = str(other.id)
@@ -48,7 +197,7 @@ static func update_relation(world: WorldState, civ: CivilizationState, other: Ci
 	if civ.treaty_with(other.id, "alliance"):
 		target += 18.0
 		reasons.append("Alliance (+18)")
-	if world.at_war(civ.id, other.id):
+	if _ctx_at_war(world, ctx, civ.id, other.id):
 		target -= 85.0
 		reasons.append("At war (−85)")
 	elif float(civ.truces.get(key, 0.0)) > float(world.year):
@@ -56,11 +205,14 @@ static func update_relation(world: WorldState, civ: CivilizationState, other: Ci
 		reasons.append("Truce still holds (+4)")
 	# Trade interdependence (actual monthly flows).
 	var trade_value: float = 0.0
-	for rt: TradeRouteState in world.trade_routes:
-		if not rt.active:
-			continue
-		if ((rt.a_civ == civ.id and rt.b_civ == other.id) or (rt.a_civ == other.id and rt.b_civ == civ.id)):
-			trade_value += rt.value
+	if ctx.has("trade"):
+		trade_value = float((ctx["trade"] as Dictionary).get(_pair_key(civ.id, other.id), 0.0))
+	else:
+		for rt: TradeRouteState in world.trade_routes:
+			if not rt.active:
+				continue
+			if ((rt.a_civ == civ.id and rt.b_civ == other.id) or (rt.a_civ == other.id and rt.b_civ == civ.id)):
+				trade_value += rt.value
 	if trade_value > 0.5:
 		var bonus: float = clampf(sqrt(trade_value) * 1.4, 1.0, 18.0)
 		target += bonus
@@ -69,12 +221,16 @@ static func update_relation(world: WorldState, civ: CivilizationState, other: Ci
 	for c: CivilizationState in world.civs:
 		if not c.alive or c.id == civ.id or c.id == other.id:
 			continue
-		if world.at_war(c.id, civ.id) and world.at_war(c.id, other.id):
+		if _ctx_at_war(world, ctx, c.id, civ.id) and _ctx_at_war(world, ctx, c.id, other.id):
 			target += 6.0
 			reasons.append("Shared enemy: %s (+6)" % c.name)
 			break
 	# Border friction and threat
-	var border_regions: int = world.shared_border_regions(civ.id, other.id).size()
+	var border_regions: int = 0
+	if ctx.has("borders"):
+		border_regions = int((ctx["borders"] as Dictionary).get("%d:%d" % [civ.id, other.id], 0))
+	else:
+		border_regions = world.shared_border_regions(civ.id, other.id).size()
 	if border_regions > 0:
 		var friction: float = clampf(float(border_regions) * 0.8, 1.0, 9.0)
 		target -= friction
@@ -204,6 +360,8 @@ static func propose_treaty(world: WorldState, from_civ: CivilizationState, to_ci
 	to_civ.treaties[str(from_civ.id)] = _treaty_dict(to_civ.treaties.get(str(from_civ.id), {}))
 	from_civ.treaties[str(to_civ.id)][kind] = true
 	to_civ.treaties[str(from_civ.id)][kind] = true
+	if kind != "trade":
+		_set_pact_term(from_civ, to_civ, kind, world)
 	_sign_event(world, from_civ, to_civ, kind, player)
 	update_relation(world, from_civ, to_civ, false)
 	update_relation(world, to_civ, from_civ, false)
@@ -441,15 +599,47 @@ static func quarterly_ai(world: WorldState, civ: CivilizationState) -> void:
 			continue
 		if world.at_war(civ.id, other.id):
 			continue
+		if _check_pact_lifecycle(world, civ, other):
+			continue
 		var rel: float = mutual_relation(civ, other)
+		# Occasional border and court quarrels keep a long peace from freezing.
+		# Only one side of each pair rolls so incidents are not doubled.
+		if civ.id < other.id and world.border_contact(civ.id, other.id):
+			var incident_chance: float = INCIDENT_BASE_CHANCE * (0.7 + 0.3 * float(world.settings.get("volatility", 1.0)))
+			if rel > 70.0:
+				incident_chance *= 0.55
+			if rng.randf() < incident_chance:
+				var hurt: float = rng.randf_range(9.0, 17.0)
+				var incident_kinds: Array[String] = ["A border dispute", "A tariff quarrel", "An insult at court", "A river-usage quarrel", "A succession quarrel"]
+				var incident_name: String = incident_kinds[rng.randi_range(0, incident_kinds.size() - 1)]
+				civ.goodwill[str(other.id)] = clampf(float(civ.goodwill.get(str(other.id), 0.0)) - hurt, -30.0, 30.0)
+				other.goodwill[str(civ.id)] = clampf(float(other.goodwill.get(str(civ.id), 0.0)) - hurt, -30.0, 30.0)
+				update_relation(world, civ, other, false)
+				update_relation(world, other, civ, false)
+				var incident_causes: Array[int] = []
+				var old_grievance: int = recent_shared_event_id(world, civ.id, other.id, ["diplomacy"])
+				if old_grievance > 0:
+					incident_causes.append(old_grievance)
+				world.record_event("diplomacy", "%s strains %s and %s" % [incident_name, civ.name, other.name],
+					"%s has chilled relations between %s and %s. Goodwill fell on both sides." % [incident_name, civ.name, other.name], 2, {
+						"civ_ids": [civ.id, other.id], "causes": ["%s worsened the mood between the two courts." % incident_name],
+						"cause_ids": incident_causes,
+						"immediate": "Relations cool by about %d points; treaties may come under strain." % int(round(hurt)),
+						"location": "%s & %s" % [civ.name, other.name], "icon": "quill"
+					})
+				continue
 		# Quiet envoys and gifts are used to open the way to a first trade pact.
-		if rel > -12.0 and rel < 22.0 and not civ.treaty_with(other.id, "trade") and civ.treasury > 70.0:
+		# Envoys and gifts open the way to pacts, and offer a road back from rivalry.
+		if rel > -55.0 and rel < 22.0 and not civ.treaty_with(other.id, "trade") and civ.treasury > 70.0:
 			var key: String = "gift_%d" % other.id
 			if float(civ.law_cooldowns.get(key, 0.0)) <= float(world.tick_count):
-				if rng.randf() < 0.14 + float(civ.personality.get("diplomatic", 0.5)) * 0.22 + Effects.ai_bias(civ, "diplomacy") * 0.18:
+				var gift_chance: float = 0.12 + float(civ.personality.get("diplomatic", 0.5)) * 0.22 + Effects.ai_bias(civ, "diplomacy") * 0.18
+				if rel < 0.0:
+					gift_chance *= 0.75
+				if rng.randf() < gift_chance:
 					send_gift(world, civ, other, false, false, 72)
 					continue
-		if civ.embargoes.has(other.id) and rel > -20.0 and rng.randf() < 0.25:
+		if civ.embargoes.has(other.id) and rel > -55.0 and rng.randf() < 0.22:
 			set_embargo(world, civ, other.id, false, false)
 			continue
 		# Treaties
@@ -457,11 +647,11 @@ static func quarterly_ai(world: WorldState, civ: CivilizationState) -> void:
 			if rng.randf() < 0.4 + float(civ.personality.get("diplomatic", 0.5)) * 0.25:
 				propose_treaty(world, civ, other, "trade", false)
 				continue
-		if not civ.treaty_with(other.id, "non_aggression") and rel >= NAP_THRESHOLD and (world.border_contact(civ.id, other.id) or ConflictSim.civ_at_war(world, civ.id)):
+		if not civ.treaty_with(other.id, "non_aggression") and rel >= NAP_THRESHOLD and (world.border_contact(civ.id, other.id) or ConflictSim.civ_at_war(world, civ.id)) and float(civ.law_cooldowns.get(_pact_renew_key("non_aggression", other.id), 0.0)) <= float(world.tick_count):
 			if rng.randf() < 0.16 + Effects.ai_bias(civ, "defense") * 0.2 - float(civ.personality.get("risk", 0.5)) * 0.14:
 				propose_treaty(world, civ, other, "non_aggression", false)
 				continue
-		if not civ.treaty_with(other.id, "alliance") and rel >= ALLIANCE_THRESHOLD:
+		if not civ.treaty_with(other.id, "alliance") and rel >= ALLIANCE_THRESHOLD and float(civ.law_cooldowns.get(_pact_renew_key("alliance", other.id), 0.0)) <= float(world.tick_count):
 			var threat: bool = ConflictSim.civ_at_war(world, civ.id) or ConflictSim.civ_at_war(world, other.id)
 			if threat or rng.randf() < 0.1 + float(civ.personality.get("diplomatic", 0.5)) * 0.14:
 				propose_treaty(world, civ, other, "alliance", false)

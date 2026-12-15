@@ -43,6 +43,10 @@ var _rngs: Dictionary = {}
 var _trade_partners: Dictionary = {}
 var _trade_partners_sig: String = ""
 var _reach_cache: Dictionary = {}
+var _border_cache: Dictionary = {}
+# Non-serialized lookup caches. Rebuilt lazily when the underlying lists change.
+var _settlement_index: Dictionary = {}
+var _land_neighbors_cache: Dictionary = {}
 
 const MONTH_NAMES: Array[String] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
 const SEASON_NAMES: Array[String] = ["Winter", "Winter", "Spring", "Spring", "Spring", "Summer", "Summer", "Summer", "Autumn", "Autumn", "Autumn", "Winter"]
@@ -78,9 +82,21 @@ func region_at(x: int, y: int) -> RegionState:
 	return regions[y * width + x]
 
 
+func _rebuild_settlement_index() -> void:
+	_settlement_index.clear()
+	for s: SettlementState in settlements:
+		_settlement_index[s.id] = s
+
+
 func settlement(sid: int) -> SettlementState:
+	if _settlement_index.size() != settlements.size():
+		_rebuild_settlement_index()
+	var hit: Variant = _settlement_index.get(sid)
+	if hit != null and (hit as SettlementState).id == sid:
+		return hit
 	for s: SettlementState in settlements:
 		if s.id == sid:
+			_rebuild_settlement_index()
 			return s
 	return null
 
@@ -116,14 +132,16 @@ func region_count(cid: int) -> int:
 
 
 func land_neighbors(rid: int) -> Array[int]:
+	if _land_neighbors_cache.has(rid):
+		return _land_neighbors_cache[rid]
 	var out: Array[int] = []
 	var r: RegionState = region(rid)
-	if r == null:
-		return out
-	for nid: int in r.neighbors:
-		var n: RegionState = region(nid)
-		if n != null and n.land:
-			out.append(nid)
+	if r != null:
+		for nid: int in r.neighbors:
+			var n: RegionState = region(nid)
+			if n != null and n.land:
+				out.append(nid)
+	_land_neighbors_cache[rid] = out
 	return out
 
 
@@ -206,14 +224,24 @@ func active_wars() -> Array[WarState]:
 
 
 func border_contact(a: int, b: int) -> bool:
+	if a == b or a < 0 or b < 0:
+		return false
+	var key: int = mini(a, b) * 1000 + maxi(a, b)
+	if _border_cache.has(key):
+		return bool(_border_cache[key])
+	var found: bool = false
 	for r: RegionState in regions:
 		if r.owner != a:
 			continue
 		for nid: int in r.neighbors:
 			var n: RegionState = region(nid)
 			if n != null and n.owner == b:
-				return true
-	return false
+				found = true
+				break
+		if found:
+			break
+	_border_cache[key] = found
+	return found
 
 
 func shared_border_regions(a: int, b: int) -> Array[int]:
@@ -251,6 +279,7 @@ func set_region_owner(rid: int, new_owner: int, record: bool = true) -> void:
 	if r == null or r.owner == new_owner:
 		return
 	r.owner = new_owner
+	_border_cache.clear()
 	if record:
 		r.owner_history.append({"year": year, "civ": new_owner})
 		if r.owner_history.size() > 24:
@@ -258,6 +287,7 @@ func set_region_owner(rid: int, new_owner: int, record: bool = true) -> void:
 
 
 func rebuild_civ_settlement_lists() -> void:
+	_rebuild_settlement_index()
 	for c: CivilizationState in civs:
 		c.settlement_ids.clear()
 	for s: SettlementState in settlements:
@@ -368,6 +398,12 @@ static func from_dict(d: Dictionary) -> WorldState:
 	for k: Variant in d.get("rng_states", {}):
 		w.rng_states[str(k)] = str(d["rng_states"][k])
 	w._rngs.clear()
+	w._settlement_index.clear()
+	w._land_neighbors_cache.clear()
+	w._trade_partners.clear()
+	w._trade_partners_sig = ""
+	w._reach_cache.clear()
+	w._border_cache.clear()
 	return w
 
 

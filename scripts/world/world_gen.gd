@@ -485,6 +485,14 @@ static func _found_civilizations(world: WorldState, rng: RandomNumberGenerator) 
 	for i: int in range(actual):
 		var rid: int = starts[i]
 		var start_r: RegionState = world.regions[rid]
+		# A capital's home district always offers a workable mineral base (copper
+		# for bronze tools, iron and coal for the later iron chain, stone and clay
+		# for building materials) so no realm is locked out of supplying itself.
+		for dep_key: String in ["copper_ore", "iron_ore", "coal", "stone", "clay"]:
+			var floor_v: float = {"copper_ore": 0.34, "iron_ore": 0.26, "coal": 0.24, "stone": 0.26, "clay": 0.22}.get(dep_key, 0.2)
+			if float(start_r.deposits.get(dep_key, 0.0)) < float(floor_v):
+				start_r.deposits[dep_key] = float(floor_v)
+			start_r.deposit_max[dep_key] = maxf(float(start_r.deposit_max.get(dep_key, 0.0)), float(start_r.deposits[dep_key]))
 		var civ: CivilizationState = CivilizationState.new()
 		civ.id = i
 		civ.alive = true

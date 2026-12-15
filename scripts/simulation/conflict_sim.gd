@@ -88,7 +88,7 @@ static func declare_war(world: WorldState, attacker_id: int, defender_id: int, c
 	world.wars.append(war)
 	DiplomacySim.update_relation(world, attacker, defender, true)
 	DiplomacySim.update_relation(world, defender, attacker, true)
-	attacker.war_cooldown = world.tick_count + 120
+	attacker.war_cooldown = world.tick_count + 144
 	attacker.log_decision("Declared war on %s: %s" % [defender.name, war.cause[0]], world.year)
 	defender.log_decision("%s declared war on us: %s" % [attacker.name, war.cause[0]], world.year)
 	var cap: SettlementState = world.settlement(defender.capital_id)
@@ -204,7 +204,7 @@ static func _battle(world: WorldState, war: WarState) -> void:
 		var battle_title: String = "%s wins a costly battle against %s" % [winner.name, loser.name]
 		world.record_event("war", battle_title,
 			"Forces of %s prevailed in a frontier battle against %s. About %d soldiers and civilians died on both sides." % [winner.name, loser.name, int(round(att_cas + def_cas))],
-			2, {"civ_ids": [war.attacker, war.defender], "cause_ids": [war.start_event_id] if war.start_event_id > 0 else [],
+			2, {"civ_ids": [war.attacker, war.defender], "cause_ids": _war_cause_ids(world, war),
 			"causes": ["%s held %d%% of the advantage in the campaign." % [winner.name, int(round((maxf(share_att, 1.0 - share_att)) * 100.0))]],
 			"immediate": "War score now stands at %+d in favor of the attackers." % int(round(war.warscore)),
 			"location": "%s–%s frontier" % [attacker.name, defender.name], "icon": "sword"})
@@ -224,6 +224,39 @@ static func _battle(world: WorldState, war: WarState) -> void:
 			break
 		if not attacker.alive or not defender.alive:
 			break
+
+
+static func _latest_war_event_id(world: WorldState, war: WarState) -> int:
+	if war.start_event_id <= 0:
+		return 0
+	var attacker_id: int = war.attacker
+	var defender_id: int = war.defender
+	var count: int = world.events.size()
+	var lowest: int = maxi(0, count - 500)
+	for idx: int in range(count - 1, lowest - 1, -1):
+		var ev: Dictionary = world.events[idx]
+		var eid: int = int(ev.get("id", 0))
+		if eid <= war.start_event_id:
+			break
+		if str(ev.get("type", "")) != "war":
+			continue
+		var civs: Array = ev.get("civ_ids", [])
+		if civs.has(attacker_id) and civs.has(defender_id):
+			return eid
+	return 0
+
+
+static func _war_cause_ids(world: WorldState, war: WarState, extra: Array[int] = []) -> Array[int]:
+	var ids: Array[int] = []
+	if war.start_event_id > 0:
+		ids.append(war.start_event_id)
+	var latest: int = _latest_war_event_id(world, war)
+	if latest > 0 and not ids.has(latest):
+		ids.append(latest)
+	for eid: int in extra:
+		if eid > 0 and not ids.has(eid):
+			ids.append(eid)
+	return ids
 
 
 static func _strength(civ: CivilizationState, rng: RandomNumberGenerator, defending: bool, exhaustion: float) -> float:
@@ -336,7 +369,7 @@ static func _seize_region(world: WorldState, war: WarState, winner_id: int, lose
 		"civ_ids": [winner_id, loser_id], "settlement_id": sett_id,
 		"region_id": region_id, "location": region_name,
 		"causes": ["Armies of %s broke through after %d battles; war score reached %+d." % [winner.name, war.battles, int(round(war.warscore))]],
-		"cause_ids": [war.start_event_id] if war.start_event_id > 0 else [],
+		"cause_ids": _war_cause_ids(world, war),
 		"immediate": "%s now controls %s. %s %s." % [winner.name, region_name, loser.name, "still holds %d settlements." % loser.settlement_ids.size() if loser_still else "has lost all its settlements."],
 		"icon": "flag"})
 	war.turning_points.append("Year %d — %s seized %s." % [world.year, winner.name, region_name])
@@ -358,9 +391,11 @@ static func _eliminate_civ(world: WorldState, loser: CivilizationState, winner: 
 			world.set_region_owner(r.id, winner.id)
 	loser.settlement_ids.clear()
 	world.rebuild_civ_settlement_lists()
+	var fall_causes: Array[int] = [cause_event]
+	fall_causes.append_array(_war_cause_ids(world, war))
 	var fall_id: int = world.record_event("war", "The fall of %s" % loser.name,
 		"With its last settlement lost, %s has ceased to exist as a state. Its lands and surviving people now answer to %s." % [loser.name, winner.name],
-		3, {"civ_ids": [loser.id, winner.id], "cause_ids": [cause_event, war.start_event_id] if war.start_event_id > 0 else [cause_event],
+		3, {"civ_ids": [loser.id, winner.id], "cause_ids": fall_causes,
 		"causes": ["%s lost its final stronghold to %s after %d battles." % [loser.name, winner.name, war.battles]],
 		"immediate": "%s is absorbed by %s. Its ruler and court scatter into exile." % [loser.name, winner.name],
 		"location": loser.name, "icon": "flag"})
@@ -390,11 +425,11 @@ static func make_peace(world: WorldState, war: WarState, reason: String, by_play
 	var defender: CivilizationState = world.civ(war.defender)
 	if attacker == null or defender == null:
 		return 0
-	var truce_until: float = float(world.year + 6)
+	var truce_until: float = float(world.year + 10)
 	attacker.truces[str(defender.id)] = truce_until
 	defender.truces[str(attacker.id)] = truce_until
-	attacker.war_cooldown = world.tick_count + 72
-	defender.war_cooldown = world.tick_count + 72
+	attacker.war_cooldown = world.tick_count + 120
+	defender.war_cooldown = world.tick_count + 120
 	attacker.war_exhaustion = clampf(war.exhaustion_att, 0.0, 1.0)
 	defender.war_exhaustion = clampf(war.exhaustion_def, 0.0, 1.0)
 	# Relations warm slightly from the depths of war, though suspicion remains.
@@ -415,7 +450,7 @@ static func make_peace(world: WorldState, war: WarState, reason: String, by_play
 	var text: String = "Envoys of %s and %s have agreed to lay down arms after %d battles over %d years. %s" % [attacker.name, defender.name, war.battles, maxi(1, world.year - war.start_year), reason]
 	var eid: int = world.record_event("war", "Peace agreed between %s and %s" % [attacker.name, defender.name], text, 3, {
 		"civ_ids": [war.attacker, war.defender], "settlement_id": defender.capital_id,
-		"causes": [reason], "cause_ids": [war.start_event_id] if war.start_event_id > 0 else [],
+		"causes": [reason], "cause_ids": _war_cause_ids(world, war),
 		"immediate": immediate, "location": "%s & %s" % [attacker.name, defender.name], "icon": "handshake"})
 	war.end_event_id = eid
 	if attacker.ruler != null:
@@ -568,6 +603,9 @@ static func ai_quarterly(world: WorldState, civ: CivilizationState) -> void:
 	if rng.randf() > chance:
 		return
 	var cause_ids: Array[int] = []
+	var pretext: int = DiplomacySim.recent_shared_event_id(world, civ.id, best_target.id, ["diplomacy", "politics"])
+	if pretext > 0:
+		cause_ids.append(pretext)
 	declare_war(world, civ.id, best_target.id, best_reasons, cause_ids, 0)
 
 

@@ -5,7 +5,7 @@
 - **Engine:** Godot 4.8 Stable, GDScript, GL Compatibility renderer, 2D.
 - **Viewport:** 1440×900 logical, resizable, `canvas_items` stretch with `expand` aspect.
 - **Entry scene:** `res://scenes/main/Main.tscn` (root `Control` with `scripts/ui/main.gd`).
-- **34 GDScript files, ~13,080 lines**, plus JSON data packs and documentation.
+- **34 GDScript files, ~13,560 lines**, plus JSON data packs and documentation.
 
 ```
 scripts/
@@ -258,6 +258,10 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
   circles, text) rather than thousands of nodes; only visible hexes and markers are drawn.
 - Trade reachability and partner lists are cached on `WorldState` (`_trade_partners`,
   `_trade_partners_sig`, `_reach_cache`) and cleared annually or when settlements/founding change.
+  Settlement lookup indexes are built lazily, neighbour/border/reach queries are cached, simulation
+  context objects are reused, AI construction is staggered across the year, and stock quantities
+  are capped. The 400-year soak profiles run in about 140–195 seconds of worker time on a two-core
+  CI-class VM (three worker processes in parallel; about 3–3.5 minutes wall time).
 - Balance-only probes: a development build simulated 12 months at 32 settlements in ~0.9 s
   (quarterly AI and diplomacy dominated; caching reachability reduced diplomacy cost). In the
   automated suite, a 12-year Small (32×20, 4 realms) campaign runs in roughly 1.2–1.7 s including
@@ -268,10 +272,18 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
 
 ## 9. Testing and CI
 
-- `tests/run_tests.gd` (SceneTree script, Godot headless): 12 groups, 392 checks as of 0.9.0.
-  Tests use `SaveManager.configure_for_tests("user://test_saves")` and clean up files before and
-  after. World-state hashing canonicalises ints/floats and sorts keys so exact JSON comparisons
-  ignore numeric type representation.
+- `tests/run_tests.gd` (SceneTree script, Godot headless): 13 groups, 428 checks (396 fast checks
+  plus 32 soak checks). Tests use `SaveManager.configure_for_tests("user://test_saves")` and clean
+  up files before and after. World-state hashing canonicalises ints/floats and sorts keys so exact
+  JSON comparisons ignore numeric type representation.
+- `tests/soak_core.gd`, `tests/soak_worker.gd`, and `tests/soak_test.gd`: the deterministic
+  historical soak. Three profiles (Small harsh seed 4242 land 0.36 volatility 1.4; Small gentle
+  seed 777 land 0.42 volatility 0.6; Large harsh seed 2027 land 0.34 volatility 1.15) each run
+  400 simulated years with four realms. The coordinator launches three headless worker processes
+  concurrently, collects JSON reports under `user://test_soak_results/`, adds three cross-seed
+  checks, and integrates every check into `run_tests.gd`. Save round-trip and 20-year continuation
+  comparisons use the same canonical int/float and sorted-key digest as the main suite. Run
+  `-- --no-soak` to skip the soak during quick development.
 - `tests/ui_smoke.gd`: instantiates `res://scenes/main/Main.tscn` using an isolated save
   directory (`user://test_ui_saves`, configured with `SaveManager.configure_for_tests` and cleaned
   up afterwards, so player saves are never touched), opens every menu modal, starts Steward and
@@ -283,8 +295,8 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
   diagnostics and invariants; `tests/perf_probe.gd` profiles systems; `tests/smoke_check.gd`
   performs an early generation/simulation sanity check. Not run in CI.
 - CI: `.github/workflows/ci.yml` runs on push and pull request with Godot 4.8.0 via
-  `chickensoft-games/setup-godot@v2`: import, simulation/data tests, UI smoke test, and a Python
-  JSON sanity check of all data packs.
+  `chickensoft-games/setup-godot@v2`: import, simulation/data/400-year soak tests, UI smoke test,
+  and a Python JSON sanity check of all data packs.
 
 ## 10. Export and deployment
 

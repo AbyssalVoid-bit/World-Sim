@@ -41,7 +41,7 @@ static func terrain_requirement_text(need: String) -> String:
 	return ""
 
 
-static func can_build(world: WorldState, civ: CivilizationState, s: SettlementState, bid: String) -> Dictionary:
+static func can_build(world: WorldState, civ: CivilizationState, s: SettlementState, bid: String, cost_cache: Dictionary = {}, quiet: bool = false) -> Dictionary:
 	if not civ.alive:
 		return {"ok": false, "reason": "This civilization no longer exists."}
 	if s == null or s.civ_id != civ.id:
@@ -62,7 +62,21 @@ static func can_build(world: WorldState, civ: CivilizationState, s: SettlementSt
 		if not _terrain_ok(world, r, need):
 			return {"ok": false, "reason": "%s %s." % [GameData.building_name(bid), terrain_requirement_text(need)]}
 	var next_level: int = current + 1
-	var cost: Dictionary = DevelopmentSim.building_cost(world, civ, bid, next_level)
+	var cache_key: String = "%s:%d" % [bid, next_level]
+	var cost: Dictionary = {}
+	if cost_cache.has(cache_key):
+		cost = cost_cache[cache_key]
+	else:
+		cost = DevelopmentSim.building_cost(world, civ, bid, next_level)
+		if not cost_cache.is_empty():
+			cost_cache[cache_key] = cost
+	if quiet:
+		for gid: String in cost.get("goods", {}):
+			if float(s.inventory.get(gid, 0.0)) < float(cost["goods"][gid]):
+				return {"ok": false, "reason": ""}
+		if civ.treasury < float(cost.get("gold", 0.0)):
+			return {"ok": false, "reason": ""}
+		return {"ok": true, "reason": "", "cost": cost, "current": current, "next_level": next_level, "is_upgrade": current > 0}
 	var missing: Array[String] = []
 	for gid: String in cost.get("goods", {}):
 		var have: float = float(s.inventory.get(gid, 0.0))
@@ -152,19 +166,50 @@ static func upgrade_infrastructure(world: WorldState, civ: CivilizationState, s:
 	return {"ok": true, "message": "Infrastructure in %s rises to %d%%." % [s.name, int(round(s.infrastructure))]}
 
 
-static func _nearest_foreign_settlement(world: WorldState, civ_id: int, rid: int) -> float:
-	var nearest: float = 999.0
-	for s: SettlementState in world.settlements:
-		if s.civ_id == civ_id:
+static func _two_ring_regions(world: WorldState, r: RegionState) -> Array[int]:
+	# A candidate's distance checks only need hexes within two steps: anything
+	# farther away is farther than 2.5 in the hex-distance metric.
+	var ids: Array[int] = [r.id]
+	var seen: Dictionary = {r.id: true}
+	for nid: int in r.neighbors:
+		if not seen.has(nid):
+			seen[nid] = true
+			ids.append(nid)
+		var n: RegionState = world.region(nid)
+		if n == null:
 			continue
-		nearest = minf(nearest, world.hex_distance(rid, s.region_id))
+		for n2: int in n.neighbors:
+			if not seen.has(n2):
+				seen[n2] = true
+				ids.append(n2)
+	return ids
+
+
+static func _nearest_foreign_settlement(world: WorldState, civ_id: int, rid: int) -> float:
+	var origin: RegionState = world.region(rid)
+	if origin == null:
+		return 999.0
+	var nearest: float = 999.0
+	for nid: int in _two_ring_regions(world, origin):
+		var r2: RegionState = world.region(nid)
+		if r2 == null or r2.settlement_id < 0:
+			continue
+		if r2.owner == civ_id:
+			continue
+		nearest = minf(nearest, world.hex_distance(rid, nid))
 	return nearest
 
 
 static func _nearest_any_settlement(world: WorldState, rid: int) -> float:
+	var origin: RegionState = world.region(rid)
+	if origin == null:
+		return 999.0
 	var nearest: float = 999.0
-	for s: SettlementState in world.settlements:
-		nearest = minf(nearest, world.hex_distance(rid, s.region_id))
+	for nid: int in _two_ring_regions(world, origin):
+		var r2: RegionState = world.region(nid)
+		if r2 == null or r2.settlement_id < 0:
+			continue
+		nearest = minf(nearest, world.hex_distance(rid, nid))
 	return nearest
 
 

@@ -161,7 +161,7 @@ static func _diffuse_knowledge(world: WorldState, learner: CivilizationState) ->
 					break
 			if not ok:
 				continue
-			learner.research[tid] = float(learner.research.get(tid, 0.0)) + 0.32 * factor
+			learner.research[tid] = float(learner.research.get(tid, 0.0)) + 0.25 * factor
 			_check_completion(world, learner, tid, other.name)
 
 
@@ -203,7 +203,7 @@ static func choose_research_focus(world: WorldState, civ: CivilizationState) -> 
 	var best_score: float = -9999.0
 	for tid: String in available:
 		var tdef: Dictionary = GameData.technologies[tid]
-		var score: float = 1.0 - float(tdef.get("cost", 100.0)) * 0.0032 + float(tdef.get("era", 1)) * 0.08
+		var score: float = 1.0 - float(tdef.get("cost", 100.0)) * 0.0010 + float(tdef.get("era", 1)) * 0.08
 		score += rng.randf_range(-0.25, 0.25)
 		for ek: String in tdef.get("effects", {}):
 			var v: float = float(tdef["effects"][ek])

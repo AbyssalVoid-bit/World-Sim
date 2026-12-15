@@ -21,6 +21,8 @@ static var disasters: Dictionary = {}
 static var epidemic_config: Dictionary = {}
 static var _loaded: bool = false
 static var _load_error: String = ""
+static var _food_cache: Array[String] = []
+static var _food_lookup: Dictionary = {}
 
 const CLASS_IDS: Array[String] = ["farmers", "laborers", "artisans", "merchants", "scholars", "officials", "landowners"]
 const CLASS_SENSITIVITY: Dictionary = {"farmers": 0.9, "laborers": 1.1, "artisans": 0.9, "merchants": 0.7, "scholars": 0.6, "officials": -0.2, "landowners": 0.6}
@@ -30,6 +32,8 @@ static func load_all(force: bool = false) -> bool:
 	if _loaded and not force:
 		return true
 	_load_error = ""
+	_food_cache.clear()
+	_food_lookup.clear()
 	var res_doc: Variant = _read_json("res://data/resources/resources.json")
 	if res_doc == null:
 		return false
@@ -180,11 +184,20 @@ static func trait_name(tid: String) -> String:
 
 
 static func food_ids() -> Array[String]:
-	var out: Array[String] = []
-	for rid: String in resources:
-		if str(resources[rid].get("category", "")) == "food":
-			out.append(rid)
-	return out
+	# Edible goods: everything in the food category plus flour, which hungry
+	# towns can eat as a plain porridge when no baker is at hand.
+	if _food_cache.is_empty():
+		for rid: String in resources:
+			if str(resources[rid].get("category", "")) == "food" or rid == "flour":
+				_food_cache.append(rid)
+				_food_lookup[rid] = true
+	return _food_cache
+
+
+static func is_food(rid: String) -> bool:
+	if _food_cache.is_empty():
+		food_ids()
+	return _food_lookup.has(rid)
 
 
 static func era_name(era: int) -> String:

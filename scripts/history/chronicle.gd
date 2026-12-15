@@ -21,11 +21,17 @@ const TYPE_COLORS: Dictionary = {
 static func add_event(world: WorldState, ev_type: String, title: String, text: String, importance: int = 2, opts: Dictionary = {}) -> int:
 	if world == null:
 		return 0
-	var id: int = world.events.size() + 1
-	if id > MAX_EVENTS:
+	if world.events.size() >= MAX_EVENTS:
 		# Compact the oldest low-importance entries once the archive is very large.
 		_compact_history(world)
-		id = world.events.size() + 1
+	var id: int = 1
+	if not world.events.is_empty():
+		id = int(world.events[world.events.size() - 1].get("id", world.events.size())) + 1
+	# References to entries that compaction removed cannot remain as links.
+	var cause_ids: Array[int] = []
+	for cid_v: int in _int_array(opts.get("cause_ids", [])):
+		if cid_v > 0 and cid_v < id and not event_by_id(world, cid_v).is_empty():
+			cause_ids.append(cid_v)
 	var e: Dictionary = {
 		"id": id, "year": world.year, "month": world.month, "type": ev_type,
 		"title": title, "text": text, "importance": clampi(importance, 1, 3),
@@ -33,7 +39,7 @@ static func add_event(world: WorldState, ev_type: String, title: String, text: S
 		"settlement_id": int(opts.get("settlement_id", -1)),
 		"civ_ids": _int_array(opts.get("civ_ids", [])),
 		"causes": _string_array(opts.get("causes", [])),
-		"cause_ids": _int_array(opts.get("cause_ids", [])),
+		"cause_ids": cause_ids,
 		"followed_by": [], "immediate": str(opts.get("immediate", "")),
 		"location": str(opts.get("location", "")), "icon": str(opts.get("icon", "dot"))
 	}
@@ -53,39 +59,75 @@ static func add_event(world: WorldState, ev_type: String, title: String, text: S
 
 
 static func _compact_history(world: WorldState) -> void:
-	# Drop the oldest third of routine (importance 1) events and relink families.
-	var drop_count: int = int(world.events.size() * 0.25)
-	if drop_count < 1:
-		drop_count = 1
+	# Drop about a quarter of the oldest entries, preferring routine ones over
+	# momentous events, and remove links that pointed at dropped entries. IDs are
+	# never renumbered: every stored reference (wars, anomalies, settlements)
+	# keeps pointing at the same event for the whole campaign.
+	var total: int = world.events.size()
+	if total <= 1:
+		return
+	var drop_count: int = maxi(1, total / 4)
+	# Never drop the newest quarter of the archive, so recent causes still resolve.
+	var old_limit: int = maxi(1, total - drop_count - 1)
+	var dropped: Dictionary = {}
+	var passes: Array = [[0, mini(total / 2, old_limit), 1], [0, old_limit, 1], [0, old_limit, 2], [0, old_limit, 3]]
+	for spec: Array in passes:
+		if dropped.size() >= drop_count:
+			break
+		for i: int in range(int(spec[0]), int(spec[1])):
+			if dropped.size() >= drop_count:
+				break
+			if dropped.has(i):
+				continue
+			if int(world.events[i].get("importance", 1)) <= int(spec[2]):
+				dropped[i] = true
+	for i: int in range(old_limit):
+		if dropped.size() >= drop_count:
+			break
+		dropped[i] = true
 	var kept: Array[Dictionary] = []
-	var remap: Dictionary = {}
-	for i: int in range(world.events.size()):
-		var e: Dictionary = world.events[i]
-		if i < drop_count and int(e.get("importance", 1)) <= 1:
+	var alive_ids: Dictionary = {}
+	for i: int in range(total):
+		if dropped.has(i):
 			continue
-		kept.append(e)
-	for i: int in range(kept.size()):
-		remap[int(kept[i]["id"])] = i + 1
-	for i: int in range(kept.size()):
-		var e: Dictionary = kept[i]
+		kept.append(world.events[i])
+		alive_ids[int(world.events[i].get("id", 0))] = true
+	for e: Dictionary in kept:
 		var new_causes: Array[int] = []
 		for cid: int in e.get("cause_ids", []):
-			if remap.has(int(cid)):
-				new_causes.append(int(remap[int(cid)]))
+			if alive_ids.has(int(cid)):
+				new_causes.append(int(cid))
 		e["cause_ids"] = new_causes
 		var new_followed: Array[int] = []
 		for fid: int in e.get("followed_by", []):
-			if remap.has(int(fid)):
-				new_followed.append(int(remap[int(fid)]))
+			if alive_ids.has(int(fid)):
+				new_followed.append(int(fid))
 		e["followed_by"] = new_followed
-		e["id"] = i + 1
 	world.events = kept
+	# Clear stored pointers to removed entries across the world model.
 	for s: SettlementState in world.settlements:
 		var ids: Array[int] = []
 		for old_id: int in s.event_ids:
-			if remap.has(old_id):
-				ids.append(int(remap[old_id]))
+			if alive_ids.has(old_id):
+				ids.append(old_id)
 		s.event_ids = ids
+		if not alive_ids.has(s.epidemic_event):
+			s.epidemic_event = 0
+		if not alive_ids.has(s.last_food_crisis_event):
+			s.last_food_crisis_event = 0
+	for r: RegionState in world.regions:
+		if not alive_ids.has(r.anomaly_event):
+			r.anomaly_event = 0
+	for w: WarState in world.wars:
+		if not alive_ids.has(w.start_event_id):
+			w.start_event_id = 0
+		if not alive_ids.has(w.end_event_id):
+			w.end_event_id = 0
+		var kept_causes: Array[int] = []
+		for cid: int in w.cause_ids:
+			if alive_ids.has(cid):
+				kept_causes.append(cid)
+		w.cause_ids = kept_causes
 
 
 static func _int_array(src: Variant) -> Array[int]:
@@ -107,14 +149,21 @@ static func _string_array(src: Variant) -> Array[String]:
 
 
 static func event_by_id(world: WorldState, eid: int) -> Dictionary:
-	if eid <= 0:
+	if eid <= 0 or world.events.is_empty():
 		return {}
-	# Fast path when IDs are still sequential; otherwise scan.
-	if eid <= world.events.size() and int(world.events[eid - 1].get("id", -1)) == eid:
-		return world.events[eid - 1]
-	for e: Dictionary in world.events:
-		if int(e.get("id", -1)) == eid:
-			return e
+	# Event IDs increase strictly with archive order, so binary search is safe
+	# even after old entries have been compacted away.
+	var lo: int = 0
+	var hi: int = world.events.size() - 1
+	while lo <= hi:
+		var mid: int = (lo + hi) / 2
+		var mid_id: int = int(world.events[mid].get("id", 0))
+		if mid_id == eid:
+			return world.events[mid]
+		if mid_id < eid:
+			lo = mid + 1
+		else:
+			hi = mid - 1
 	return {}
 
 

@@ -54,6 +54,7 @@ static func calculate_services(world: WorldState, s: SettlementState) -> Diction
 	var order_flat: float = 0.0
 	var legitimacy_flat: float = 0.0
 	var plague_flat: float = 0.0
+	var jobs: float = 0.0
 	for bid: String in s.buildings:
 		var lvl: int = int(s.buildings[bid])
 		if lvl <= 0:
@@ -61,6 +62,7 @@ static func calculate_services(world: WorldState, s: SettlementState) -> Diction
 		var bdef: Dictionary = GameData.buildings.get(bid, {})
 		var eff: Dictionary = bdef.get("effects", {})
 		var scale: float = level_scale(lvl)
+		jobs += float(bdef.get("jobs", 0.0)) * (1.0 + 0.4 * float(maxi(0, lvl - 1)))
 		housing += float(eff.get("housing", 0.0)) * scale
 		storage += float(eff.get("storage", 0.0)) * scale
 		health_flat += float(eff.get("health", 0.0)) * scale
@@ -89,7 +91,7 @@ static func calculate_services(world: WorldState, s: SettlementState) -> Diction
 	health += 0.06 * civ.stability
 	health = clampf(health, 0.03, 1.0)
 	var education: float = clampf(0.08 + education_flat + float(mods.get("education", 0.0)), 0.02, 1.0)
-	var research: float = 0.35 + research_flat + s.population * 0.00045
+	var research: float = 0.35 + research_flat + s.population * 0.00015
 	var commerce: float = clampf(1.0 + commerce_flat + float(mods.get("commerce", 0.0)), 0.5, 2.4)
 	var order: float = clampf(0.38 + order_flat + civ.stability * 0.32 + float(mods.get("order", 0.0)) + civ.legitimacy * 0.12, 0.05, 1.0)
 	var gov_factor: float = 1.0
@@ -98,9 +100,6 @@ static func calculate_services(world: WorldState, s: SettlementState) -> Diction
 	var admin_efficiency: float = clampf(gov_factor * (1.0 + clampf(civ.legitimacy - 0.5, -0.3, 0.3) * 0.4), 0.55, 1.2)
 	# Workforce and jobs
 	s.workforce = maxf(0.0, float(s.cohorts.get("adults", 0.0)) * 0.68 * (1.0 + float(mods.get("workforce", 0.0))))
-	var jobs: float = 0.0
-	for bid: String in s.buildings:
-		jobs += building_jobs(bid, int(s.buildings[bid]))
 	s.jobs_total = jobs
 	if s.workforce > 0.0:
 		s.unemployment = clampf((s.workforce - jobs) / s.workforce, 0.0, 0.55)

@@ -11,16 +11,18 @@ static func quarterly_step(world: WorldState, civ: CivilizationState) -> void:
 	var rng: RandomNumberGenerator = world.rng("ai")
 	var best: Dictionary = {"type": "none", "score": 0.0}
 	var settlements: Array[SettlementState] = world.civ_settlements(civ.id)
+	var cost_cache: Dictionary = {}
 	for s: SettlementState in settlements:
 		var r: RegionState = world.region(s.region_id)
 		if r == null or s.population < 10.0:
 			continue
 		var desires: Dictionary = EconomySim._monthly_desires(world, s)
+		var ctx: Dictionary = _settlement_context(s, civ)
 		for bid: String in GameData.buildings:
-			var check: Dictionary = ConstructionSim.can_build(world, civ, s, bid)
+			var check: Dictionary = ConstructionSim.can_build(world, civ, s, bid, cost_cache, true)
 			if not bool(check["ok"]):
 				continue
-			var u: Dictionary = _building_utility(world, civ, s, r, bid, check, desires)
+			var u: Dictionary = _building_utility(world, civ, s, r, bid, check, desires, ctx)
 			var score: float = float(u.get("score", 0.0)) + rng.randf_range(-0.5, 0.5)
 			if score > float(best["score"]):
 				best = {"type": "build", "score": score, "bid": bid, "settlement_id": s.id,
@@ -149,7 +151,45 @@ static func update_goals(world: WorldState, civ: CivilizationState) -> void:
 	civ.goals = goals
 
 
-static func _building_utility(world: WorldState, civ: CivilizationState, s: SettlementState, r: RegionState, bid: String, check: Dictionary, desires: Dictionary) -> Dictionary:
+static func _settlement_context(s: SettlementState, civ: CivilizationState = null) -> Dictionary:
+	# Precompute which goods this settlement produces and consumes in its current
+	# buildings, so scoring all thirty building types does not rescan them each time.
+	var produced: Dictionary = {}
+	var users: Dictionary = {}
+	for bid: String in s.buildings:
+		if int(s.buildings[bid]) <= 0:
+			continue
+		var recipe: Dictionary = GameData.buildings.get(bid, {}).get("recipe", {})
+		if recipe.is_empty():
+			continue
+		var out_id: String = str(recipe.get("output", ""))
+		if out_id != "":
+			produced[out_id] = true
+		for in_id: String in recipe.get("inputs", {}):
+			users[in_id] = true
+	var ctx: Dictionary = {"produced": produced, "users": users}
+	if civ != null:
+		ctx["bias_research"] = Effects.ai_bias(civ, "research")
+		ctx["bias_welfare"] = Effects.ai_bias(civ, "welfare")
+		ctx["bias_wealth"] = Effects.ai_bias(civ, "wealth")
+		ctx["bias_defense"] = Effects.ai_bias(civ, "defense")
+		ctx["bias_military"] = Effects.ai_bias(civ, "military")
+	return ctx
+
+
+static func _ctx_produces(ctx: Dictionary, s: SettlementState, res_id: String) -> bool:
+	if ctx.is_empty():
+		return _has_local_producer(s, res_id)
+	return (ctx["produced"] as Dictionary).has(res_id)
+
+
+static func _ctx_uses(ctx: Dictionary, s: SettlementState, res_id: String) -> bool:
+	if ctx.is_empty():
+		return _has_local_user(s, res_id)
+	return (ctx["users"] as Dictionary).has(res_id)
+
+
+static func _building_utility(world: WorldState, civ: CivilizationState, s: SettlementState, r: RegionState, bid: String, check: Dictionary, desires: Dictionary, ctx: Dictionary = {}) -> Dictionary:
 	var bdef: Dictionary = GameData.buildings[bid]
 	var lvl: int = int(s.buildings.get(bid, 0))
 	var next_level: int = int(check.get("next_level", lvl + 1))
@@ -158,11 +198,11 @@ static func _building_utility(world: WorldState, civ: CivilizationState, s: Sett
 	var scholarly: float = float(pers.get("scholarly", 0.5))
 	var industrious: float = float(pers.get("industrious", 0.5))
 	var martial: float = float(pers.get("martial", 0.5))
-	var ai_research: float = Effects.ai_bias(civ, "research")
-	var ai_welfare: float = Effects.ai_bias(civ, "welfare")
-	var ai_wealth: float = Effects.ai_bias(civ, "wealth")
-	var ai_defense: float = Effects.ai_bias(civ, "defense")
-	var ai_military: float = Effects.ai_bias(civ, "military")
+	var ai_research: float = float(ctx.get("bias_research", Effects.ai_bias(civ, "research")))
+	var ai_welfare: float = float(ctx.get("bias_welfare", Effects.ai_bias(civ, "welfare")))
+	var ai_wealth: float = float(ctx.get("bias_wealth", Effects.ai_bias(civ, "wealth")))
+	var ai_defense: float = float(ctx.get("bias_defense", Effects.ai_bias(civ, "defense")))
+	var ai_military: float = float(ctx.get("bias_military", Effects.ai_bias(civ, "military")))
 	var pop: float = s.population
 	var score: float = 0.0
 	var reason: String = ""
@@ -219,7 +259,7 @@ static func _building_utility(world: WorldState, civ: CivilizationState, s: Sett
 		elif bid == "coal_mine":
 			chain_ok = civ.has_tech("bronze_working") or civ.has_tech("iron_working")
 		var stock: float = float(s.inventory.get(good, 0.0))
-		var local_user: bool = _has_local_user(s, good)
+		var local_user: bool = _ctx_uses(ctx, s, good)
 		score = 1.8 + rich * 1.9 + (0.95 if lvl == 0 and chain_ok else 0.0) + (0.95 if stock < 10.0 else 0.0) - (1.1 if stock > 45.0 else 0.0)
 		score += industrious * 0.55
 		if local_user:
@@ -237,7 +277,7 @@ static func _building_utility(world: WorldState, civ: CivilizationState, s: Sett
 		var all_local: bool = true
 		for in_id: String in inputs:
 			var global_supply: bool = float(world.market_supply.get(in_id, 0.0)) > 0.4
-			var local: bool = float(s.inventory.get(in_id, 0.0)) >= float(inputs[in_id]) * 0.6 or _has_local_producer(s, in_id) or float(s.last_production.get(in_id, 0.0)) > 0.05 or global_supply
+			var local: bool = float(s.inventory.get(in_id, 0.0)) >= float(inputs[in_id]) * 0.6 or _ctx_produces(ctx, s, in_id) or float(s.last_production.get(in_id, 0.0)) > 0.05 or global_supply
 			if local:
 				any_local = true
 			else:
@@ -254,7 +294,7 @@ static func _building_utility(world: WorldState, civ: CivilizationState, s: Sett
 		score += float(civ.modifier("industry_efficiency")) * 1.5
 		if out_id == "tools":
 			score += 0.75
-			if not _has_local_producer(s, "tools"):
+			if not _ctx_produces(ctx, s, "tools"):
 				score += 0.55
 		if out_id == "building_materials":
 			score += 0.4
@@ -262,7 +302,7 @@ static func _building_utility(world: WorldState, civ: CivilizationState, s: Sett
 			score -= 0.65
 		if out_stock > target * 2.2:
 			score -= 1.8
-		if _has_local_producer(s, out_id) and lvl == 0:
+		if _ctx_produces(ctx, s, out_id) and lvl == 0:
 			score -= 1.0
 		reason = "%s demand for %s and %s." % ["Strong" if pressure > 0.45 else "Steady", GameData.resource_name(out_id).to_lower(), "local inputs are ready" if all_local else "some inputs must be imported"]
 	elif bid == "market":

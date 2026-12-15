@@ -3,7 +3,10 @@ extends SceneTree
 ## Run: godot --headless --path . --script res://tests/run_tests.gd
 ## Covers data validation, world generation, determinism, long-run invariants,
 ## causal event records, economy and prices, environment -> scarcity -> migration,
-## technology, politics, diplomacy, war, construction, and save/load recovery.
+## technology, politics, diplomacy, war, construction, save/load recovery, and
+## the multi-seed 400-year historical soak.
+
+const SoakCore = preload("res://tests/soak_core.gd")
 
 var passed: int = 0
 var failed: int = 0
@@ -32,6 +35,10 @@ func _init() -> void:
 		["construction and founding", Callable(self, "_test_construction")],
 		["save, load, recovery, rejection", Callable(self, "_test_save_load")],
 	]
+	# The 400-year historical soak is part of the normal suite; developers can
+	# pass `-- --no-soak` after a script path for a quick inner-loop check.
+	if not OS.get_cmdline_user_args().has("--no-soak"):
+		tests.append(["historical soak (multi-seed 400y)", Callable(self, "_test_soak")])
 	for t: Array in tests:
 		current = str(t[0])
 		var before_failed: int = failed
@@ -1111,3 +1118,14 @@ func _test_save_load() -> void:
 	SaveManager.save_settings(SaveManager.DEFAULT_SETTINGS)
 	var st2: Dictionary = SaveManager.load_settings()
 	_ok(not bool(st2.get("high_contrast", true)) and absf(float(st2.get("font_scale", 0.0)) - 1.0) < 0.001, "default settings restore cleanly")
+
+
+func _test_soak() -> void:
+	var summary: Dictionary = SoakCore.run_all_parallel()
+	for line: String in SoakCore.format_summary(summary).split("\n"):
+		if line.strip_edges() != "":
+			print("   ", line)
+	for c: Variant in summary.get("checks", []):
+		var cd: Dictionary = c
+		var detail: String = str(cd.get("detail", ""))
+		_ok(bool(cd.get("ok", false)), "[soak %s] %s — %s" % [str(cd.get("profile", "?")), str(cd.get("name", "?")), detail])

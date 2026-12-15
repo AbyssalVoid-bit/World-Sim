@@ -70,7 +70,7 @@ static func refresh(civ: CivilizationState) -> Dictionary:
 		mods["tax_efficiency"] -= (0.3 - civ.stability) * 0.4
 	if civ.war_exhaustion > 0.5:
 		mods["stability"] -= (civ.war_exhaustion - 0.5) * 0.15
-		civ.modifiers = mods
+	civ.modifiers = mods
 	return mods
 
 
@@ -87,7 +87,7 @@ static func _add_effects(mods: Dictionary, effects: Variant) -> void:
 static func mod(civ: CivilizationState, key: String) -> float:
 	if civ == null:
 		return 0.0
-	if not civ.modifiers.has(key) or civ.modifiers.is_empty():
+	if civ.modifiers.is_empty():
 		refresh(civ)
 	return float(civ.modifiers.get(key, 0.0))
 

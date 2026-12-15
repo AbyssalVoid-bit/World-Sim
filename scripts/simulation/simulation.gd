@@ -41,10 +41,12 @@ static func advance_month(world: WorldState) -> void:
 	DiplomacySim.simulate_month(world)
 	_handle_food_crises(world)
 	_check_abandoned(world)
-	# Quarterly strategic evaluation.
+	# Quarterly strategic evaluation. Construction and expansion choices are
+	# staggered so each realm reviews its works once a year during its quarter.
 	if world.tick_count % 3 == 0:
 		for civ: CivilizationState in world.alive_civs():
-			CivilizationAI.quarterly_step(world, civ)
+			if (world.tick_count + civ.id * 3) % 12 == 0:
+				CivilizationAI.quarterly_step(world, civ)
 		for civ: CivilizationState in world.alive_civs():
 			if civ.alive:
 				DiplomacySim.quarterly_ai(world, civ)

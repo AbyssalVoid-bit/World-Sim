@@ -4,6 +4,55 @@ All notable changes to WORLDSEED are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions use
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Historical soak test:** `tests/soak_core.gd`, `tests/soak_worker.gd`, and `tests/soak_test.gd`
+  simulate three seeded 400-year worlds in parallel (Small harsh at volatility 1.4, Small gentle
+  at volatility 0.6, and Large harsh at volatility 1.15, four realms each). They check finite and
+  non-negative stocks, prices, treasuries, population and needs; price bands against base values;
+  population survival, growth from founding bands into cities, decline and abandonment, and
+  gradual growth without teleport booms; meaningful technology progress without finishing the
+  tree in the first century; wars declared and concluded and treaties signed in both halves and
+  the final century without permanent war or universal peace; every settlement fed and connected
+  to a working market chain; chronicle growth, multi-step causal links, and reference-safe
+  compaction; and a year-200 save that round-trips to the same state and continues identically
+  for 20 years. The soak is part of `tests/run_tests.gd` (428 checks total, about 3 minutes) and
+  CI; `-- --no-soak` skips it for quick development runs. Standalone reports are written under
+  `user://test_soak_results/`.
+
+### Changed
+
+- **Long-run balance:** technology costs now scale by era (37 technologies, 40,450 total
+  research), population research scales down with population size, and knowledge diffusion is
+  slower; demography is food-limited so populations settle near what their land can feed;
+  housing capacity is 3,300 per house; capitals are guaranteed local deposits of copper, iron,
+  coal, stone and clay; government costs include a progressive share of tax revenue; the City
+  tier now starts at 2,000 people (Metropolis at 6,000, Town at 900, Large Village at 300).
+- **Diplomacy and war pacing:** non-aggression pacts and alliances have terms and renewal gaps,
+  and expire or are renounced when relations fall; quarterly border and court incidents reduce
+  goodwill and cite recent shared events; peace truces last 10 years and war cooldowns are longer,
+  so wars end and realms recover instead of deadlocking into permanent global war.
+- **Performance:** lazy settlement indexes, cached neighbours/borders/trade reach, reused context
+  objects, staggered annual AI construction, stock caps, and reduced economy hot-loop work. A
+  400-year Small world now completes in roughly 130–180 seconds of worker time on a two-core VM.
+
+### Fixed
+
+- **Save loading preserved modifiers:** `SaveManager.load_slot` trusts saved civilization
+  modifiers and only refreshes empty ones, so loaded worlds continue on the exact saved timeline.
+- **Chronicle compaction kept IDs stable:** event IDs increase monotonically, dropped entries are
+  never renumbered, and references to removed events (causes, followed-by, wars, anomalies,
+  settlements) are cleaned so compaction cannot break links or duplicate IDs.
+- **War and peace events explain themselves:** declarations cite recent diplomacy or politics
+  events, and battles, captures, eliminations and peace treaties cite the war's cause chain.
+- **Diplomacy produced deadlocks:** mutable relations, missing pact renewals and non-expiring
+  alliances could freeze a world into permanent war or permanent peace; pacts, incidents, and
+  truces now evolve across the whole campaign.
+- **Market and food accounting:** flour is edible when no baker is present, and economy
+  accounting no longer leaves negative stocks or permanent zero prices.
+
 ## [0.9.0] — 2026-12-15
 
 First complete playable release: a deterministic, data-driven living-world
