@@ -1,0 +1,270 @@
+class_name SaveManager
+extends RefCounted
+## Save slots, autosave, metadata, atomic writes with .bak recovery, and settings.
+## Files are JSON so they can be inspected and survive engine updates.
+
+const FORMAT_NAME: String = "worldseed_save"
+const SAVE_VERSION: int = 1
+const SLOT_KEYS: Array[String] = ["1", "2", "3", "4", "5", "6"]
+const AUTO_KEY: String = "auto"
+const DEFAULT_SETTINGS: Dictionary = {
+	"high_contrast": false, "colorblind": false, "reduced_motion": false,
+	"speed": 1, "font_scale": 1.0, "last_slot": ""
+}
+
+static var base_dir: String = "user://saves"
+static var settings_path: String = "user://settings.json"
+
+
+static func configure_for_tests(dir_path: String) -> void:
+	# Keeps automated tests away from real player saves.
+	base_dir = dir_path
+	settings_path = dir_path.path_join("settings.json")
+
+
+static func _dir_global() -> String:
+	var g: String = ProjectSettings.globalize_path(base_dir)
+	DirAccess.make_dir_recursive_absolute(g)
+	return g
+
+
+static func _file_name(key: String) -> String:
+	return "save_%s.json" % key
+
+
+static func _meta_for(world: WorldState) -> Dictionary:
+	var pop: float = 0.0
+	for s: SettlementState in world.settlements:
+		pop += s.population
+	var alive: Array[CivilizationState] = world.alive_civs()
+	return {
+		"world_name": world.world_name, "seed_value": world.seed_value,
+		"year": world.year, "month": world.month, "population": int(round(pop)),
+		"settlements": world.settlements.size(), "civs_alive": alive.size(),
+		"civs_total": world.civs.size(), "era_name": world.era_name,
+		"mode": str(world.settings.get("mode", "steward")),
+		"player_civ_id": int(world.settings.get("player_civ_id", -1)),
+		"saved_at": int(Time.get_unix_time_from_system()),
+		"save_version": SAVE_VERSION
+	}
+
+
+static func save_game(world: WorldState, key: String, label: String = "") -> Dictionary:
+	if world == null:
+		return {"ok": false, "message": "There is no world to save."}
+	if not SLOT_KEYS.has(key) and key != AUTO_KEY:
+		return {"ok": false, "message": "Unknown save slot."}
+	world.capture_rng_states()
+	var dir_g: String = _dir_global()
+	var fname: String = _file_name(key)
+	var tmp_name: String = fname + ".tmp"
+	var bak_name: String = fname + ".bak"
+	var meta: Dictionary = _meta_for(world)
+	if label != "":
+		meta["label"] = label
+	var world_dict: Dictionary = world.to_dict()
+	# JSON floats lose low-order precision, so an exact binary copy rides along.
+	# The readable JSON world remains the fallback if the blob is ever damaged.
+	var blob: String = Marshalls.raw_to_base64(var_to_bytes(world_dict))
+	var payload: Dictionary = {
+		"format": FORMAT_NAME, "save_version": SAVE_VERSION,
+		"meta": meta, "world": world_dict,
+		"world_blob": blob, "world_blob_hash": blob.sha256_text()
+	}
+	var text: String = JSON.stringify(payload)
+	var f: FileAccess = FileAccess.open(dir_g.path_join(tmp_name), FileAccess.WRITE)
+	if f == null:
+		return {"ok": false, "message": "Could not write the save file."}
+	f.store_string(text)
+	f.close()
+	# Verify the temporary file parses before replacing the real save.
+	var check: Variant = JSON.parse_string(FileAccess.get_file_as_string(dir_g.path_join(tmp_name)))
+	if typeof(check) != TYPE_DICTIONARY or str((check as Dictionary).get("format", "")) != FORMAT_NAME:
+		DirAccess.remove_absolute(dir_g.path_join(tmp_name))
+		return {"ok": false, "message": "The save did not verify and was not kept."}
+	var dir: DirAccess = DirAccess.open(dir_g)
+	if dir == null:
+		return {"ok": false, "message": "Could not open the save folder."}
+	var final_path: String = dir_g.path_join(fname)
+	if FileAccess.file_exists(final_path):
+		# Keep the previous good save as a backup.
+		if FileAccess.file_exists(dir_g.path_join(bak_name)):
+			DirAccess.remove_absolute(dir_g.path_join(bak_name))
+		DirAccess.copy_absolute(final_path, dir_g.path_join(bak_name))
+	var err: Error = dir.rename(tmp_name, fname)
+	if err != OK:
+		return {"ok": false, "message": "Could not finish writing the save file (error %d)." % int(err)}
+	return {"ok": true, "message": "Saved.", "meta": meta, "key": key}
+
+
+static func autosave(world: WorldState) -> Dictionary:
+	return save_game(world, AUTO_KEY, "Autosave")
+
+
+static func _parse_file(path: String) -> Dictionary:
+	if not FileAccess.file_exists(path):
+		return {"ok": false, "message": "missing"}
+	var text: String = FileAccess.get_file_as_string(path)
+	if text.strip_edges() == "":
+		return {"ok": false, "message": "empty file"}
+	var parser: JSON = JSON.new()
+	if parser.parse(text) != OK:
+		return {"ok": false, "message": "damaged file"}
+	var data: Variant = parser.data
+	if typeof(data) != TYPE_DICTIONARY:
+		return {"ok": false, "message": "damaged file"}
+	var root: Dictionary = data
+	if str(root.get("format", "")) != FORMAT_NAME:
+		return {"ok": false, "message": "not a Worldseed save"}
+	var ver: int = int(root.get("save_version", 0))
+	if ver > SAVE_VERSION:
+		return {"ok": false, "message": "This save was made by a newer version of Worldseed."}
+	if ver < 1:
+		return {"ok": false, "message": "This save is too old to read."}
+	if typeof(root.get("world")) != TYPE_DICTIONARY:
+		return {"ok": false, "message": "the save has no world data"}
+	var wd: Dictionary = root["world"]
+	if typeof(wd.get("regions")) != TYPE_ARRAY or typeof(wd.get("civs")) != TYPE_ARRAY:
+		return {"ok": false, "message": "the save is incomplete"}
+	return {"ok": true, "root": root}
+
+
+static func _read_world_dict(root: Dictionary) -> Dictionary:
+	var ver: int = int(root.get("save_version", 0))
+	if ver < SAVE_VERSION:
+		root = _migrate(root)
+	# Prefer the exact binary copy when it is present and intact.
+	var blob_v: Variant = root.get("world_blob", "")
+	if typeof(blob_v) == TYPE_STRING and str(blob_v) != "":
+		var blob: String = str(blob_v)
+		var expected_hash: String = str(root.get("world_blob_hash", ""))
+		if expected_hash != "" and blob.sha256_text() == expected_hash:
+			var bytes: PackedByteArray = Marshalls.base64_to_raw(blob)
+			if not bytes.is_empty():
+				var decoded: Variant = bytes_to_var(bytes)
+				if typeof(decoded) == TYPE_DICTIONARY and (decoded as Dictionary).has("regions"):
+					return decoded
+	return root
+
+
+static func _migrate(root: Dictionary) -> Dictionary:
+	# Placeholder for future save migrations. Version 1 is the first format.
+	return root
+
+
+static func load_slot(key: String, allow_backup: bool = true) -> Dictionary:
+	if not SLOT_KEYS.has(key) and key != AUTO_KEY:
+		return {"ok": false, "message": "Unknown save slot.", "world": null}
+	var dir_g: String = _dir_global()
+	var fname: String = _file_name(key)
+	var primary: Dictionary = _parse_file(dir_g.path_join(fname))
+	var used_backup: bool = false
+	var parsed: Dictionary = primary
+	if not bool(primary["ok"]):
+		if allow_backup:
+			var backup: Dictionary = _parse_file(dir_g.path_join(fname + ".bak"))
+			if bool(backup["ok"]):
+				parsed = backup
+				used_backup = true
+		if not bool(parsed["ok"]):
+			return {"ok": false, "message": "Save could not be loaded: %s." % str(primary.get("message", "unknown error")), "world": null}
+	var world_dict: Dictionary = _read_world_dict(parsed["root"] as Dictionary)
+	var world: WorldState = WorldState.from_dict(world_dict)
+	if world == null or world.regions.is_empty() or world.civs.is_empty():
+		return {"ok": false, "message": "The save data is incomplete.", "world": null}
+	if world.settlements.is_empty():
+		return {"ok": false, "message": "The save has no living settlements.", "world": null}
+	# Rebuild lists and modifiers that are derived rather than trusted from disk.
+	# Saved service values and stocks are trusted as-is so that a loaded game
+	# continues along exactly the same timeline as the world that was saved.
+	world.rebuild_civ_settlement_lists()
+	for c: CivilizationState in world.civs:
+		Effects.refresh(c)
+	world._trade_partners_sig = ""
+	world._reach_cache.clear()
+	return {"ok": true, "world": world, "recovered": used_backup,
+		"message": "Save was damaged; the previous good backup was restored." if used_backup else ""}
+
+
+static func slot_info(key: String) -> Dictionary:
+	var dir_g: String = _dir_global()
+	var fname: String = _file_name(key)
+	var info: Dictionary = {"key": key, "exists": false, "valid": false, "corrupt": false, "backup_ok": false, "meta": {}}
+	var primary: Dictionary = _parse_file(dir_g.path_join(fname))
+	var backup: Dictionary = _parse_file(dir_g.path_join(fname + ".bak"))
+	info["backup_ok"] = bool(backup["ok"])
+	if bool(primary["ok"]):
+		info["exists"] = true
+		info["valid"] = true
+		info["meta"] = (primary["root"] as Dictionary).get("meta", {})
+	elif bool(backup["ok"]):
+		info["exists"] = true
+		info["corrupt"] = true
+		info["valid"] = true
+		info["meta"] = (backup["root"] as Dictionary).get("meta", {})
+	elif FileAccess.file_exists(dir_g.path_join(fname)):
+		info["exists"] = true
+		info["corrupt"] = true
+	return info
+
+
+static func list_slots() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for key: String in SLOT_KEYS:
+		out.append(slot_info(key))
+	return out
+
+
+static func latest_key() -> String:
+	var best_key: String = ""
+	var best_time: int = -1
+	for key: String in ([AUTO_KEY] + SLOT_KEYS):
+		var info: Dictionary = slot_info(key)
+		if bool(info["valid"]):
+			var t: int = int((info["meta"] as Dictionary).get("saved_at", 0))
+			if t > best_time:
+				best_time = t
+				best_key = key
+	return best_key
+
+
+static func delete_slot(key: String) -> void:
+	if not SLOT_KEYS.has(key) and key != AUTO_KEY:
+		return
+	var dir_g: String = _dir_global()
+	for suffix: String in ["", ".bak", ".tmp"]:
+		var p: String = dir_g.path_join(_file_name(key) + suffix)
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(p)
+
+
+static func load_settings() -> Dictionary:
+	var out: Dictionary = DEFAULT_SETTINGS.duplicate(true)
+	if FileAccess.file_exists(settings_path):
+		var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(settings_path))
+		if typeof(data) == TYPE_DICTIONARY:
+			for k: Variant in data:
+				if out.has(str(k)):
+					var dv: Variant = out[str(k)]
+					var sv: Variant = data[k]
+					if typeof(dv) == TYPE_BOOL:
+						out[str(k)] = bool(sv)
+					elif typeof(dv) == TYPE_STRING:
+						out[str(k)] = str(sv)
+					else:
+						out[str(k)] = float(sv)
+	out["font_scale"] = clampf(float(out.get("font_scale", 1.0)), 0.85, 1.3)
+	out["speed"] = clampi(int(out.get("speed", 1)), 0, 3)
+	return out
+
+
+static func save_settings(settings: Dictionary) -> void:
+	var data: Dictionary = DEFAULT_SETTINGS.duplicate(true)
+	for k: Variant in data:
+		if settings.has(k):
+			data[str(k)] = settings[k]
+	var f: FileAccess = FileAccess.open(settings_path, FileAccess.WRITE)
+	if f == null:
+		return
+	f.store_string(JSON.stringify(data))
+	f.close()

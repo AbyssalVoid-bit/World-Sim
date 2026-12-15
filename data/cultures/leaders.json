@@ -1,0 +1,28 @@
+{
+  "traits": {
+    "ambitious": {"name": "Ambitious", "description": "Dreams of larger borders and a name in every chronicle.", "effects": {"expansion": 0.08, "admin": 0.03}, "ai": {"expansion": 0.3, "war": 0.15}},
+    "scholarly": {"name": "Scholarly", "description": "Reads reports, questions old ways, and treasures learning.", "effects": {"research_rate": 0.08, "education": 0.04}, "ai": {"research": 0.3}},
+    "diplomatic": {"name": "Diplomatic", "description": "Prefers patient envoys and fair bargains to open war.", "effects": {"commerce": 0.04, "stability": 0.03}, "ai": {"diplomacy": 0.3, "war": -0.2}},
+    "martial": {"name": "Martial", "description": "Trusts drill, steel, and the counsel of generals.", "effects": {"military": 0.1}, "ai": {"military": 0.2, "war": 0.1}},
+    "just": {"name": "Just", "description": "Believes rulers answer to the same law as everyone else.", "effects": {"stability": 0.05, "legitimacy": 0.04}, "ai": {"welfare": 0.3}},
+    "greedy": {"name": "Acquisitive", "description": "Measures success by the fullness of the treasury.", "effects": {"tax_efficiency": 0.05, "lower_satisfaction": -0.04}, "ai": {"wealth": 0.3, "welfare": -0.2}},
+    "pious": {"name": "Devout", "description": "Seeks harmony through sacred custom and public devotion.", "effects": {"culture": 0.08, "legitimacy": 0.03}, "ai": {"culture": 0.25}},
+    "cautious": {"name": "Cautious", "description": "Weighs every risk and prepares for the worst season.", "effects": {"stability": 0.03, "admin": 0.03}, "ai": {"war": -0.25, "defense": 0.2}},
+    "reckless": {"name": "Reckless", "description": "Acts on bold impulses and lets rivals worry about consequences.", "effects": {"military": 0.04, "expansion": 0.04}, "ai": {"war": 0.3}},
+    "charismatic": {"name": "Charismatic", "description": "Draws crowds and wins loyalty in a single speech.", "effects": {"legitimacy": 0.05, "stability": 0.03}, "ai": {"diplomacy": 0.1}},
+    "ailing": {"name": "Ailing", "description": "Ill health limits the ruler's attention and stamina.", "effects": {"health": -0.04, "admin": -0.03}, "ai": {"research": -0.1}},
+    "pragmatic": {"name": "Pragmatic", "description": "Cares less for doctrine than for what actually works.", "effects": {"industry_efficiency": 0.04, "admin": 0.03}, "ai": {"science": 0.1}}
+  },
+  "given_names": ["Edric", "Maris", "Tovan", "Isolde", "Amara", "Kenan", "Ysolde", "Roric", "Selene", "Joran", "Elian", "Nadia", "Orrin", "Liora", "Cassian", "Mira", "Dain", "Talia", "Varen", "Ophira", "Bram", "Ilyana", "Sorel", "Anwen", "Tarek", "Lysa", "Evren", "Noor", "Aimon", "Thea", "Kael", "Zuri", "Rhea", "Doran", "Yara", "Lucan", "Esme", "Idris", "Maeve", "Corin", "Anara", "Perrin", "Safiya", "Talon", "Wren", "Osric", "Lina"],
+  "epithets": ["the Wise", "the Bold", "the Quiet", "the Builder", "the Fair", "the Iron-willed", "the Patient", "the Kind", "the Unyielding", "the Far-sighted", "the Steadfast", "the Elder", "the Younger", "the Generous", "the Stern", "the Learned", "the Peacemaker", "the Watchful", "the Bright", "the Cautious"],
+  "backgrounds": [
+    "Raised in a river market, learned to count before learning to ride.",
+    "Served as a junior clerk and knows every tax roll by heart.",
+    "Served with the border watch and still keeps a soldier's hours.",
+    "Trained among temple scribes and keeps a careful diary.",
+    "Inherited a modest estate and rebuilt it after a bad harvest.",
+    "Apprenticed to a smith, then to a merchant, then to nobody at all.",
+    "Grew up among herders and still judges people by how they keep their word.",
+    "Studied old charters to settle a dispute over a mill."
+  ]
+}

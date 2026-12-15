@@ -1,0 +1,30 @@
+{
+  "resources": {
+    "grain": {"name": "Grain", "category": "food", "base_price": 2.0, "nutrition": 1.0, "color": "#D9B45B", "description": "Staple cereal harvest. Stores well and feeds most households."},
+    "vegetables": {"name": "Vegetables", "category": "food", "base_price": 2.6, "nutrition": 0.85, "color": "#8DBB6A", "description": "Fresh produce from gardens and riverbanks. Perishable but nourishing."},
+    "fruit": {"name": "Fruit", "category": "food", "base_price": 2.8, "nutrition": 0.6, "color": "#E08A57", "description": "Orchard harvest. Adds variety to diets and sweetens festivals."},
+    "livestock": {"name": "Livestock", "category": "food", "base_price": 4.5, "nutrition": 1.6, "color": "#C98972", "description": "Herds, wool, hides, and meat. Feeds people and supplies tailors."},
+    "bread": {"name": "Bread", "category": "food", "base_price": 5.2, "nutrition": 1.25, "color": "#E6C27B", "description": "Baked flour. High food value and a mark of urban life."},
+    "timber": {"name": "Timber", "category": "raw", "base_price": 2.2, "nutrition": 0.0, "color": "#8A6A45", "description": "Felled wood. Fuel, scaffolding, and raw material for carpenters."},
+    "stone": {"name": "Stone", "category": "raw", "base_price": 2.4, "nutrition": 0.0, "color": "#9BA1A6", "description": "Quarried rock. The backbone of durable construction."},
+    "clay": {"name": "Clay", "category": "raw", "base_price": 1.6, "nutrition": 0.0, "color": "#B8714F", "description": "Riverbank earth. Fired into pottery or mixed into building materials."},
+    "iron_ore": {"name": "Iron Ore", "category": "raw", "base_price": 4.0, "nutrition": 0.0, "color": "#7B838F", "description": "Dark ore from mountain mines. Smelted into wrought iron."},
+    "copper_ore": {"name": "Copper Ore", "category": "raw", "base_price": 4.6, "nutrition": 0.0, "color": "#C77F4A", "description": "Reddish ore prized for early tools and ornament."},
+    "coal": {"name": "Coal", "category": "raw", "base_price": 2.0, "nutrition": 0.0, "color": "#4B4F59", "description": "Dense fuel for smelters and, later, for engines."},
+    "lumber": {"name": "Lumber", "category": "intermediate", "base_price": 4.0, "nutrition": 0.0, "color": "#B08A5A", "description": "Sawn planks for furniture, tools, and fine building work."},
+    "flour": {"name": "Flour", "category": "intermediate", "base_price": 3.8, "nutrition": 0.3, "color": "#E9D7B0", "description": "Milled grain. Ready for bakers and hungry towns."},
+    "iron": {"name": "Iron", "category": "intermediate", "base_price": 8.2, "nutrition": 0.0, "color": "#A7B0BD", "description": "Smelted metal. Strong tools and weapons begin here."},
+    "copper": {"name": "Copper", "category": "intermediate", "base_price": 8.6, "nutrition": 0.0, "color": "#D68D52", "description": "Smelted copper for bronze tools, roofing, and trade."},
+    "tools": {"name": "Tools", "category": "manufactured", "base_price": 14.0, "nutrition": 0.0, "color": "#6FA6C9", "description": "Axes, ploughs, hammers, and saws. Better tools lift every trade."},
+    "clothing": {"name": "Clothing", "category": "manufactured", "base_price": 9.0, "nutrition": 0.0, "color": "#C58DB0", "description": "Spun cloth and sturdy garments made from hides and wool."},
+    "furniture": {"name": "Furniture", "category": "manufactured", "base_price": 11.0, "nutrition": 0.0, "color": "#A57C5B", "description": "Tables, chests, beds, and fine joinery. A sign of comfort."},
+    "building_materials": {"name": "Building Materials", "category": "manufactured", "base_price": 6.0, "nutrition": 0.0, "color": "#C0A27E", "description": "Cut stone, mortar, and dressed blocks for grand projects."},
+    "pottery": {"name": "Pottery", "category": "manufactured", "base_price": 5.5, "nutrition": 0.0, "color": "#CC805A", "description": "Fired vessels for storing grain, oil, and water."}
+  },
+  "categories": {
+    "food": "Food",
+    "raw": "Raw Materials",
+    "intermediate": "Refined Goods",
+    "manufactured": "Crafted Goods"
+  }
+}

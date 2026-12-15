@@ -1,0 +1,1201 @@
+class_name InspectorPanel
+extends PanelContainer
+## Right-hand inspector. Shows real state for the world, regions, settlements,
+## civilizations, notables, wars, and trade routes, with actions in Manage mode.
+
+var app: Node = null
+var _scroll: ScrollContainer = null
+var _content: VBoxContainer = null
+var _kicker: Label = null
+var _title: Label = null
+var _subtitle: Label = null
+var _overview_btn: Button = null
+var _pending_scroll: int = 0
+var _last_sel_key: String = ""
+var _built: bool = false
+
+
+func _ready() -> void:
+	anchor_left = 1.0
+	anchor_right = 1.0
+	anchor_top = 0.0
+	anchor_bottom = 1.0
+	offset_left = -402.0
+	offset_right = -10.0
+	offset_top = 76.0
+	offset_bottom = -46.0
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	var sbx: StyleBoxFlat = UIKit.sb(UITheme.panel(), UITheme.border_soft(), 10, 1)
+	add_theme_stylebox_override("panel", sbx)
+	var root: VBoxContainer = UIKit.vbox(0)
+	add_child(root)
+	# Header.
+	var head: VBoxContainer = UIKit.vbox(5)
+	root.add_child(UIKit.margin(head, 16, 12, 12, 10))
+	var top_row: HBoxContainer = UIKit.hbox(6)
+	_kicker = UIKit.label("", 10, UITheme.faint())
+	_kicker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_kicker.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	top_row.add_child(_kicker)
+	_overview_btn = UIKit.small_button("Overview", "ghost", 11)
+	_overview_btn.custom_minimum_size = Vector2(64, 26)
+	_overview_btn.tooltip_text = "Return to the world overview"
+	_overview_btn.pressed.connect(func() -> void: app.set_selection({"type": "world", "id": -1}))
+	top_row.add_child(_overview_btn)
+	head.add_child(top_row)
+	_title = UIKit.label("", 26, UITheme.text(), true)
+	_title.clip_text = true
+	head.add_child(_title)
+	_subtitle = UIKit.label("", 11, UITheme.dim())
+	_subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	head.add_child(_subtitle)
+	root.add_child(UIKit.hsep())
+	# Scroll body.
+	_scroll = UIKit.make_scroll()
+	root.add_child(_scroll)
+	_content = VBoxContainer.new()
+	_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_content.add_theme_constant_override("separation", 8)
+	_scroll.add_child(UIKit.margin(_content, 14, 12, 14, 16))
+	_built = true
+
+
+func _set_header(kicker: String, title: String, subtitle: String) -> void:
+	_kicker.text = kicker.to_upper()
+	_title.text = title
+	_title.tooltip_text = title
+	_subtitle.text = subtitle
+	_subtitle.visible = subtitle != ""
+
+
+func refresh() -> void:
+	if not _built or app == null or app.world == null:
+		return
+	var world: WorldState = app.world
+	var sel: Dictionary = app.selection
+	var t: String = str(sel.get("type", "world"))
+	var key: String = "%s:%d:%d" % [t, int(sel.get("id", -1)), int(sel.get("civ_id", -1))]
+	if key != _last_sel_key:
+		_last_sel_key = key
+		_pending_scroll = 0
+	else:
+		_pending_scroll = _scroll.scroll_vertical
+	_overview_btn.visible = t != "world"
+	UIKit.clear(_content)
+	_set_header("", "", "")
+	match t:
+		"region":
+			_build_region(world, int(sel.get("id", -1)))
+		"settlement":
+			_build_settlement(world, int(sel.get("id", -1)))
+		"civ":
+			_build_civ(world, int(sel.get("id", -1)))
+		"notable":
+			_build_notable(world, sel)
+		"war":
+			_build_war(world, int(sel.get("id", -1)))
+		"route":
+			_build_route(world, int(sel.get("id", -1)))
+		_:
+			_build_world(world)
+	call_deferred("_apply_scroll")
+
+
+func _apply_scroll() -> void:
+	if _scroll != null and is_instance_valid(_scroll):
+		_scroll.scroll_vertical = _pending_scroll
+
+
+# ------------------------------ BUILD HELPERS ------------------------------
+
+func _section(text: String) -> void:
+	_content.add_child(UIKit.spacer(true, Vector2(0, 2)))
+	_content.add_child(UIKit.section(text))
+
+
+func _card_vbox(pad_h: int = 12, pad_v: int = 10) -> VBoxContainer:
+	var p: PanelContainer = UIKit.card(pad_h, pad_v)
+	var v: VBoxContainer = UIKit.vbox(6)
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	p.add_child(v)
+	_content.add_child(p)
+	return v
+
+
+func _kv(parent: Control, name_text: String, value_text: String, col: Variant = null) -> HBoxContainer:
+	return UIKit.stat_row(parent, name_text, value_text, col)
+
+
+func _bar_stat(parent: Control, label_text: String, ratio: float, value_text: String, color: Color) -> void:
+	var top: HBoxContainer = UIKit.hbox(6)
+	var l: Label = UIKit.label(label_text, 12, UITheme.dim())
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var v: Label = UIKit.label(value_text, 12, UITheme.text())
+	top.add_child(l)
+	top.add_child(v)
+	parent.add_child(top)
+	parent.add_child(UIKit.bar(ratio, color, 7))
+
+
+func _chip_flow(parent: Control, texts: Array) -> HFlowContainer:
+	var flow: HFlowContainer = HFlowContainer.new()
+	flow.add_theme_constant_override("h_separation", 5)
+	flow.add_theme_constant_override("v_separation", 5)
+	flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	parent.add_child(flow)
+	for item: Variant in texts:
+		flow.add_child(UIKit.chip(str(item), UITheme.inset(), UITheme.dim(), 10))
+	return flow
+
+
+func _list_button(parent: Control, title: String, sub: String, on_press: Callable, btn_text: String = "View", variant: String = "secondary", disabled: bool = false, tooltip: String = "") -> Button:
+	# Title and action share one line; the detail line runs the full card width
+	# below them so long costs and reasons wrap instead of being cut off.
+	var h: HBoxContainer = UIKit.hbox(8)
+	parent.add_child(h)
+	var tl: Label = UIKit.label(title, 12, UITheme.text())
+	tl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tl.clip_text = true
+	tl.tooltip_text = title
+	tl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	h.add_child(tl)
+	var b: Button = UIKit.small_button(btn_text, variant, 11)
+	b.custom_minimum_size = Vector2(maxf(56.0, float(btn_text.length()) * 7.4 + 18.0), 28)
+	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	b.disabled = disabled
+	b.tooltip_text = tooltip if tooltip != "" else title
+	if not disabled:
+		b.pressed.connect(on_press)
+	h.add_child(b)
+	if sub != "":
+		var sl: Label = UIKit.wrapped(sub, 10, UITheme.faint())
+		parent.add_child(sl)
+		parent.add_child(UIKit.spacer(false, Vector2(0, 3)))
+	return b
+
+
+func _action_button(parent: Control, text: String, on_press: Callable, variant: String = "secondary", disabled: bool = false, tooltip: String = "") -> Button:
+	var b: Button = UIKit.small_button(text, variant, 11)
+	b.disabled = disabled
+	b.tooltip_text = tooltip
+	if not disabled:
+		b.pressed.connect(on_press)
+	parent.add_child(b)
+	return b
+
+
+func _make_chart(parent: Control, series: Array, suffix: String = "", y_format: String = "%.0f") -> LineChart:
+	var ch: LineChart = LineChart.new()
+	parent.add_child(ch)
+	ch.set_series(series, suffix, y_format)
+	return ch
+
+
+func _hist_points(hist: Array, key: String) -> Array:
+	var pts: Array = []
+	for e: Variant in hist:
+		if typeof(e) != TYPE_DICTIONARY:
+			continue
+		var d: Dictionary = e
+		if not d.has(key):
+			continue
+		var x: float = float(d.get("year", 0))
+		var y: float = float(d.get(key, 0.0))
+		if is_nan(y) or is_inf(y):
+			continue
+		pts.append(Vector2(x, y))
+	return pts
+
+
+func _cost_text(cost: Dictionary) -> String:
+	var parts: Array[String] = []
+	var gold: float = float(cost.get("gold", 0.0))
+	if gold > 0.0:
+		parts.append("%d gold" % int(round(gold)))
+	var goods: Dictionary = cost.get("goods", {})
+	for gid: String in goods:
+		parts.append("%d %s" % [int(round(float(goods[gid]))), GameData.resource_name(gid).to_lower()])
+	if parts.is_empty():
+		return "no cost"
+	return ", ".join(parts)
+
+
+func _region_label(r: RegionState) -> String:
+	if r == null:
+		return "Unknown"
+	if not r.land:
+		return "Lake" if r.lake else "Open Sea"
+	if r.settlement_id >= 0:
+		var s: SettlementState = app.world.settlement(r.settlement_id)
+		if s != null:
+			return s.name
+	return "%s District %d,%d" % [r.biome_display(), r.x + 1, r.y + 1]
+
+
+func _point_button(parent: Control, text: String, on_press: Callable, variant: String = "ghost") -> Button:
+	var b: Button = UIKit.small_button(text, variant, 11)
+	b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	b.pressed.connect(on_press)
+	parent.add_child(b)
+	return b
+
+
+func _event_button(parent: Control, e: Dictionary) -> void:
+	var eid: int = int(e.get("id", 0))
+	var title: String = "[Year %d] %s" % [int(e.get("year", 0)), str(e.get("title", ""))]
+	var b: Button = UIKit.small_button(title, "ghost", 11)
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.clip_text = true
+	b.tooltip_text = "Open this event in the chronicle"
+	b.pressed.connect(func() -> void: app.open_chronicle(eid))
+	parent.add_child(b)
+
+
+# ------------------------------ WORLD PANEL --------------------------------
+
+func _build_world(world: WorldState) -> void:
+	_set_header("World overview", world.world_name, "%s %d, Year %d · %s · Seed %d" % [WorldState.MONTH_NAMES[clampi(world.month, 0, 11)], 15, world.year, world.era_name, world.seed_value])
+	var alive: Array[CivilizationState] = world.alive_civs()
+	var pop: float = 0.0
+	for s: SettlementState in world.settlements:
+		pop += s.population
+	var stability: float = 0.0
+	var treasury: float = 0.0
+	var techs: int = 0
+	for c: CivilizationState in alive:
+		stability += c.stability
+		treasury += c.treasury
+		techs += c.techs.size()
+	stability /= float(maxi(1, alive.size()))
+	var active_wars: int = 0
+	for w: WarState in world.wars:
+		if w.active:
+			active_wars += 1
+	var trade_total: float = 0.0
+	for rt: TradeRouteState in world.trade_routes:
+		if rt.active:
+			trade_total += rt.value
+	# Role banner.
+	var role: String = app.role()
+	var role_title: String = {"observer": "Observer", "steward": "Steward", "manage": "Manage"}.get(role, "Observer")
+	var role_desc: String = {
+		"observer": "You watch. The world writes its own story without your hand.",
+		"steward": "You cannot edit realms, but you may use world powers on the map: rains, harvests, inspiration, and aid.",
+		"manage": "You govern one realm. Build, tax, pass laws, set research, and direct diplomacy for your people."
+	}.get(role, "")
+	var banner: VBoxContainer = _card_vbox(12, 10)
+	var bh: HBoxContainer = UIKit.hbox(8)
+	var rl: Label = UIKit.label(role_title.to_upper(), 11, UITheme.accent())
+	rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bh.add_child(rl)
+	if role == "manage":
+		var pc: CivilizationState = app.player_civ()
+		bh.add_child(UIKit.chip(pc.name if pc != null else "Realm lost", UITheme.accent_soft(), UITheme.accent(), 10))
+	banner.add_child(bh)
+	banner.add_child(UIKit.wrapped(role_desc, 12, UITheme.dim()))
+	# Headline numbers.
+	var card: VBoxContainer = _card_vbox()
+	_kv(card, "People", UIKit.fmt_int(pop))
+	_kv(card, "Living realms", "%d of %d" % [alive.size(), world.civs.size()])
+	_kv(card, "Settlements", str(world.settlements.size()))
+	_kv(card, "Combined knowledge", "%d discoveries" % techs)
+	_kv(card, "Average stability", "%d%%" % int(round(stability * 100.0)), UITheme.value_color(stability))
+	_kv(card, "Combined treasury", UIKit.fmt_money(treasury), UITheme.accent())
+	_kv(card, "Active wars", str(active_wars), UITheme.bad() if active_wars > 0 else UITheme.good())
+	_kv(card, "Trade value", "%s gold/mo" % UIKit.fmt_int(trade_total), UITheme.accent())
+	_kv(card, "Grain price", "%.2f gold" % float(world.prices.get("grain", 2.0)))
+	_kv(card, "Food coverage", "%d%%" % int(round(_world_food(world) * 100.0)), UITheme.value_color(_world_food(world)))
+	# Charts.
+	_section("Long trends")
+	var p1: Array = _hist_points(world.world_history, "population")
+	_make_chart(_content, [{"name": "People", "color": UITheme.accent(), "points": p1}], "", "%.0f")
+	var p2: Array = _hist_points(world.world_history, "grain_price")
+	_make_chart(_content, [{"name": "Grain price", "color": UITheme.warn(), "points": p2}], " gold", "%.2f")
+	# Rankings.
+	_section("Great realms by population")
+	var ranked: Array = []
+	for c: CivilizationState in alive:
+		ranked.append([_civ_pop(world, c), c])
+	ranked.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) > float(b[0]))
+	var rank_card: VBoxContainer = _card_vbox(10, 8)
+	for i: int in range(mini(6, ranked.size())):
+		var c2: CivilizationState = ranked[i][1]
+		var cid: int = c2.id
+		_list_button(rank_card, "%d. %s" % [i + 1, c2.name], "%s · %s · %d people · %d districts · %d discoveries" % [c2.culture_name, GameData.government_name(c2.government), int(round(float(ranked[i][0]))), world.region_count(cid), c2.techs.size()], func() -> void: app.set_selection({"type": "civ", "id": cid}), "View")
+	if ranked.is_empty():
+		rank_card.add_child(UIKit.dim_label("No realms remain."))
+	# Active wars.
+	if active_wars > 0:
+		_section("Wars")
+		var war_card: VBoxContainer = _card_vbox(10, 8)
+		for w: WarState in world.wars:
+			if not w.active:
+				continue
+			var wid: int = w.id
+			_list_button(war_card, w.display_name(world), "Began Year %d · war score %s · %d battles" % [w.start_year, UIKit.signed_int(w.warscore), w.battles], func() -> void: app.set_selection({"type": "war", "id": wid}), "View", "danger")
+	# Recent events.
+	_section("Latest chronicle entries")
+	var ev_card: VBoxContainer = _card_vbox(10, 8)
+	var recent: Array[Dictionary] = Chronicle.latest(world, 5, 2)
+	if recent.is_empty():
+		ev_card.add_child(UIKit.dim_label("No major events yet."))
+	for e: Dictionary in recent:
+		_event_button(ev_card, e)
+	# Quick links.
+	_section("Explore")
+	var qrow: HFlowContainer = HFlowContainer.new()
+	qrow.add_theme_constant_override("h_separation", 6)
+	qrow.add_theme_constant_override("v_separation", 6)
+	_content.add_child(qrow)
+	_action_button(qrow, "Open Atlas", func() -> void: app.open_modal("overview"), "secondary")
+	_action_button(qrow, "Full Chronicle", func() -> void: app.open_modal("chronicle"), "secondary")
+	_action_button(qrow, "World Powers", func() -> void: app.open_modal("powers"), "secondary")
+
+
+func _world_food(world: WorldState) -> float:
+	var sum: float = 0.0
+	var wsum: float = 0.0
+	for s: SettlementState in world.settlements:
+		sum += s.last_food_ratio * s.population
+		wsum += s.population
+	return sum / maxf(1.0, wsum)
+
+
+func _civ_pop(world: WorldState, civ: CivilizationState) -> float:
+	var sum: float = 0.0
+	for s: SettlementState in world.settlements:
+		if s.civ_id == civ.id:
+			sum += s.population
+	return sum
+
+
+# ------------------------------ REGION PANEL -------------------------------
+
+func _build_region(world: WorldState, rid: int) -> void:
+	var r: RegionState = world.region(rid)
+	if r == null:
+		_set_header("District", "Unknown district", "")
+		return
+	var owner: CivilizationState = world.civ(r.owner) if r.owner >= 0 else null
+	var sub: String = r.biome_display()
+	if owner != null:
+		sub += " · " + owner.name
+	else:
+		sub += " · unclaimed"
+	_set_header("District" if r.land else "Water", _region_label(r), sub)
+	var card: VBoxContainer = _card_vbox()
+	if r.land and owner != null:
+		var ocid: int = owner.id
+		_list_button(card, "Realm: " + owner.name, "%s · %s · led by %s" % [GameData.government_name(owner.government), owner.culture_name, owner.ruler.name if owner.ruler != null else "no ruler"], func() -> void: app.set_selection({"type": "civ", "id": ocid}), "View")
+	if r.settlement_id >= 0:
+		var s: SettlementState = world.settlement(r.settlement_id)
+		if s != null:
+			var sid: int = s.id
+			_list_button(card, "Settlement: " + s.name, "%s people · %s · satisfaction %d%%" % [UIKit.fmt_int(s.population), s.tier, int(round(s.satisfaction * 100.0))], func() -> void: app.set_selection({"type": "settlement", "id": sid}), "View")
+	_kv(card, "Coordinates", "%d, %d" % [r.x + 1, r.y + 1])
+	_kv(card, "Biome", r.biome_display())
+	_kv(card, "Elevation", "%d%%" % int(round(r.elevation * 100.0)))
+	_kv(card, "Coast or river", ("Coast" if world.is_coastal(r.id) else "Inland") + (" · River" if r.river else ""))
+	if not r.land:
+		_kv(card, "Pollution", "%d%%" % int(round(r.pollution * 100.0)), UITheme.value_color(1.0 - r.pollution))
+		return
+	_section("Climate")
+	var ccard: VBoxContainer = _card_vbox()
+	_kv(ccard, "Temperature", "%d°C" % int(round(r.temperature)))
+	_kv(ccard, "Rainfall", "%d mm/year" % int(round(r.rainfall)))
+	_kv(ccard, "Weather now", "%d mm this season" % int(round(r.rain_current)))
+	_section("Land and ecology")
+	var ecard: VBoxContainer = _card_vbox()
+	_kv(ecard, "Fertility (base)", "%d%%" % int(round(r.base_fertility * 100.0)))
+	_bar_stat(ecard, "Soil health", clampf((r.soil_health - 0.3) / 0.85, 0.0, 1.0), "%d%%" % int(round(r.soil_health * 100.0)), UITheme.value_color(clampf((r.soil_health - 0.3) / 0.85, 0.0, 1.0)))
+	_bar_stat(ecard, "Forest cover", clampf(r.forest, 0.0, 1.0), "%d%%" % int(round(r.forest * 100.0)), Color("#6fae72"))
+	_bar_stat(ecard, "Pollution", clampf(r.pollution, 0.0, 1.0), "%d%%" % int(round(r.pollution * 100.0)), UITheme.value_color(1.0 - r.pollution))
+	if r.anomaly != "":
+		var acard: VBoxContainer = _card_vbox()
+		_kv(acard, "Disaster", r.anomaly_display(), UITheme.bad())
+		_kv(acard, "Months remaining", str(r.anomaly_months))
+		_kv(acard, "Severity", "%d%%" % int(round(r.anomaly_severity * 100.0)), UITheme.bad())
+		if r.anomaly_event > 0:
+			_action_button(acard, "Open disaster entry", func() -> void: app.open_chronicle(r.anomaly_event), "ghost")
+	_section("Deposits")
+	var dcard: VBoxContainer = _card_vbox()
+	var any_dep: bool = false
+	for k: Variant in r.deposits:
+		var rich: float = float(r.deposits[k])
+		if rich < 0.04:
+			continue
+		any_dep = true
+		var key: String = str(k)
+		_bar_stat(dcard, GameData.resource_name(key), clampf(rich, 0.0, 1.0), "%d%% rich" % int(round(rich * 100.0)), Color(str(WorldMap.RESOURCE_COLORS.get(key, "#b0b7c3"))))
+	if not any_dep:
+		dcard.add_child(UIKit.dim_label("No deposits worth mining here."))
+	_section("District history")
+	var hcard: VBoxContainer = _card_vbox(10, 8)
+	var found_ev: bool = false
+	for e: Dictionary in Chronicle.filtered(world, "all", -1, 1, 60):
+		if int(e.get("region_id", -1)) == r.id:
+			_event_button(hcard, e)
+			found_ev = true
+			break
+	if not found_ev:
+		hcard.add_child(UIKit.dim_label("Nothing notable has happened in this district yet."))
+	if owner != null and app.is_manage() and owner.id == app.player_civ().id:
+		hcard.add_child(UIKit.wrapped("To settle this district, open one of your settlements and use the Found Settlement list.", 11, UITheme.dim()))
+
+
+# ------------------------------ SETTLEMENT PANEL ---------------------------
+
+func _build_settlement(world: WorldState, sid: int) -> void:
+	var s: SettlementState = world.settlement(sid)
+	if s == null:
+		_set_header("Settlement", "Abandoned", "")
+		return
+	var civ: CivilizationState = world.civ(s.civ_id)
+	var r: RegionState = world.region(s.region_id)
+	var sub: String = "%s%s" % [civ.name if civ != null else "No realm", " · " + r.biome_display() if r != null else ""]
+	sub += " · founded Year %d" % s.founded_year
+	_set_header("Settlement · " + s.tier, s.name, sub)
+	var can_manage: bool = app.is_manage() and civ != null and app.player_civ() != null and app.player_civ().id == civ.id
+	if civ != null:
+		var cid: int = civ.id
+		var cc: VBoxContainer = _card_vbox(12, 8)
+		_list_button(cc, civ.name, "%s · %s" % [GameData.government_name(civ.government), civ.culture_name], func() -> void: app.set_selection({"type": "civ", "id": cid}), "Realm")
+		if r != null:
+			var rid: int = r.id
+			_list_button(cc, "%s District %d,%d" % [r.biome_display(), r.x + 1, r.y + 1], "Biome and climate of the home district", func() -> void: app.set_selection({"type": "region", "id": rid}), "District")
+	# Vital statistics.
+	var card: VBoxContainer = _card_vbox()
+	_kv(card, "People", UIKit.fmt_int(s.population))
+	_kv(card, "Settlement wealth", UIKit.fmt_int(s.wealth) + " gold")
+	_kv(card, "Output", "%s gold/mo" % UIKit.fmt_int(s.production_value), UITheme.accent())
+	_kv(card, "Income / taxes", "%s / %s gold per month" % [UIKit.fmt_int(s.income), UIKit.fmt_int(s.taxes)])
+	_kv(card, "Exports / imports", "%s / %s gold per month" % [UIKit.fmt_int(s.export_value), UIKit.fmt_int(s.import_value)])
+	_bar_stat(card, "Satisfaction", clampf(s.satisfaction, 0.0, 1.0), "%d%%" % int(round(s.satisfaction * 100.0)), UITheme.value_color(s.satisfaction))
+	_bar_stat(card, "Food coverage", clampf(s.last_food_ratio, 0.0, 1.0), "%d%% · %.1f months stored" % [int(round(s.last_food_ratio * 100.0)), s.food_months], UITheme.value_color(s.last_food_ratio))
+	_bar_stat(card, "Clothing", clampf(s.last_clothing_ratio, 0.0, 1.0), "%d%%" % int(round(s.last_clothing_ratio * 100.0)), UITheme.value_color(s.last_clothing_ratio))
+	_bar_stat(card, "Infrastructure", clampf(s.infrastructure / 100.0, 0.0, 1.0), "%d%%" % int(round(s.infrastructure)), UITheme.teal())
+	_bar_stat(card, "Housing occupancy", clampf(s.housing_use_ratio(), 0.0, 1.5) / 1.5 * 1.0, "%s of %s places" % [UIKit.fmt_int(s.population), UIKit.fmt_int(s.housing_cap)], UITheme.value_color(1.0 - maxf(0.0, s.housing_use_ratio() - 1.0) * 2.0))
+	_kv(card, "Workforce", "%s of %s jobs · %d%% without work" % [UIKit.fmt_int(s.workforce), UIKit.fmt_int(s.jobs_total), int(round(s.unemployment * 100.0))])
+	_kv(card, "Trade volume", "%s units per month" % UIKit.fmt_int(s.trade_volume))
+	if s.epidemic_months > 0:
+		_kv(card, "Epidemic", "Fever for %d more months" % s.epidemic_months, UITheme.bad())
+	if s.unrest > 0.35:
+		_kv(card, "Unrest", "%d%%" % int(round(s.unrest * 100.0)), UITheme.warn())
+	if s.governor != null:
+		var gid: int = s.governor.id
+		var gcid: int = s.civ_id
+		_list_button(card, "Governor: " + s.governor.name, "Age %d · %s" % [s.governor.age, s.governor.trait_names()], func() -> void: app.set_selection({"type": "notable", "civ_id": gcid, "id": gid}), "View")
+	# Services.
+	_section("Public services")
+	var sv: VBoxContainer = _card_vbox()
+	var svc_defs: Array = [["water", "Water", UITheme.info()], ["health", "Health", UITheme.good()], ["education", "Education", UITheme.accent()], ["research", "Research", UITheme.teal()], ["commerce", "Commerce", UITheme.warn()], ["order", "Public order", UITheme.bad()]]
+	for def: Array in svc_defs:
+		var val: float = float(s.services.get(def[0], 0.0))
+		_bar_stat(sv, str(def[1]), clampf(val / 1.6, 0.0, 1.0), "%d" % int(round(val * 100.0)), def[2])
+	# Classes.
+	_section("Social classes")
+	var cl: VBoxContainer = _card_vbox(12, 8)
+	for cid2: String in GameData.CLASS_IDS:
+		var share: float = float(s.classes.get(cid2, 0.0))
+		if share <= 0.004:
+			continue
+		var csat: float = float(s.class_satisfaction.get(cid2, 0.5))
+		_bar_stat(cl, "%s · %d%% of people" % [GameData.class_display(cid2), int(round(share * 100.0))], clampf(csat, 0.0, 1.0), "%d%% content" % int(round(csat * 100.0)), UITheme.value_color(csat))
+	# Food and stores.
+	_section("Granaries and stores")
+	var inv: VBoxContainer = _card_vbox(12, 8)
+	var food_ids: Array[String] = GameData.food_ids()
+	var food_row: HFlowContainer = HFlowContainer.new()
+	food_row.add_theme_constant_override("h_separation", 5)
+	food_row.add_theme_constant_override("v_separation", 5)
+	inv.add_child(food_row)
+	for fid: String in food_ids:
+		var amt: float = float(s.inventory.get(fid, 0.0))
+		if amt >= 0.05:
+			food_row.add_child(UIKit.chip("%s %s" % [GameData.resource_name(fid), UIKit.fmt_int(amt)], UITheme.inset(), UITheme.text(), 10))
+	inv.add_child(UIKit.label("Stored: %s units of %s capacity" % [UIKit.fmt_int(_inv_total(s)), UIKit.fmt_int(s.storage_cap)], 11, UITheme.dim()))
+	var goods_row: HFlowContainer = HFlowContainer.new()
+	goods_row.add_theme_constant_override("h_separation", 5)
+	goods_row.add_theme_constant_override("v_separation", 5)
+	inv.add_child(goods_row)
+	for gid2: String in GameData.resources:
+		if food_ids.has(gid2):
+			continue
+		var amt2: float = float(s.inventory.get(gid2, 0.0))
+		if amt2 >= 0.5:
+			goods_row.add_child(UIKit.chip("%s %s" % [GameData.resource_name(gid2), UIKit.fmt_int(amt2)], UITheme.inset(), UITheme.dim(), 10))
+	# Buildings owned.
+	_section("Buildings")
+	var bcard: VBoxContainer = _card_vbox(12, 8)
+	var bflow: HFlowContainer = HFlowContainer.new()
+	bflow.add_theme_constant_override("h_separation", 5)
+	bflow.add_theme_constant_override("v_separation", 5)
+	bcard.add_child(bflow)
+	for bid: String in s.buildings:
+		if int(s.buildings[bid]) > 0:
+			bflow.add_child(UIKit.chip("%s %d" % [GameData.building_name(bid), int(s.buildings[bid])], UITheme.panel_hi(), UITheme.text(), 10))
+	if s.buildings.is_empty():
+		bcard.add_child(UIKit.dim_label("No buildings stand here yet."))
+	# History chart and log.
+	_section("Local history")
+	var hp: Array = _hist_points(s.history, "pop")
+	_make_chart(_content, [{"name": "People", "color": UITheme.accent(), "points": hp}], "", "%.0f")
+	if not s.log.is_empty():
+		var log_card: VBoxContainer = _card_vbox(10, 8)
+		for i: int in range(s.log.size() - 1, maxi(-1, s.log.size() - 8), -1):
+			log_card.add_child(UIKit.label(s.log[i], 11, UITheme.dim(), false, true))
+	# Recent local events.
+	var ev_card: VBoxContainer = _card_vbox(10, 8)
+	var ev_count: int = 0
+	for e: Dictionary in Chronicle.events_for_settlement(world, s.id, 4):
+		_event_button(ev_card, e)
+		ev_count += 1
+	if ev_count == 0:
+		ev_card.add_child(UIKit.dim_label("No recorded events for this settlement yet."))
+	if can_manage:
+		# Player actions.
+		_section("Govern this settlement")
+		var act: VBoxContainer = _card_vbox(12, 10)
+		var upkeep: Dictionary = ConstructionSim.can_upgrade_infrastructure(world, civ, s)
+		var icost: Dictionary = ConstructionSim.infrastructure_cost(world, civ, s)
+		_list_button(act, "Improve roads and bridges", "Cost: %s · raises infrastructure by 8 points (now %d%%)" % [_cost_text(icost), int(round(s.infrastructure))], func() -> void: _do_infra(sid), "Build", "primary" if bool(upkeep["ok"]) else "secondary", not bool(upkeep["ok"]), str(upkeep.get("reason", "")))
+		act.add_child(UIKit.dim_label("Building and upgrading"))
+		for bid2: String in GameData.buildings:
+			_add_build_row(act, s, civ, bid2)
+		act.add_child(UIKit.dim_label("Found a new settlement"))
+		var sites: Array[Dictionary] = ConstructionSim.valid_found_sites(world, civ, 6)
+		if sites.is_empty():
+			act.add_child(UIKit.wrapped("No suitable site is within reach (three land steps). Your realm may be boxed in, or the land nearby is poor.", 11, UITheme.faint()))
+		for site: Dictionary in sites:
+			var target_rid: int = int(site["region_id"])
+			var origin_id: int = int(site["origin_id"])
+			var tr: RegionState = world.region(target_rid)
+			var chk: Dictionary = ConstructionSim.can_found(world, civ, origin_id, target_rid)
+			var tlabel: String = "%s District %d,%d" % [tr.biome_display() if tr != null else "Land", (tr.x + 1) if tr != null else 0, (tr.y + 1) if tr != null else 0]
+			var needed: String = "Needs 58 gold, %s" % _cost_text({"goods": ConstructionSim.FOUND_GOODS, "gold": 0.0})
+			var ok: bool = bool(chk["ok"])
+			var site_desc: String = ("Suitability %d%% · %s" % [int(round(float(site.get("suitability", 0.5)) * 100.0)), needed]) if ok else str(chk.get("reason", ""))
+			_list_button(act, "Found at " + tlabel, site_desc, func() -> void: _do_found(origin_id, target_rid), "Found", "primary" if ok else "secondary", not ok, "" if ok else site_desc)
+	else:
+		_section("Actions")
+		var note: VBoxContainer = _card_vbox(12, 10)
+		if app.is_manage():
+			note.add_child(UIKit.wrapped("You can only direct your own realm. Switch to its settlements to build and govern.", 11, UITheme.dim()))
+		else:
+			note.add_child(UIKit.wrapped("This settlement governs itself. Choose the Manage role for a new world to direct a realm yourself, or use Steward world powers on the map.", 11, UITheme.dim()))
+
+
+func _inv_total(s: SettlementState) -> float:
+	var t: float = 0.0
+	for k: Variant in s.inventory:
+		t += maxf(0.0, float(s.inventory[k]))
+	return t
+
+
+func _add_build_row(parent: Control, s: SettlementState, civ: CivilizationState, bid: String) -> void:
+	var bdef: Dictionary = GameData.buildings.get(bid, {})
+	var lvl: int = int(s.buildings.get(bid, 0))
+	var chk: Dictionary = ConstructionSim.can_build(app.world, civ, s, bid)
+	var bname: String = str(bdef.get("name", bid.capitalize()))
+	var cat: String = str(bdef.get("category", ""))
+	var cost: Dictionary = chk.get("cost", {})
+	var sub: String = "%s · %s" % [cat, _cost_text(cost) if not cost.is_empty() else "—"]
+	if lvl > 0:
+		sub = "Level %d · %s · %s" % [lvl, cat, _cost_text(cost) if not cost.is_empty() else "—"]
+	var title: String = "%s%s" % [bname, ("  (%d)" % lvl) if lvl > 0 else ""]
+	var ok: bool = bool(chk["ok"])
+	var reason: String = str(bdef.get("description", ""))
+	if not ok:
+		reason = str(chk.get("reason", "")) + "\n" + reason
+	_list_button(parent, title, sub, func() -> void: _do_build(s.id, bid), "Upgrade" if lvl > 0 else "Build", "primary" if ok else "secondary", not ok, reason)
+
+
+# ------------------------------ CIV PANEL ----------------------------------
+
+func _build_civ(world: WorldState, cid: int) -> void:
+	var civ: CivilizationState = world.civ(cid)
+	if civ == null or not civ.alive:
+		_set_header("Realm", "Realm vanished", "")
+		return
+	var can_manage: bool = app.is_manage() and app.player_civ() != null and app.player_civ().id == civ.id
+	var sub: String = "%s · %s · founded Year %d" % [GameData.government_name(civ.government), civ.culture_name, civ.founded_year]
+	if can_manage:
+		sub += " · your realm"
+	_set_header("Realm" + (" · Your realm" if can_manage else ""), civ.name, sub)
+	var pop: float = _civ_pop(world, civ)
+	# Vital statistics.
+	var card: VBoxContainer = _card_vbox()
+	_kv(card, "People", UIKit.fmt_int(pop))
+	_kv(card, "Settlements / districts", "%d / %d" % [civ.settlement_ids.size(), world.region_count(civ.id)])
+	_bar_stat(card, "Stability", clampf(civ.stability, 0.0, 1.0), "%d%%" % int(round(civ.stability * 100.0)), UITheme.value_color(civ.stability))
+	_bar_stat(card, "Average satisfaction", clampf(civ.avg_satisfaction, 0.0, 1.0), "%d%%" % int(round(civ.avg_satisfaction * 100.0)), UITheme.value_color(civ.avg_satisfaction))
+	_bar_stat(card, "Food security", clampf(civ.food_security, 0.0, 1.0), "%d%%" % int(round(civ.food_security * 100.0)), UITheme.value_color(civ.food_security))
+	_bar_stat(card, "Legitimacy", clampf(civ.legitimacy, 0.0, 1.0), "%d%%" % int(round(civ.legitimacy * 100.0)), UITheme.value_color(civ.legitimacy))
+	_kv(card, "Treasury", "%s gold" % UIKit.fmt_int(civ.treasury), UITheme.accent())
+	_kv(card, "Income / expenses", "+%s / -%s gold per month" % [UIKit.fmt_int(civ.last_tax_income), UIKit.fmt_int(civ.last_expenses)], UITheme.good() if civ.last_tax_income >= civ.last_expenses else UITheme.warn())
+	_kv(card, "Tax rate", "%d%%" % int(round(civ.tax_rate * 100.0)))
+	_kv(card, "Army", "%s soldiers · prestige %d" % [UIKit.fmt_int(civ.military), int(round(civ.prestige))])
+	_kv(card, "Administration", "%d districts capacity · load %d%%" % [int(round(civ.admin_capacity)), int(round(PoliticsSim.admin_load(world, civ) / maxf(civ.admin_capacity, 0.1) * 100.0))], UITheme.bad() if PoliticsSim.overstretch(world, civ) > 0.1 else UITheme.text())
+	_kv(card, "Unrest", "%d%%" % int(round(civ.unrest * 100.0)), UITheme.value_color(1.0 - civ.unrest))
+	# Ruler.
+	if civ.ruler != null:
+		var rid: int = civ.ruler.id
+		var rc: VBoxContainer = _card_vbox(12, 8)
+		_list_button(rc, "%s, %s" % [civ.ruler.name, civ.ruler_title()], "Age %d · %s" % [civ.ruler.age, civ.ruler.trait_names()], func() -> void: app.set_selection({"type": "notable", "civ_id": civ.id, "id": rid}), "Ruler")
+	# Goals and decisions.
+	if not civ.goals.is_empty():
+		_section("Current goals")
+		var gcard: VBoxContainer = _card_vbox(12, 8)
+		for g: String in civ.goals:
+			gcard.add_child(UIKit.label("• " + g, 12, UITheme.text(), false, true))
+	var dcard: VBoxContainer = _card_vbox(12, 8)
+	if civ.last_decision != "":
+		dcard.add_child(UIKit.label("Latest decision: " + civ.last_decision, 11, UITheme.dim(), false, true))
+	if not civ.decision_log.is_empty():
+		var start_i: int = maxi(0, civ.decision_log.size() - 5)
+		for i: int in range(civ.decision_log.size() - 1, start_i - 1, -1):
+			dcard.add_child(UIKit.label("· " + civ.decision_log[i], 10, UITheme.faint(), false, true))
+	# Settlements.
+	_section("Settlements")
+	var scard: VBoxContainer = _card_vbox(10, 8)
+	for sid2: int in civ.settlement_ids:
+		var cs: SettlementState = world.settlement(sid2)
+		if cs == null or cs.civ_id != civ.id:
+			continue
+		var sid_copy: int = cs.id
+		_list_button(scard, cs.name + ("  (capital)" if civ.capital_id == cs.id else ""), "%s people · %s · satisfaction %d%% · food %d%%" % [UIKit.fmt_int(cs.population), cs.tier, int(round(cs.satisfaction * 100.0)), int(round(cs.last_food_ratio * 100.0))], func() -> void: app.set_selection({"type": "settlement", "id": sid_copy}), "View")
+	# Notables.
+	_section("Notable people")
+	var ncard: VBoxContainer = _card_vbox(10, 8)
+	var seen: Dictionary = {}
+	if civ.ruler != null:
+		seen[civ.ruler.id] = true
+	for n: NotablePerson in civ.notables:
+		seen[n.id] = true
+	var shown: int = 0
+	if civ.ruler != null and shown < 6:
+		var nrid: int = civ.ruler.id
+		_list_button(ncard, "%s — %s" % [civ.ruler.name, civ.ruler_title()], "Age %d · %s" % [civ.ruler.age, civ.ruler.trait_names()], func() -> void: app.set_selection({"type": "notable", "civ_id": civ.id, "id": nrid}), "View")
+		shown += 1
+	for n2: NotablePerson in civ.notables:
+		if shown >= 6 or not n2.alive:
+			continue
+		var nid2: int = n2.id
+		_list_button(ncard, "%s — %s" % [n2.name, n2.role_display()], "Age %d · %s" % [n2.age, n2.trait_names()], func() -> void: app.set_selection({"type": "notable", "civ_id": civ.id, "id": nid2}), "View")
+		shown += 1
+	if shown == 0:
+		ncard.add_child(UIKit.dim_label("No living notables are recorded."))
+	# Wars involving the realm.
+	var wars_here: Array[WarState] = []
+	for w: WarState in world.wars:
+		if w.active and (w.attacker == civ.id or w.defender == civ.id):
+			wars_here.append(w)
+	if not wars_here.is_empty():
+		_section("Active wars")
+		var wcard: VBoxContainer = _card_vbox(10, 8)
+		for w2: WarState in wars_here:
+			var wid2: int = w2.id
+			var persp: float = ConflictSim.war_perspective(w2, civ.id)
+			_list_button(wcard, w2.display_name(world), "Your side's war score %s · exhaustion %d%%" % [UIKit.signed_int(persp), int(round(ConflictSim.war_exhaustion_for(w2, civ.id) * 100.0))], func() -> void: app.set_selection({"type": "war", "id": wid2}), "View", "danger")
+	# Government and taxation.
+	if can_manage:
+		_section("Government and taxation")
+		var gv: VBoxContainer = _card_vbox(12, 10)
+		var tax_row: HBoxContainer = UIKit.hbox(6)
+		var tl: Label = UIKit.label("Tax rate: %d%%" % int(round(civ.tax_rate * 100.0)), 12, UITheme.text())
+		tl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tax_row.add_child(tl)
+		_action_button(tax_row, "-1%", func() -> void: _do_tax(-0.01), "secondary")
+		_action_button(tax_row, "+1%", func() -> void: _do_tax(0.01), "secondary")
+		gv.add_child(tax_row)
+		gv.add_child(UIKit.wrapped("Taxes pay for administration, roads, and armies, but high rates and war weariness reduce satisfaction.", 11, UITheme.faint()))
+		gv.add_child(UIKit.dim_label("Government: %s" % GameData.government_name(civ.government)))
+		var reform_chk: Dictionary = PoliticsSim.can_reform_government(world, civ)
+		var gov_flow: HFlowContainer = HFlowContainer.new()
+		gov_flow.add_theme_constant_override("h_separation", 5)
+		gov_flow.add_theme_constant_override("v_separation", 5)
+		gv.add_child(gov_flow)
+		for gid: String in GameData.governments:
+			if gid == civ.government:
+				continue
+			var gdef: Dictionary = GameData.governments[gid]
+			var gname: String = str(gdef.get("name", gid.capitalize()))
+			var gb: Button = UIKit.small_button("Reform: " + gname, "secondary", 10)
+			gb.disabled = not bool(reform_chk["ok"])
+			gb.tooltip_text = ("Costs 30 gold and lowers stability briefly. %s" % str(gdef.get("description", ""))) if bool(reform_chk["ok"]) else str(reform_chk.get("reason", ""))
+			if not gb.disabled:
+				var gid_copy: String = gid
+				gb.pressed.connect(func() -> void: _do_reform(gid_copy))
+			gov_flow.add_child(gb)
+		if not bool(reform_chk["ok"]):
+			gv.add_child(UIKit.wrapped(str(reform_chk.get("reason", "")), 11, UITheme.faint()))
+	# Laws.
+	_section("Laws")
+	var lcard: VBoxContainer = _card_vbox(12, 10)
+	if can_manage:
+		for lid: String in GameData.laws:
+			var ldef: Dictionary = GameData.laws[lid]
+			var active: bool = civ.has_law(lid)
+			var lchk: Dictionary = PoliticsSim.can_change_law(world, civ, lid)
+			var lname: String = str(ldef.get("name", lid.capitalize()))
+			var eff_txt: String = TechnologySim.effects_summary(ldef.get("effects", {}))
+			var lsub: String = eff_txt if eff_txt != "" else str(ldef.get("description", ""))
+			if bool(ldef.get("upkeep_pct", 0.0) > 0.0):
+				lsub += " · upkeep %d%% of taxes" % int(round(float(ldef.get("upkeep_pct", 0.0)) * 100.0))
+			var lreason: String = str(ldef.get("description", ""))
+			if not bool(lchk["ok"]):
+				lreason += "\n" + str(lchk.get("reason", ""))
+			_list_button(lcard, lname + ("  • active" if active else ""), lsub, func() -> void: _do_toggle_law(lid), "Repeal" if active else "Enact", "danger" if active else "secondary", not bool(lchk["ok"]), lreason)
+	else:
+		var active_names: Array = []
+		for lid2: String in civ.laws:
+			if bool(civ.laws[lid2]):
+				active_names.append(GameData.law_name(lid2))
+		if active_names.is_empty():
+			lcard.add_child(UIKit.dim_label("No standing laws."))
+		else:
+			_chip_flow(lcard, active_names)
+		lcard.add_child(UIKit.wrapped("Only the Manage role can change laws, taxes, research, and government.", 11, UITheme.faint()))
+	# Technology.
+	_section("Knowledge and research")
+	var tcard: VBoxContainer = _card_vbox(12, 10)
+	_kv(tcard, "Research output", "%.1f points per month" % TechnologySim.research_points(world, civ))
+	_kv(tcard, "Discoveries", "%d of %d" % [_tech_count(civ), GameData.technologies.size()])
+	var focus: String = civ.research_focus
+	var focus_cost: float = 50.0
+	if focus != "":
+		var fdef: Dictionary = GameData.technologies.get(focus, {})
+		focus_cost = float(fdef.get("cost", 50.0))
+		var prog: float = clampf(float(civ.research.get(focus, 0.0)) / maxf(focus_cost, 1.0), 0.0, 1.0)
+		_bar_stat(tcard, "Studying: " + GameData.tech_name(focus), prog, "%d%%" % int(round(prog * 100.0)), UITheme.teal())
+		tcard.add_child(UIKit.wrapped(str(fdef.get("description", "")), 11, UITheme.dim()))
+	else:
+		tcard.add_child(UIKit.dim_label("No research focus is set. Scholars will choose one soon."))
+	if can_manage:
+		var avail: Array[String] = TechnologySim.available_techs(civ)
+		avail.sort_custom(func(a: String, b: String) -> bool: return float(GameData.technologies[a].get("cost", 50.0)) < float(GameData.technologies[b].get("cost", 50.0)))
+		for tid: String in avail:
+			if tid == focus:
+				continue
+			var tdef: Dictionary = GameData.technologies.get(tid, {})
+			var tcost: float = float(tdef.get("cost", 50.0))
+			var cur: float = float(civ.research.get(tid, 0.0))
+			var tname: String = str(tdef.get("name", tid.capitalize()))
+			_list_button(tcard, tname, "%d research points%s · %s" % [int(tcost), (" · %d already gathered" % int(cur)) if cur > 0.5 else "", str(tdef.get("description", ""))], func() -> void: _do_focus(tid), "Study")
+	# Charts.
+	_section("Realm history")
+	var hp: Array = _hist_points(civ.history, "pop")
+	_make_chart(_content, [{"name": "People", "color": UITheme.accent(), "points": hp}], "", "%.0f")
+	var tp: Array = _hist_points(civ.history, "treasury")
+	_make_chart(_content, [{"name": "Treasury", "color": UITheme.good(), "points": tp}], " gold", "%.0f")
+	# Diplomacy.
+	_section("Diplomacy")
+	var dcard2: VBoxContainer = _card_vbox(12, 10)
+	var others: Array[CivilizationState] = []
+	for o: CivilizationState in world.alive_civs():
+		if o.id != civ.id:
+			others.append(o)
+	if others.is_empty():
+		dcard2.add_child(UIKit.dim_label("No other realms exist."))
+	for other: CivilizationState in others:
+		_add_diplomacy_card(dcard2, world, civ, other, can_manage)
+
+
+func _tech_count(civ: CivilizationState) -> int:
+	var n: int = 0
+	for k: Variant in civ.techs:
+		if bool(civ.techs[k]):
+			n += 1
+	return n
+
+
+func _add_diplomacy_card(parent: Control, world: WorldState, civ: CivilizationState, other: CivilizationState, can_manage: bool) -> void:
+	var ocard: VBoxContainer = _card_vbox(12, 10)
+	# Header row: name + relation.
+	var head: HBoxContainer = UIKit.hbox(6)
+	var name_l: Label = UIKit.label(other.name, 14, UITheme.civ_color(other).lightened(0.25))
+	name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(name_l)
+	var rel: float = civ.relation_with(other.id)
+	head.add_child(UIKit.chip("%s%d" % ["+" if rel >= 0.0 else "", int(round(rel))], UITheme.inset(), UITheme.value_color((rel + 100.0) / 200.0), 10))
+	ocard.add_child(head)
+	# Relation bar from -100..+100.
+	var norm: float = clampf((rel + 100.0) / 200.0, 0.0, 1.0)
+	var rel_color: Color = UITheme.good() if rel >= 30.0 else (UITheme.warn() if rel >= -10.0 else UITheme.bad())
+	ocard.add_child(UIKit.bar(norm, rel_color, 6))
+	# Reasons.
+	var reasons: Array = civ.relation_reasons.get(str(other.id), [])
+	if not reasons.is_empty():
+		var rtxt: String = ""
+		var max_r: int = mini(3, reasons.size())
+		for i: int in range(max_r):
+			rtxt += ("\n" if i > 0 else "") + "· " + str(reasons[i])
+		var rl: Label = UIKit.label(rtxt.strip_edges(), 10, UITheme.faint(), false, true)
+		ocard.add_child(rl)
+	# Status row: treaties / war / truce.
+	var status_flow: HFlowContainer = HFlowContainer.new()
+	status_flow.add_theme_constant_override("h_separation", 5)
+	status_flow.add_theme_constant_override("v_separation", 5)
+	ocard.add_child(status_flow)
+	var war: WarState = world.war_between(civ.id, other.id)
+	if war != null:
+		status_flow.add_child(UIKit.chip("AT WAR", Color(UITheme.bad().r, UITheme.bad().g, UITheme.bad().b, 0.2), UITheme.bad(), 10))
+	else:
+		var truce_year: float = float(civ.truces.get(str(other.id), 0.0))
+		if truce_year > float(world.year):
+			status_flow.add_child(UIKit.chip("Truce until Year %d" % int(truce_year), UITheme.inset(), UITheme.dim(), 10))
+		for kind: String in DiplomacySim.TREATY_KINDS:
+			if civ.treaty_with(other.id, kind) and other.treaty_with(civ.id, kind):
+				status_flow.add_child(UIKit.chip(str(DiplomacySim.TREATY_NAMES.get(kind, kind)), Color(UITheme.good().r, UITheme.good().g, UITheme.good().b, 0.14), UITheme.good(), 10))
+		if civ.embargoes.has(other.id):
+			status_flow.add_child(UIKit.chip("Your embargo", Color(UITheme.bad().r, UITheme.bad().g, UITheme.bad().b, 0.16), UITheme.bad(), 10))
+		if other.embargoes.has(civ.id):
+			status_flow.add_child(UIKit.chip("Their embargo", Color(UITheme.warn().r, UITheme.warn().g, UITheme.warn().b, 0.16), UITheme.warn(), 10))
+	# Summary line.
+	var relation_extra: String = ""
+	if war != null:
+		relation_extra = "War score for %s: %s · began Year %d" % [civ.name, UIKit.signed_int(ConflictSim.war_perspective(war, civ.id)), war.start_year]
+	else:
+		relation_extra = "%s · %s · army %s" % [GameData.government_name(other.government), other.culture_name, UIKit.fmt_int(other.military)]
+	if relation_extra != "":
+		ocard.add_child(UIKit.label(relation_extra, 11, UITheme.dim(), false, true))
+	if not can_manage:
+		return
+	# Action buttons.
+	var act: HFlowContainer = HFlowContainer.new()
+	act.add_theme_constant_override("h_separation", 5)
+	act.add_theme_constant_override("v_separation", 5)
+	ocard.add_child(act)
+	var oid: int = other.id
+	if war != null:
+		var wid: int = war.id
+		_action_button(act, "Sue for Peace", func() -> void: _do_diplomacy("peace", oid), "primary")
+		_action_button(act, "View War", func() -> void: app.set_selection({"type": "war", "id": wid}), "secondary")
+		return
+	_action_button(act, "Send Gift (20)", func() -> void: _do_diplomacy("gift", oid), "secondary")
+	if not (civ.treaty_with(oid, "trade") and other.treaty_with(civ.id, "trade")):
+		_action_button(act, "Trade Pact", func() -> void: _do_diplomacy("trade", oid), "secondary")
+	if not (civ.treaty_with(oid, "non_aggression") and other.treaty_with(civ.id, "non_aggression")):
+		_action_button(act, "Non-Aggression Pact", func() -> void: _do_diplomacy("non_aggression", oid), "secondary")
+	if not (civ.treaty_with(oid, "alliance") and other.treaty_with(civ.id, "alliance")):
+		_action_button(act, "Alliance", func() -> void: _do_diplomacy("alliance", oid), "secondary")
+	if civ.treaty_with(oid, "alliance") and other.treaty_with(civ.id, "alliance"):
+		_action_button(act, "Propose Union", func() -> void: _do_diplomacy("union", oid), "secondary", false, "Invite a smaller allied realm to unite peacefully under your government (relations 82+ needed).")
+	if civ.embargoes.has(oid):
+		_action_button(act, "Lift Embargo", func() -> void: _do_diplomacy("embargo_off", oid), "secondary")
+	else:
+		_action_button(act, "Embargo", func() -> void: _do_diplomacy("embargo_on", oid), "secondary")
+	var war_chk: Dictionary = ConflictSim.can_declare_war(world, civ, other)
+	_action_button(act, "Declare War", func() -> void: _do_diplomacy("war", oid), "danger", not bool(war_chk["ok"]), str(war_chk.get("reason", "Declare war on this realm.")))
+
+
+# ------------------------------ NOTABLE PANEL ------------------------------
+
+func _build_notable(world: WorldState, sel: Dictionary) -> void:
+	var n: NotablePerson = app.find_notable(sel)
+	if n == null:
+		_set_header("Notable", "Person not found", "")
+		return
+	var civ: CivilizationState = world.civ(int(sel.get("civ_id", -1)))
+	var cname: String = civ.name if civ != null else "Unknown realm"
+	_set_header("Notable · " + n.role_display(), n.name, "%s%s" % [n.role_display(), " of " + cname if cname != "" else ""])
+	var card: VBoxContainer = _card_vbox()
+	_kv(card, "Role", n.role_display())
+	_kv(card, "Age", str(n.age))
+	_kv(card, "Alive", "Yes" if n.alive else "No", UITheme.good() if n.alive else UITheme.bad())
+	if n.dynasty != "":
+		_kv(card, "Dynasty", n.dynasty)
+	_kv(card, "Background", n.background if n.background != "" else "Unknown")
+	if not n.traits.is_empty():
+		var ch: VBoxContainer = _card_vbox(12, 8)
+		ch.add_child(UIKit.section("Traits"))
+		var flow: HFlowContainer = HFlowContainer.new()
+		flow.add_theme_constant_override("h_separation", 5)
+		flow.add_theme_constant_override("v_separation", 5)
+		ch.add_child(flow)
+		for t: String in n.traits:
+			var tt: String = GameData.trait_name(t)
+			var chip: PanelContainer = UIKit.chip(tt, UITheme.accent_soft(), UITheme.accent(), 11)
+			chip.tooltip_text = str(GameData.leader_traits.get(t, {}).get("description", ""))
+			flow.add_child(chip)
+	_section("Abilities")
+	var skill_card: VBoxContainer = _card_vbox()
+	for p: Array in [["statecraft", "Statecraft"], ["martial", "Command"], ["learning", "Learning"], ["charm", "Charm"]]:
+		var v: float = n.skill(str(p[0]))
+		_bar_stat(skill_card, str(p[1]), v, "%d%%" % int(round(v * 100.0)), UITheme.accent())
+	if civ != null:
+		_section("Realm")
+		var rc: VBoxContainer = _card_vbox(10, 8)
+		_list_button(rc, civ.name, "%s · stability %d%% · %d people" % [GameData.government_name(civ.government), int(round(civ.stability * 100.0)), int(round(_civ_pop(world, civ)))], func() -> void: app.set_selection({"type": "civ", "id": civ.id}), "View")
+		if n.role == "governor":
+			for s: SettlementState in world.settlements:
+				if s.governor != null and s.governor.id == n.id:
+					var sid: int = s.id
+					_list_button(rc, "Governs " + s.name, "%s people · satisfaction %d%%" % [UIKit.fmt_int(s.population), int(round(s.satisfaction * 100.0))], func() -> void: app.set_selection({"type": "settlement", "id": sid}), "View")
+					break
+	_section("Life and deeds")
+	var hcard: VBoxContainer = _card_vbox(10, 8)
+	if n.history.is_empty():
+		hcard.add_child(UIKit.dim_label("No notable deeds are recorded yet."))
+	else:
+		for i: int in range(n.history.size() - 1, maxi(-1, n.history.size() - 10), -1):
+			hcard.add_child(UIKit.wrapped(n.history[i], 11, UITheme.dim()))
+
+
+# ------------------------------ WAR PANEL ----------------------------------
+
+func _build_war(world: WorldState, wid: int) -> void:
+	var war: WarState = null
+	for w: WarState in world.wars:
+		if w.id == wid:
+			war = w
+			break
+	if war == null:
+		_set_header("War", "War not found", "")
+		return
+	var att: CivilizationState = world.civ(war.attacker)
+	var def: CivilizationState = world.civ(war.defender)
+	_set_header("War · " + ("Active" if war.active else "Ended"), war.display_name(world), "Began Year %d · %d battles · %s" % [war.start_year, war.battles, ("ongoing" if war.active else "peace agreed")])
+	# War score.
+	var wcard: VBoxContainer = _card_vbox(12, 10)
+	var names_h: HBoxContainer = UIKit.hbox(6)
+	var an: Label = UIKit.label(war.attacker_name(world), 12, UITheme.civ_color(att).lightened(0.2) if att != null else UITheme.text())
+	an.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var dn: Label = UIKit.label(war.defender_name(world), 12, UITheme.civ_color(def).lightened(0.2) if def != null else UITheme.text())
+	dn.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	names_h.add_child(an)
+	names_h.add_child(dn)
+	wcard.add_child(names_h)
+	var score_ratio: float = clampf((war.warscore + 100.0) / 200.0, 0.0, 1.0)
+	var score_color: Color = UITheme.good() if war.warscore >= 0.0 else UITheme.info()
+	wcard.add_child(UIKit.bar(score_ratio, score_color, 10))
+	var sc_l: Label = UIKit.label("War score %s in favour of %s" % [UIKit.signed_int(war.warscore), war.attacker_name(world) if war.warscore >= 0.0 else war.defender_name(world)], 11, UITheme.dim())
+	sc_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	wcard.add_child(sc_l)
+	_bar_stat(wcard, war.attacker_name(world) + " exhaustion", clampf(war.exhaustion_att, 0.0, 1.0), "%d%%" % int(round(war.exhaustion_att * 100.0)), UITheme.warn())
+	_bar_stat(wcard, war.defender_name(world) + " exhaustion", clampf(war.exhaustion_def, 0.0, 1.0), "%d%%" % int(round(war.exhaustion_def * 100.0)), UITheme.warn())
+	_kv(wcard, "Casualties", "%s attackers · %s defenders" % [UIKit.fmt_int(war.casualties_att), UIKit.fmt_int(war.casualties_def)], UITheme.bad())
+	_kv(wcard, "Districts seized", "%d by attackers · %d by defenders" % [war.att_seized, war.def_seized])
+	# Belligerents.
+	_section("Belligerents")
+	var bcard: VBoxContainer = _card_vbox(10, 8)
+	if att != null:
+		var aid: int = att.id
+		_list_button(bcard, "Attacker: " + att.name, "%s · army %s" % [GameData.government_name(att.government), UIKit.fmt_int(att.military)], func() -> void: app.set_selection({"type": "civ", "id": aid}), "View")
+	if def != null:
+		var did: int = def.id
+		_list_button(bcard, "Defender: " + def.name, "%s · army %s" % [GameData.government_name(def.government), UIKit.fmt_int(def.military)], func() -> void: app.set_selection({"type": "civ", "id": did}), "View")
+	# Actions.
+	if war.active and app.is_manage():
+		var me: CivilizationState = app.player_civ()
+		if me != null and (me.id == war.attacker or me.id == war.defender):
+			var other_id: int = war.defender if me.id == war.attacker else war.attacker
+			var ac: VBoxContainer = _card_vbox(12, 10)
+			ac.add_child(UIKit.wrapped("Your envoys can ask for peace. The other side accepts if it is losing badly, exhausted, or weary after years of war — or if the war is truly deadlocked.", 11, UITheme.dim()))
+			_action_button(ac, "Sue for Peace", func() -> void: _do_sue_peace(wid, other_id), "primary")
+	# Causes and turning points.
+	_section("Causes of the war")
+	var ccard: VBoxContainer = _card_vbox(10, 8)
+	for c: String in war.cause:
+		ccard.add_child(UIKit.wrapped("• " + c, 11, UITheme.dim()))
+	for cid_e: int in war.cause_ids:
+		var ev: Dictionary = Chronicle.event_by_id(world, cid_e)
+		if not ev.is_empty():
+			_event_button(ccard, ev)
+	if war.start_event_id > 0:
+		_action_button(ccard, "Declaration of war", func() -> void: app.open_chronicle(war.start_event_id), "ghost")
+	if war.end_event_id > 0:
+		_action_button(ccard, "Peace treaty", func() -> void: app.open_chronicle(war.end_event_id), "ghost")
+	_section("Turning points")
+	var tcard: VBoxContainer = _card_vbox(10, 8)
+	if war.turning_points.is_empty():
+		tcard.add_child(UIKit.dim_label("No battles have been fought yet."))
+	else:
+		for i: int in range(war.turning_points.size() - 1, maxi(-1, war.turning_points.size() - 8), -1):
+			tcard.add_child(UIKit.wrapped(war.turning_points[i], 11, UITheme.dim()))
+
+
+# ------------------------------ ROUTE PANEL --------------------------------
+
+func _build_route(world: WorldState, rid: int) -> void:
+	var rt: TradeRouteState = null
+	for r: TradeRouteState in world.trade_routes:
+		if r.id == rid:
+			rt = r
+			break
+	if rt == null:
+		_set_header("Trade route", "Route closed", "")
+		return
+	var a: SettlementState = world.settlement(rt.a_settlement)
+	var b: SettlementState = world.settlement(rt.b_settlement)
+	var labels: String = "%s – %s" % [a.name if a != null else "Lost settlement", b.name if b != null else "Lost settlement"]
+	_set_header("Trade route · " + ("Active" if rt.active else "Dormant"), labels, "First recorded Year %d · last active Year %d" % [rt.created_year, rt.last_year])
+	var card: VBoxContainer = _card_vbox()
+	if a != null:
+		var aid: int = a.id
+		_list_button(card, "Starts at " + a.name, "%s · %s people" % [world.civ(a.civ_id).name if world.civ(a.civ_id) != null else "?", UIKit.fmt_int(a.population)], func() -> void: app.set_selection({"type": "settlement", "id": aid}), "View")
+	if b != null:
+		var bid: int = b.id
+		_list_button(card, "Ends at " + b.name, "%s · %s people" % [world.civ(b.civ_id).name if world.civ(b.civ_id) != null else "?", UIKit.fmt_int(b.population)], func() -> void: app.set_selection({"type": "settlement", "id": bid}), "View")
+	_kv(card, "Value", "%s gold per month" % UIKit.fmt_int(rt.value), UITheme.accent())
+	_kv(card, "Volume", "%s units per month" % UIKit.fmt_int(rt.volume))
+	_kv(card, "Type", "Between realms" if rt.a_civ != rt.b_civ else "Within one realm")
+	if rt.a_civ != rt.b_civ:
+		var ca: CivilizationState = world.civ(rt.a_civ)
+		var cb: CivilizationState = world.civ(rt.b_civ)
+		var dcard: VBoxContainer = _card_vbox(10, 8)
+		if ca != null and ca.alive:
+			var caid: int = ca.id
+			_list_button(dcard, ca.name, "Trading realm · %s" % GameData.government_name(ca.government), func() -> void: app.set_selection({"type": "civ", "id": caid}), "View")
+		if cb != null and cb.alive:
+			var cbid: int = cb.id
+			_list_button(dcard, cb.name, "Trading realm · %s" % GameData.government_name(cb.government), func() -> void: app.set_selection({"type": "civ", "id": cbid}), "View")
+	_section("Goods carried this month")
+	var gcard: VBoxContainer = _card_vbox(10, 8)
+	var sorted_goods: Array = []
+	for k: String in rt.goods:
+		sorted_goods.append([k, float(rt.goods[k])])
+	sorted_goods.sort_custom(func(x: Array, y: Array) -> bool: return float(x[1]) > float(y[1]))
+	if sorted_goods.is_empty():
+		gcard.add_child(UIKit.dim_label("No goods moved recently."))
+	var max_g: float = 1.0
+	for sg: Array in sorted_goods:
+		max_g = maxf(max_g, float(sg[1]))
+	for sg2: Array in sorted_goods:
+		_bar_stat(gcard, GameData.resource_name(str(sg2[0])), clampf(float(sg2[1]) / max_g, 0.0, 1.0), "%.1f units" % float(sg2[1]), GameData.resource_color(str(sg2[0])))
+
+
+# ------------------------------ ACTIONS ------------------------------------
+
+func _my_civ_and_settlement(sid: int) -> Array:
+	var world: WorldState = app.world
+	var s: SettlementState = world.settlement(sid)
+	if s == null:
+		return [null, null]
+	var civ: CivilizationState = world.civ(s.civ_id)
+	if civ == null or app.player_civ() == null or civ.id != app.player_civ().id:
+		return [null, null]
+	return [civ, s]
+
+
+func _after_action(ok: bool, message: String) -> void:
+	app.toast(message, "good" if ok else "warn")
+	if ok:
+		app._validate_selection()
+		app._refresh_ui()
+		refresh()
+	else:
+		refresh()
+
+
+func _do_build(sid: int, bid: String) -> void:
+	var pair: Array = _my_civ_and_settlement(sid)
+	if pair[0] == null:
+		return
+	var res: Dictionary = ConstructionSim.build_or_upgrade(app.world, pair[0], pair[1], bid, true, false)
+	_after_action(bool(res.get("ok", false)), str(res.get("message", "It cannot be built now.")))
+
+
+func _do_infra(sid: int) -> void:
+	var pair: Array = _my_civ_and_settlement(sid)
+	if pair[0] == null:
+		return
+	var res: Dictionary = ConstructionSim.upgrade_infrastructure(app.world, pair[0], pair[1], true, false)
+	_after_action(bool(res.get("ok", false)), str(res.get("message", "Public works could not be started.")))
+
+
+func _do_found(origin_sid: int, rid: int) -> void:
+	var world: WorldState = app.world
+	var origin: SettlementState = world.settlement(origin_sid)
+	if origin == null:
+		return
+	var civ: CivilizationState = world.civ(origin.civ_id)
+	if civ == null or app.player_civ() == null or civ.id != app.player_civ().id:
+		return
+	var res: Dictionary = ConstructionSim.found_settlement(world, civ, origin_sid, rid, true)
+	_after_action(bool(res.get("ok", false)), str(res.get("message", "The expedition could not be sent.")))
+
+
+func _do_toggle_law(lid: String) -> void:
+	var me: CivilizationState = app.player_civ()
+	if me == null:
+		return
+	var res: Dictionary = PoliticsSim.toggle_law(app.world, me, lid, true)
+	_after_action(bool(res.get("ok", false)), str(res.get("reason", "The law could not be changed.")))
+
+
+func _do_tax(delta: float) -> void:
+	var me: CivilizationState = app.player_civ()
+	if me == null:
+		return
+	PoliticsSim.set_tax_rate(app.world, me, me.tax_rate + delta)
+	app._refresh_ui()
+	refresh()
+
+
+func _do_focus(tid: String) -> void:
+	var me: CivilizationState = app.player_civ()
+	if me == null:
+		return
+	me.research_focus = tid
+	app.toast("Scholars of %s now study %s." % [me.name, GameData.tech_name(tid)], "good")
+	app._refresh_ui()
+	refresh()
+
+
+func _do_reform(gid: String) -> void:
+	var me: CivilizationState = app.player_civ()
+	if me == null:
+		return
+	var gname: String = GameData.government_name(gid)
+	var res: Dictionary = PoliticsSim.reform_government(app.world, me, gid, "The ruler and council proclaimed a new %s." % gname, true)
+	_after_action(bool(res.get("ok", false)), str(res.get("message", res.get("reason", "The reform failed."))))
+
+
+func _do_diplomacy(kind: String, other_id: int) -> void:
+	var world: WorldState = app.world
+	var me: CivilizationState = app.player_civ()
+	if me == null:
+		return
+	var other: CivilizationState = world.civ(other_id)
+	if other == null or not other.alive:
+		app.toast("That realm no longer exists.", "warn")
+		return
+	var res: Dictionary = {"ok": false, "reason": "Nothing happened."}
+	match kind:
+		"gift":
+			res = DiplomacySim.send_gift(world, me, other, true)
+			if bool(res.get("ok", false)):
+				res["reason"] = str(res.get("reason", "Gifts delivered."))
+		"trade", "non_aggression", "alliance":
+			var pr: Dictionary = DiplomacySim.propose_treaty(world, me, other, kind, true)
+			res = {"ok": bool(pr.get("ok", false)) and bool(pr.get("accepted", false)), "reason": str(pr.get("reason", ""))}
+			if bool(pr.get("ok", false)) and bool(pr.get("accepted", false)):
+				res["reason"] = "%s accepted. %s" % [other.name, str(DiplomacySim.TREATY_NAMES.get(kind, kind)) + " is now in force."]
+		"embargo_on":
+			res = DiplomacySim.set_embargo(world, me, other_id, true, true)
+		"embargo_off":
+			res = DiplomacySim.set_embargo(world, me, other_id, false, true)
+		"peace":
+			res = ConflictSim.sue_for_peace(world, me.id, other_id, true)
+		"union":
+			res = DiplomacySim.propose_union(world, me, other, true)
+		"war":
+			var chk: Dictionary = ConflictSim.can_declare_war(world, me, other)
+			if not bool(chk["ok"]):
+				res = {"ok": false, "reason": str(chk.get("reason", "War cannot be declared now."))}
+			else:
+				var causes: Array[String] = ["The ruler of %s declared war on %s." % [me.name, other.name]]
+				if me.ruler != null:
+					causes.append("%s judged the moment favourable for war." % me.ruler.name)
+				var war: WarState = ConflictSim.declare_war(world, me.id, other_id, causes, [], 0)
+				res = {"ok": war != null, "reason": ("War declared on %s." % other.name) if war != null else "War could not be declared."}
+	_after_action(bool(res.get("ok", false)), str(res.get("reason", "Nothing happened.")))
+
+
+func _do_sue_peace(wid: int, other_id: int) -> void:
+	var me: CivilizationState = app.player_civ()
+	if me == null:
+		return
+	var res: Dictionary = ConflictSim.sue_for_peace(app.world, me.id, other_id, true)
+	_after_action(bool(res.get("ok", false)), str(res.get("reason", "Peace could not be agreed.")))

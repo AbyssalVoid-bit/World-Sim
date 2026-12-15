@@ -1,0 +1,210 @@
+class_name SettlementState
+extends RefCounted
+## A settlement inside one region: its people, buildings, stores, services and mood.
+
+var id: int = 0
+var name: String = ""
+var region_id: int = 0
+var civ_id: int = -1
+var founded_year: int = 1
+var population: float = 0.0
+var cohorts: Dictionary = {"children": 0.0, "adults": 0.0, "elders": 0.0}
+var classes: Dictionary = {}
+var class_satisfaction: Dictionary = {}
+var buildings: Dictionary = {}
+var inventory: Dictionary = {}
+var wealth: float = 0.0
+var infrastructure: float = 15.0
+var satisfaction: float = 0.5
+var needs: Dictionary = {}
+var last_food_ratio: float = 1.0
+var last_clothing_ratio: float = 1.0
+var food_months: float = 3.0
+var food_nutrition_need: float = 0.0
+var food_nutrition_provided: float = 0.0
+var workforce: float = 0.0
+var jobs_total: float = 0.0
+var unemployment: float = 0.0
+var housing_cap: float = 0.0
+var storage_cap: float = 0.0
+var services: Dictionary = {}
+var specialization: String = "Mixed"
+var tier: String = "Village"
+var governor: NotablePerson = null
+var production_value: float = 0.0
+var last_production: Dictionary = {}
+var last_consumption: Dictionary = {}
+var trade_volume: float = 0.0
+var export_value: float = 0.0
+var import_value: float = 0.0
+var income: float = 0.0
+var taxes: float = 0.0
+var avg_wage: float = 0.0
+var migration_in: float = 0.0
+var migration_out: float = 0.0
+var epidemic_months: int = 0
+var epidemic_severity: float = 0.0
+var epidemic_event: int = 0
+var unrest: float = 0.0
+var food_crisis_cooldown: int = 0
+var last_food_crisis_event: int = 0
+var last_migration_event_year: int = -99
+var history: Array[Dictionary] = []
+var log: Array[String] = []
+var event_ids: Array[int] = []
+
+
+func tier_for_population(pop: float) -> String:
+	if pop >= 6000.0:
+		return "Metropolis"
+	if pop >= 2500.0:
+		return "City"
+	if pop >= 900.0:
+		return "Town"
+	if pop >= 300.0:
+		return "Large Village"
+	return "Village"
+
+
+func total_food_units() -> float:
+	var total: float = 0.0
+	for rid: String in GameData.food_ids():
+		total += float(inventory.get(rid, 0.0)) * float(GameData.resources[rid].get("nutrition", 1.0))
+	return total
+
+
+func add_history(text: String) -> void:
+	log.append(text)
+	if log.size() > 90:
+		log.pop_front()
+
+
+func building_level(bid: String) -> int:
+	return int(buildings.get(bid, 0))
+
+
+func has_building(bid: String) -> bool:
+	return int(buildings.get(bid, 0)) > 0
+
+
+func housing_use_ratio() -> float:
+	if housing_cap <= 0.0:
+		return 0.0
+	return population / housing_cap
+
+
+func to_dict() -> Dictionary:
+	return {
+		"id": id, "name": name, "region_id": region_id, "civ_id": civ_id,
+		"founded_year": founded_year, "population": population,
+		"cohorts": cohorts.duplicate(true), "classes": classes.duplicate(true),
+		"class_satisfaction": class_satisfaction.duplicate(true),
+		"buildings": buildings.duplicate(true), "inventory": inventory.duplicate(true),
+		"wealth": wealth, "infrastructure": infrastructure, "satisfaction": satisfaction,
+		"needs": needs.duplicate(true), "last_food_ratio": last_food_ratio,
+		"last_clothing_ratio": last_clothing_ratio, "food_months": food_months,
+		"food_nutrition_need": food_nutrition_need,
+		"food_nutrition_provided": food_nutrition_provided, "workforce": workforce,
+		"jobs_total": jobs_total, "unemployment": unemployment,
+		"housing_cap": housing_cap, "storage_cap": storage_cap,
+		"services": services.duplicate(true), "specialization": specialization,
+		"tier": tier, "governor": governor.to_dict() if governor != null else null,
+		"production_value": production_value, "last_production": last_production.duplicate(true),
+		"last_consumption": last_consumption.duplicate(true), "trade_volume": trade_volume,
+		"export_value": export_value, "import_value": import_value, "income": income,
+		"taxes": taxes, "avg_wage": avg_wage, "migration_in": migration_in,
+		"migration_out": migration_out, "epidemic_months": epidemic_months,
+		"epidemic_severity": epidemic_severity, "epidemic_event": epidemic_event,
+		"unrest": unrest, "food_crisis_cooldown": food_crisis_cooldown,
+		"last_food_crisis_event": last_food_crisis_event,
+		"last_migration_event_year": last_migration_event_year,
+		"history": history.duplicate(true), "log": log.duplicate(), "event_ids": event_ids.duplicate()
+	}
+
+
+static func from_dict(d: Dictionary) -> SettlementState:
+	var s: SettlementState = SettlementState.new()
+	s.id = int(d.get("id", 0))
+	s.name = str(d.get("name", "Unnamed"))
+	s.region_id = int(d.get("region_id", 0))
+	s.civ_id = int(d.get("civ_id", -1))
+	s.founded_year = int(d.get("founded_year", 1))
+	s.population = float(d.get("population", 0.0))
+	s.cohorts = _float_dict(d.get("cohorts", {}))
+	s.classes = _float_dict(d.get("classes", {}))
+	s.class_satisfaction = _float_dict(d.get("class_satisfaction", {}))
+	for k: Variant in d.get("buildings", {}):
+		s.buildings[str(k)] = int(d["buildings"][k])
+	s.inventory = _float_dict(d.get("inventory", {}))
+	s.wealth = float(d.get("wealth", 0.0))
+	s.infrastructure = float(d.get("infrastructure", 15.0))
+	s.satisfaction = float(d.get("satisfaction", 0.5))
+	s.needs = _float_dict(d.get("needs", {}))
+	s.last_food_ratio = float(d.get("last_food_ratio", 1.0))
+	s.last_clothing_ratio = float(d.get("last_clothing_ratio", 1.0))
+	s.food_months = float(d.get("food_months", 3.0))
+	s.food_nutrition_need = float(d.get("food_nutrition_need", 0.0))
+	s.food_nutrition_provided = float(d.get("food_nutrition_provided", 0.0))
+	s.workforce = float(d.get("workforce", 0.0))
+	s.jobs_total = float(d.get("jobs_total", 0.0))
+	s.unemployment = float(d.get("unemployment", 0.0))
+	s.housing_cap = float(d.get("housing_cap", 0.0))
+	s.storage_cap = float(d.get("storage_cap", 0.0))
+	s.services = _float_dict(d.get("services", {}))
+	s.specialization = str(d.get("specialization", "Mixed"))
+	s.tier = str(d.get("tier", "Village"))
+	if typeof(d.get("governor")) == TYPE_DICTIONARY:
+		s.governor = NotablePerson.from_dict(d["governor"])
+	else:
+		s.governor = null
+	s.production_value = float(d.get("production_value", 0.0))
+	s.last_production = _float_dict(d.get("last_production", {}))
+	s.last_consumption = _float_dict(d.get("last_consumption", {}))
+	s.trade_volume = float(d.get("trade_volume", 0.0))
+	s.export_value = float(d.get("export_value", 0.0))
+	s.import_value = float(d.get("import_value", 0.0))
+	s.income = float(d.get("income", 0.0))
+	s.taxes = float(d.get("taxes", 0.0))
+	s.avg_wage = float(d.get("avg_wage", 0.0))
+	s.migration_in = float(d.get("migration_in", 0.0))
+	s.migration_out = float(d.get("migration_out", 0.0))
+	s.epidemic_months = int(d.get("epidemic_months", 0))
+	s.epidemic_severity = float(d.get("epidemic_severity", 0.0))
+	s.epidemic_event = int(d.get("epidemic_event", 0))
+	s.unrest = float(d.get("unrest", 0.0))
+	s.food_crisis_cooldown = int(d.get("food_crisis_cooldown", 0))
+	s.last_food_crisis_event = int(d.get("last_food_crisis_event", 0))
+	s.last_migration_event_year = int(d.get("last_migration_event_year", -99))
+	s.history.clear()
+	for h: Variant in d.get("history", []):
+		if typeof(h) == TYPE_DICTIONARY:
+			s.history.append(_numeric_history_entry(h))
+	s.log.clear()
+	for line: Variant in d.get("log", []):
+		s.log.append(str(line))
+	s.event_ids.clear()
+	for e: Variant in d.get("event_ids", []):
+		s.event_ids.append(int(e))
+	return s
+
+
+static func _float_dict(src: Variant) -> Dictionary:
+	var out: Dictionary = {}
+	if typeof(src) != TYPE_DICTIONARY:
+		return out
+	for k: Variant in src:
+		out[str(k)] = float(src[k])
+	return out
+
+
+static func _numeric_history_entry(h: Dictionary) -> Dictionary:
+	var out: Dictionary = {}
+	for k: Variant in h:
+		var v: Variant = h[k]
+		if typeof(v) == TYPE_BOOL:
+			out[str(k)] = v
+		elif typeof(v) == TYPE_STRING:
+			out[str(k)] = v
+		else:
+			out[str(k)] = float(v)
+	return out

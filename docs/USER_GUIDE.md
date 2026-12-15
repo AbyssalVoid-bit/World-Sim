@@ -1,0 +1,220 @@
+# WORLDSEED — User Guide
+
+This guide explains how to start a world, read the interface, and act in it. It matches version
+0.9.0.
+
+## 1. Starting a world
+
+When the game opens you see the title screen over a real, freshly generated backdrop world.
+
+- **Continue** appears when a save already exists. It loads the newest save (autosave or slot).
+- **New World** opens the world creation dialog.
+- **Load World** lists the autosave and six slots, with load, restore, and delete actions.
+- **How to Play** opens the in-game guide.
+- **Settings** opens display and accessibility options.
+- **Quit** is shown only in desktop builds.
+
+### The New World dialog
+
+1. **Seed** — type any number or word (words are hashed into a seed), or press **Random**. The same
+   seed and options always produce the same world.
+2. **World size** — Small (32×20 districts), Standard (40×25), or Large (50×30). Smaller worlds run
+   faster; larger worlds hold more realms and longer trade routes.
+3. **Land share** — how much of the map is land (32%–58%; default 44%).
+4. **Realms** — how many civilizations to found at the dawn (2–9).
+5. **World volatility** — scales the frequency and severity of disasters, epidemics, and crises
+   (0.5×–1.5×).
+6. **Your role** — Observer, Steward, or Manage (see below). Choosing **Manage** opens a list of the
+   realms in the preview so you can choose the one you will govern.
+7. **Preview** — the right side shows the actual generated world: name, seed, district count, land
+   districts, number of realms founded, starting people, biome counts, and the realms themselves
+   with their culture, government, ruler, and starting population.
+
+Press **Create World** to begin. Generation takes well under a second.
+
+## 2. The three roles
+
+### Observer
+
+Watch only. Civilizations rule themselves, make war and peace, trade, research, and change
+government without your hand. The world still runs on its own if you never press anything.
+
+### Steward
+
+You cannot edit realms, but you can call four gentle **world powers** from the **Powers** window.
+Select a valid target on the map first, then use a power. Powers are recorded as events in the
+chronicle and have cooldowns measured in months:
+
+| Power | Target | Cooldown | Effect |
+| --- | --- | --- | --- |
+| Gentle Rains | Land district (or a settlement in it) | 24 months | Ends drought, restores soil moisture and soil health. |
+| Bountiful Harvest | Settlement (or a district whose settlement it is) | 48 months | Adds grain, vegetables, and livestock to the granary. |
+| Spark of Insight | Realm (or its settlement, district, notable, or war) | 36 months | Grants 28 research points to the realm's current study. |
+| Aid Caravan | Settlement | 18 months | Sends food, clothing, tools, and building goods. |
+
+The Powers window tells you whether each power is ready, recovering, or needs a different
+selection.
+
+### Manage
+
+You rule **one realm**; all other realms remain autonomous. Select your capital or settlements to:
+
+- **Build** new buildings and **upgrade** existing ones (costs are paid from the realm treasury and
+  the settlement's real stock of goods).
+- **Improve roads and bridges** to raise infrastructure (up to 100%).
+- **Found a new settlement** at a suggested site within three land steps, if the treasury and the
+  origin settlement hold the required pioneers' goods and food.
+- Open your **realm panel** to change the **tax rate** (5%–40%), toggle **laws** (when requirements
+  and cooldowns allow), choose **research focus**, **reform the government** (costs 30 gold, needs
+  stability and a long cooldown), and conduct **diplomacy** with other realms: send gifts, propose
+  non-aggression pacts, trade agreements, or alliances, impose or lift embargoes, propose unions,
+  declare war, or sue for peace.
+
+## 3. Reading the screen
+
+### Top bar
+
+- Left: world name and date line, including era, role, and people (or "Manage · your realm").
+- Centre: **Pause** / speeds **1×**, **2×**, **3×**, **+ Month**, **+ Year**. Stepping time pauses
+  automatic time so you can read the results.
+- Right: **Powers**, **Atlas**, **Save**, **Settings**, **Help**, **Menu**.
+
+### Left rail — ten map layers
+
+| Layer | What it shows |
+| --- | --- |
+| Terrain | Biomes, rivers, lakes, relief, and unclaimed land. |
+| Political | Realm territory tint and borders, settlement markers. |
+| Population | Settlement population markers and empty districts. |
+| Climate | Temperature and rainfall bands. |
+| Resources | Resource deposits, fertility, and forest. |
+| Economy | Production, wealth, and market activity. |
+| Infrastructure | Road/administration quality and settlement infrastructure. |
+| Trade | Active trade routes and their volume. |
+| Culture | Cultural families and their reach. |
+| Environment | Soil health, forest cover, pollution, and active anomalies. |
+
+Hover any district for a layer-aware tooltip. **Fit Map** (below the rail) recentres the view; drag
+to pan and use the wheel to zoom around the pointer. The bottom-left also lists the three map
+controls as a reminder.
+
+### Inspector (right side)
+
+Click a settlement marker to inspect the settlement, or click any district for its district panel.
+The inspector always shows a world overview when nothing else is selected, and changes according
+to the selection:
+
+- **World overview** — totals, recent events with clickable entries, charts (people, grain price),
+  and role hints.
+- **District** — biome, owner, terrain, fertility, deposits, anomalies, and local history.
+- **Settlement** — population, housing, satisfaction, food coverage and months stored, clothing,
+  infrastructure, workforce and unemployment, trade, treasury/wealth, income and taxes, governor,
+  public services, buildings, stores, class satisfaction, and local events. In Manage mode, your
+  own settlements also show the action list (build, upgrade, roads, founding sites).
+- **Realm** — population, settlements and districts, stability, average satisfaction, food
+  security, legitimacy, treasury, income/expenses, tax rate, army, prestige, administration load,
+  unrest, ruler card, current goals, settlements list, notables, laws, technology and research,
+  recent decisions, and relations with every other realm (score, bar, reasons, treaty/war status,
+  and buttons for gifts, treaties, embargoes, unions, war, and peace where your role allows).
+- **Notable person** — role, age, traits, skills, background, and life history.
+- **War** — attacker, defender, start year, war score, exhaustion, casualties, battles, cause and
+  linked causes, turning points, and peace.
+- **Trade route** — endpoints, realms, goods and volumes, value, and status.
+
+Bars use green, amber, and red colours by health. Charts are drawn from yearly snapshots recorded
+by the simulation. The inspector updates every month while time runs, so pause time (Space)
+before scrolling through long building, diplomacy, or chronicle lists.
+
+### Ticker
+
+The bottom bar shows the latest important chronicle entry. Click the headline to open it in the
+chronicle, or press **Timeline** to open the chronicle at the latest entry.
+
+## 4. The chronicle
+
+Open it from **T** or **Timeline**. Filter entries by type (All, Wars, Diplomacy, Politics, Economy,
+Technology, Settlement, Disaster, Environment, Culture, Migration, Founding). Select any entry on
+the left to read it on the right:
+
+- **Where** — location text, with buttons for the settlement, district, and involved realms. Dead
+  realms are shown as "(gone)".
+- **Why it happened** — numbered causes and clickable earlier entries recorded in `cause_ids`.
+- **What happened at once** — the immediate consequences.
+- **What followed** — clickable later entries linked through `followed_by`.
+
+Buttons for settlements and living realms close the chronicle and select that object so you can
+continue exploring. If no cause or consequence was ever recorded, the panel says so plainly.
+
+## 5. World Atlas
+
+The **Atlas** collects the world's state in one scrollable window:
+
+- **Great realms** — ranked by population with districts, towns, techs, stability, treasury, and
+  army. Click a realm name to inspect it.
+- **Wars** — active wars with start year, war score, battles, dead, and cause. **View** jumps to
+  the war panel.
+- **Diplomacy between realms** — every pair with mutual relation, treaty/embargo/war status.
+- **Busiest trade routes** — top eight active routes with cargo and value.
+- **Long trends** — charts for People, Grain price, Trade value, and Food coverage (population-
+  weighted yearly averages).
+
+Use the scrollbar or mouse wheel to move through the window; **Open Full Chronicle** is at the
+bottom.
+
+## 6. Saving and loading
+
+- The game **autosaves once per year** and when you return to the main menu from the pause menu.
+- **Save** opens six numbered slots plus the autosave. **Save Here** writes the current world into
+  a slot. Overwriting a slot keeps the previous save as a backup.
+- **Load** opens the same list. A slot whose main file is damaged is shown in amber and loads its
+  backup automatically ("Restore Backup").
+- Writes are atomic: the game writes a temporary file, verifies it, then replaces the slot.
+- Saves from a newer version, unknown formats, truncated files, and doubly damaged slots are
+  refused with a readable message instead of being misread.
+- Display settings are saved separately and never affect worlds.
+
+On the web, saves live in the browser's local storage for this site. Clearing site data removes
+them.
+
+## 7. Settings and accessibility
+
+- **High contrast** — brighter text and borders, stronger map outlines, darker title backdrop.
+- **Colorblind-safe realm palette** — replaces realm colours with a palette that stays distinct for
+  the most common forms of colour blindness, everywhere realm colours appear.
+- **Reduced motion** — removes toast fade animations and keeps interface changes abrupt.
+- **Text size** — Small (90%), Normal (100%), Large (115%).
+- **Restore Defaults** returns all display settings to their defaults.
+
+Changes apply immediately and are saved on the device.
+
+## 8. Tips for new players
+
+- Start as **Observer** on Standard size with 6 realms to watch the world develop, then try
+  **Steward** powers on a district that is suffering a drought or a settlement that is hungry.
+- In **Manage** mode, check **Food coverage** and **Food months stored** first. Build or upgrade
+  cropland, market gardens, wells, and storehouses before expanding. Watch the **treasury** and the
+  real goods in your capital: buildings cost both gold and materials.
+- Read the **relations reasons** in the realm panel before proposing a treaty. Gifts raise goodwill
+  but have a cooldown; an embargo blocks new treaties.
+- In the chronicle, follow "What followed" links from a disaster or a bad harvest to see how one
+  shock moves prices, migration, and politics.
+- Use **+ Year** while paused to advance a year at a time and compare the Atlas charts.
+
+## 9. Troubleshooting
+
+- **The web build shows a blank page** — make sure you are serving the exported folder over HTTP
+  (for example with `python3 dev_server.py`), not opening `index.html` from disk. Check that
+  `index.wasm` and `index.pck` are served next to `index.html`.
+- **Keyboard shortcuts do nothing** — click once on the game canvas so the browser gives it focus.
+- **A modal closed when I clicked outside it** — click inside the dialog to keep it open; click
+  Close or press Esc to leave.
+- **Performance on large worlds** — Small worlds simulate several times faster than Large worlds.
+  Reduce the speed or use + Month / + Year stepping if needed.
+- **A save will not load** — read the message in the dialog. A damaged primary file automatically
+  falls back to its backup; if both are damaged, the slot is refused and can be deleted.
+
+## 10. Credits
+
+Game design, code, data packs, and documentation: WORLDSEED contributors. Fonts: Cormorant Garamond
+by Christian Thalmann and Manrope by Mikhail Sharanda, both under the SIL Open Font License 1.1.
+Engine: Godot Engine (MIT).

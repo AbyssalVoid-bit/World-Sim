@@ -1,0 +1,273 @@
+class_name TechnologySim
+extends RefCounted
+## Research, technology discovery, knowledge diffusion, and world ages.
+
+const AGE_NAMES: Array[String] = [
+	"Age of First Hearths", "Age of Bronze & Letters", "Age of Iron & Codices",
+	"Age of Sail & Scholars", "Age of Reason & Industry", "Age of Steam & Inquiry"
+]
+const AGE_THRESHOLDS: Array[float] = [0.10, 0.28, 0.50, 0.72, 0.90]
+const EFFECT_LABELS: Dictionary = {
+	"farm_output": "farm output", "orchard_output": "orchard output",
+	"livestock_output": "livestock output", "soil_recovery": "soil recovery",
+	"drought_resistance": "drought resistance", "mine_output": "mine output",
+	"tools_output": "tool output", "smelter_output": "smelter output",
+	"timber_output": "timber output", "industry_efficiency": "workshop efficiency",
+	"health": "public health", "plague_resistance": "plague resistance",
+	"education": "education", "research_rate": "research speed", "admin": "administration",
+	"tax_efficiency": "tax efficiency", "stability": "stability",
+	"legitimacy": "legitimacy", "military": "military strength",
+	"expansion": "expansion", "commerce": "commerce", "trade_capacity": "trade reach",
+	"culture": "cultural influence", "building_discount": "building costs",
+	"infrastructure": "infrastructure", "culture_spread": "cultural spread",
+	"migration": "migration", "forest_recovery": "forest recovery",
+	"food_reserve": "food reserves", "water_efficiency": "water efficiency",
+	"workforce": "workforce", "storage": "storage", "order": "public order"
+}
+
+
+static func available_techs(civ: CivilizationState) -> Array[String]:
+	var out: Array[String] = []
+	for tid: String in GameData.technologies:
+		if civ.has_tech(tid):
+			continue
+		var prereqs: Array = GameData.technologies[tid].get("prereqs", [])
+		var ok: bool = true
+		for p: String in prereqs:
+			if not civ.has_tech(p):
+				ok = false
+				break
+		if ok:
+			out.append(tid)
+	return out
+
+
+static func research_points(world: WorldState, civ: CivilizationState) -> float:
+	var raw: float = 0.4
+	for sid: int in civ.settlement_ids:
+		var s: SettlementState = world.settlement(sid)
+		if s == null or s.civ_id != civ.id or s.population < 1.0:
+			continue
+		raw += float(s.services.get("research", 0.35))
+	# Stability and war affect how well scholars can work.
+	var stability_factor: float = 0.72 + 0.28 * clampf(civ.stability, 0.0, 1.0)
+	return raw * (1.0 + civ.modifier("research_rate")) * stability_factor
+
+
+static func simulate_month(world: WorldState) -> void:
+	for civ: CivilizationState in world.civs:
+		if not civ.alive:
+			continue
+		var available: Array[String] = available_techs(civ)
+		if available.is_empty():
+			continue
+		if civ.research_focus == "" or not available.has(civ.research_focus):
+			civ.research_focus = choose_research_focus(world, civ)
+		var rp: float = research_points(world, civ)
+		var focus: String = civ.research_focus
+		if focus != "" and available.has(focus):
+			civ.research[focus] = float(civ.research.get(focus, 0.0)) + rp
+			_check_completion(world, civ, focus, "")
+		# Knowledge diffuses through treaties and cultural contact (quarterly).
+		if world.tick_count % 3 == 0:
+			_diffuse_knowledge(world, civ)
+
+
+static func _check_completion(world: WorldState, civ: CivilizationState, tid: String, source_name: String) -> bool:
+	if civ.has_tech(tid):
+		return false
+	var tdef: Dictionary = GameData.technologies.get(tid, {})
+	var cost: float = float(tdef.get("cost", 100.0))
+	if float(civ.research.get(tid, 0.0)) < cost:
+		return false
+	civ.techs[tid] = true
+	civ.research.erase(tid)
+	Effects.refresh(civ)
+	var owner_settlements: Array[SettlementState] = world.civ_settlements(civ.id)
+	var capital: SettlementState = world.settlement(civ.capital_id)
+	var loc_region: int = capital.region_id if capital != null else (owner_settlements[0].region_id if not owner_settlements.is_empty() else -1)
+	var loc_name: String = capital.name if capital != null else civ.name
+	var summary: String = effects_summary(tdef.get("effects", {}))
+	var unlocks: Array = tdef.get("unlocks", [])
+	var unlock_text: String = ""
+	if not unlocks.is_empty():
+		var names: Array[String] = []
+		for bid: String in unlocks:
+			names.append(GameData.building_name(bid))
+		unlock_text = " New works unlocked: %s." % ", ".join(names)
+	if source_name != "":
+		world.record_event("tech", "Knowledge of %s reaches %s" % [str(tdef.get("name", tid)), civ.name],
+			"Merchants and scholars carried the art of %s from %s to %s." % [str(tdef.get("name", tid)).to_lower(), source_name, civ.name],
+			1, {"region_id": loc_region, "settlement_id": capital.id if capital != null else -1,
+			"civ_ids": [civ.id], "causes": ["Trade and travel carried new techniques across borders."],
+			"immediate": summary + ".", "location": loc_name, "icon": "book"})
+	else:
+		var causes: Array[String] = ["Years of study and experiment, supported by %d research points a month." % int(round(research_points(world, civ)))]
+		if civ.ruler != null and civ.ruler.traits.has("scholarly"):
+			causes.append("The scholarly ruler %s took a personal interest in the work." % civ.ruler.name)
+		var cause_ids: Array[int] = []
+		if not owner_settlements.is_empty():
+			var lib: SettlementState = owner_settlements[0]
+			if lib.has_building("library") or lib.has_building("school"):
+				causes.append("Schools and libraries in %s gave the idea a home." % lib.name)
+		world.record_event("tech", "Scholars of %s master %s" % [civ.name, str(tdef.get("name", tid))],
+			"%s has discovered %s. %s" % [civ.name, str(tdef.get("name", tid)), str(tdef.get("description", ""))],
+			2, {"region_id": loc_region, "settlement_id": capital.id if capital != null else -1,
+			"civ_ids": [civ.id], "causes": causes, "cause_ids": cause_ids,
+			"immediate": "%s.%s" % [summary, unlock_text], "location": loc_name, "icon": "book"})
+	world.first_buildings["tech_" + tid] = true
+	update_world_era(world, true)
+	if civ.ruler != null:
+		civ.ruler.add_history("Year %d — Scholars mastered %s." % [world.year, str(tdef.get("name", tid))])
+	# Choose the next focus automatically; the player may override it later.
+	var remaining: Array[String] = available_techs(civ)
+	if not remaining.is_empty():
+		civ.research_focus = choose_research_focus(world, civ)
+	else:
+		civ.research_focus = ""
+	return true
+
+
+static func _diffuse_knowledge(world: WorldState, learner: CivilizationState) -> void:
+	for other: CivilizationState in world.civs:
+		if other.id == learner.id or not other.alive:
+			continue
+		if world.at_war(learner.id, other.id):
+			continue
+		var contact: float = 0.0
+		if learner.treaty_with(other.id, "trade") and other.treaty_with(learner.id, "trade"):
+			contact += 1.0
+		if learner.treaty_with(other.id, "alliance") or other.treaty_with(learner.id, "alliance"):
+			contact += 0.8
+		if learner.treaty_with(other.id, "non_aggression") and other.treaty_with(learner.id, "non_aggression"):
+			contact += 0.25
+		if learner.culture_id == other.culture_id or learner.language_family == other.language_family:
+			contact += 0.35
+		if learner.has_law("open_borders") or other.has_law("open_borders"):
+			contact += 0.3
+		if contact <= 0.0:
+			continue
+		var relation: float = clampf((learner.relation_with(other.id) + other.relation_with(learner.id)) * 0.5, -50.0, 100.0)
+		var factor: float = contact * clampf(0.35 + relation / 140.0, 0.15, 0.95)
+		for tid: String in other.techs:
+			if not bool(other.techs[tid]) or learner.has_tech(tid):
+				continue
+			# Only diffuses if the learner has the prerequisites.
+			var prereqs: Array = GameData.technologies.get(tid, {}).get("prereqs", [])
+			var ok: bool = true
+			for p: String in prereqs:
+				if not learner.has_tech(p):
+					ok = false
+					break
+			if not ok:
+				continue
+			learner.research[tid] = float(learner.research.get(tid, 0.0)) + 0.32 * factor
+			_check_completion(world, learner, tid, other.name)
+
+
+static func effects_summary(effects: Dictionary) -> String:
+	var parts: Array[String] = []
+	for key: String in effects:
+		var v: float = float(effects[key])
+		if key == "sea_trade":
+			parts.append("opens sea lanes")
+			continue
+		var label: String = str(EFFECT_LABELS.get(key, key.replace("_", " ")))
+		if absf(v) < 1.0 and key in ["research_rate", "farm_output", "orchard_output", "livestock_output", "soil_recovery", "drought_resistance", "mine_output", "tools_output", "smelter_output", "timber_output", "industry_efficiency", "health", "plague_resistance", "education", "tax_efficiency", "stability", "legitimacy", "military", "expansion", "commerce", "trade_capacity", "culture", "building_discount", "infrastructure", "culture_spread", "migration", "forest_recovery", "food_reserve", "water_efficiency", "workforce", "storage", "lower_satisfaction", "merchant_satisfaction", "scholar_satisfaction", "landowner_satisfaction"]:
+			var sign_txt: String = "+" if v >= 0.0 else "−"
+			parts.append("%s%d%% %s" % [sign_txt, int(round(absf(v) * 100.0)), label])
+		else:
+			var sign_txt2: String = "+" if v >= 0.0 else "−"
+			parts.append("%s%s %s" % [sign_txt2, str(snappedf(absf(v), 0.01)), label])
+	return ", ".join(parts)
+
+
+static func choose_research_focus(world: WorldState, civ: CivilizationState) -> String:
+	var available: Array[String] = available_techs(civ)
+	if available.is_empty():
+		return ""
+	var rng: RandomNumberGenerator = world.rng("technology")
+	var at_war: bool = ConflictSim.civ_at_war(world, civ.id)
+	var food_need: float = clampf(0.9 - civ.food_security, 0.0, 0.8)
+	var health_need: float = 0.0
+	var pop_total: float = 0.0
+	var health_sum: float = 0.0
+	for sid: int in civ.settlement_ids:
+		var s: SettlementState = world.settlement(sid)
+		if s != null and s.civ_id == civ.id:
+			health_sum += float(s.services.get("health", 0.5))
+			pop_total += s.population
+	if pop_total > 0.0:
+		health_need = clampf(0.55 - health_sum / float(maxi(1, civ.settlement_ids.size())), 0.0, 0.5)
+	var best: String = available[0]
+	var best_score: float = -9999.0
+	for tid: String in available:
+		var tdef: Dictionary = GameData.technologies[tid]
+		var score: float = 1.0 - float(tdef.get("cost", 100.0)) * 0.0032 + float(tdef.get("era", 1)) * 0.08
+		score += rng.randf_range(-0.25, 0.25)
+		for ek: String in tdef.get("effects", {}):
+			var v: float = float(tdef["effects"][ek])
+			match ek:
+				"farm_output", "livestock_output", "soil_recovery", "drought_resistance", "food_reserve":
+					score += v * (1.0 + food_need * 4.0) * 1.6
+				"research_rate", "education":
+					score += v * (1.2 + float(civ.personality.get("scholarly", 0.5)) * 2.2)
+				"commerce", "trade_capacity", "tax_efficiency":
+					score += v * (0.9 + (1.0 - civ.treasury / 300.0) * 0.6 + float(civ.personality.get("industrious", 0.5)) * 1.2)
+				"military":
+					score += v * (0.6 + (1.5 if at_war else 0.0) + float(civ.personality.get("martial", 0.5)) * 1.6)
+				"health", "plague_resistance":
+					score += v * (1.0 + health_need * 5.0)
+				"admin", "stability", "legitimacy":
+					score += v * (1.3 + clampf(0.65 - civ.stability, 0.0, 0.5) * 4.0) + (0.12 if v > 0.0 else 0.0)
+				"sea_trade":
+					score += 0.35 + float(civ.personality.get("diplomatic", 0.5)) * 0.25
+				"industry_efficiency", "mine_output", "tools_output", "smelter_output":
+					score += v * (1.1 + float(civ.personality.get("industrious", 0.5)) * 1.4)
+				"mine_output":
+					score += 0.0
+				"building_discount":
+					score += v * 1.3
+				"culture":
+					score += v * (0.7 + float(civ.personality.get("piety", 0.5)) * 1.2)
+				_:
+					score += v * 0.7
+		# Ruler biases.
+		score += Effects.ai_bias(civ, "research") * (0.8 if tid in ["writing", "scholasticism", "astronomy", "printing_press", "scientific_method", "enlightenment"] else 0.15)
+		score += Effects.ai_bias(civ, "science") * (0.6 if str(tdef.get("category", "")) == "Science" else 0.08)
+		score += Effects.ai_bias(civ, "wealth") * (0.6 if str(tdef.get("category", "")) == "Commerce" else 0.05)
+		score += Effects.ai_bias(civ, "culture") * (0.55 if str(tdef.get("category", "")) == "Education" else 0.05)
+		score += Effects.ai_bias(civ, "military") * (0.45 if str(tdef.get("category", "")) == "Metallurgy" else 0.03)
+		if score > best_score:
+			best_score = score
+			best = tid
+	return best
+
+
+static func update_world_era(world: WorldState, log_event: bool = true) -> void:
+	var alive: Array[CivilizationState] = world.alive_civs()
+	if alive.is_empty():
+		return
+	var total_techs: int = maxi(1, GameData.technologies.size())
+	var known: float = 0.0
+	for c: CivilizationState in alive:
+		known += float(c.techs.size())
+	var progress: float = known / float(alive.size() * total_techs)
+	var new_idx: int = 0
+	for i: int in range(AGE_THRESHOLDS.size()):
+		if progress >= AGE_THRESHOLDS[i]:
+			new_idx = i + 1
+	new_idx = clampi(new_idx, 0, AGE_NAMES.size() - 1)
+	if new_idx != world.era_index:
+		var old_name: String = world.era_name
+		world.era_index = new_idx
+		world.era_name = AGE_NAMES[new_idx]
+		if log_event and new_idx > 0:
+			world.record_event("culture", "The world enters the %s" % world.era_name,
+				"The shared learning of the world's civilizations has crossed a new threshold. Scholars now speak of the %s, leaving behind the %s." % [world.era_name, old_name],
+				3, {"civ_ids": [], "causes": ["Living civilizations have mastered %d of the world's %d known arts and sciences between them." % [int(round(known)), total_techs]],
+				"immediate": "New tools, ideas, and institutions are spreading across the world.", "location": "Known World", "icon": "sun"})
+	else:
+		world.era_name = AGE_NAMES[new_idx]
+	# Keep it fresh even if only the index was loaded from an older save.
+	world.era_index = new_idx

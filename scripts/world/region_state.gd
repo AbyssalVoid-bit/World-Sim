@@ -1,0 +1,133 @@
+class_name RegionState
+extends RefCounted
+## One hex-shaped region of the world map. Regions own geography, climate,
+## resources, environmental health, and political ownership.
+
+var id: int = 0
+var x: int = 0
+var y: int = 0
+var neighbors: Array[int] = []
+var land: bool = false
+var lake: bool = false
+var elevation: float = 0.0
+var temperature: float = 12.0
+var rainfall: float = 900.0
+var biome: String = "ocean"
+var fertility: float = 0.0
+var base_fertility: float = 0.0
+var soil_health: float = 1.0
+var forest: float = 0.0
+var forest_climax: float = 0.0
+var water: float = 0.0
+var river: bool = false
+var flow_to: int = -1
+var deposits: Dictionary = {}
+var deposit_max: Dictionary = {}
+var pollution: float = 0.0
+var owner: int = -1
+var settlement_id: int = -1
+var anomaly: String = ""
+var anomaly_months: int = 0
+var anomaly_severity: float = 0.0
+var anomaly_event: int = 0
+var disaster_cooldown: int = 0
+var temp_current: float = 12.0
+var rain_current: float = 0.0
+var owner_history: Array[Dictionary] = []
+var was_settled: bool = false
+
+
+func is_water() -> bool:
+	return not land
+
+
+func is_coastal() -> bool:
+	return false  # Set/checked by WorldState because it needs neighbor data.
+
+
+func biome_display() -> String:
+	if lake:
+		return "Lake"
+	if not land:
+		return "Ocean"
+	var names: Dictionary = {
+		"tundra": "Tundra", "taiga": "Taiga", "temperate_forest": "Temperate Forest",
+		"grassland": "Grassland", "mediterranean": "Mediterranean", "desert": "Desert",
+		"savanna": "Savanna", "tropical_rainforest": "Tropical Rainforest",
+		"wetland": "Wetlands", "mountains": "Mountains"
+	}
+	return str(names.get(biome, biome.capitalize()))
+
+
+func effective_fertility() -> float:
+	return maxf(0.0, base_fertility * soil_health)
+
+
+func anomaly_display() -> String:
+	if anomaly == "":
+		return ""
+	var d: Dictionary = GameData.disasters.get(anomaly, {})
+	return str(d.get("name", anomaly.capitalize()))
+
+
+func to_dict() -> Dictionary:
+	return {
+		"id": id, "x": x, "y": y, "neighbors": neighbors.duplicate(),
+		"land": land, "lake": lake, "elevation": elevation, "temperature": temperature,
+		"rainfall": rainfall, "biome": biome, "fertility": fertility,
+		"base_fertility": base_fertility, "soil_health": soil_health, "forest": forest,
+		"forest_climax": forest_climax, "water": water, "river": river, "flow_to": flow_to,
+		"deposits": deposits.duplicate(true), "deposit_max": deposit_max.duplicate(true),
+		"pollution": pollution, "owner": owner, "settlement_id": settlement_id,
+		"anomaly": anomaly, "anomaly_months": anomaly_months,
+		"anomaly_severity": anomaly_severity, "anomaly_event": anomaly_event,
+		"disaster_cooldown": disaster_cooldown, "temp_current": temp_current,
+		"rain_current": rain_current, "owner_history": owner_history.duplicate(true),
+		"was_settled": was_settled
+	}
+
+
+static func from_dict(d: Dictionary) -> RegionState:
+	var r: RegionState = RegionState.new()
+	r.id = int(d.get("id", 0))
+	r.x = int(d.get("x", 0))
+	r.y = int(d.get("y", 0))
+	r.neighbors.clear()
+	for n: Variant in d.get("neighbors", []):
+		r.neighbors.append(int(n))
+	r.land = bool(d.get("land", false))
+	r.lake = bool(d.get("lake", false))
+	r.elevation = float(d.get("elevation", 0.0))
+	r.temperature = float(d.get("temperature", 12.0))
+	r.rainfall = float(d.get("rainfall", 900.0))
+	r.biome = str(d.get("biome", "ocean"))
+	r.fertility = float(d.get("fertility", 0.0))
+	r.base_fertility = float(d.get("base_fertility", 0.0))
+	r.soil_health = float(d.get("soil_health", 1.0))
+	r.forest = float(d.get("forest", 0.0))
+	r.forest_climax = float(d.get("forest_climax", 0.0))
+	r.water = float(d.get("water", 0.0))
+	r.river = bool(d.get("river", false))
+	r.flow_to = int(d.get("flow_to", -1))
+	r.deposits.clear()
+	for k: Variant in d.get("deposits", {}):
+		r.deposits[str(k)] = float(d["deposits"][k])
+	r.deposit_max.clear()
+	for k: Variant in d.get("deposit_max", {}):
+		r.deposit_max[str(k)] = float(d["deposit_max"][k])
+	r.pollution = float(d.get("pollution", 0.0))
+	r.owner = int(d.get("owner", -1))
+	r.settlement_id = int(d.get("settlement_id", -1))
+	r.anomaly = str(d.get("anomaly", ""))
+	r.anomaly_months = int(d.get("anomaly_months", 0))
+	r.anomaly_severity = float(d.get("anomaly_severity", 0.0))
+	r.anomaly_event = int(d.get("anomaly_event", 0))
+	r.disaster_cooldown = int(d.get("disaster_cooldown", 0))
+	r.temp_current = float(d.get("temp_current", r.temperature))
+	r.rain_current = float(d.get("rain_current", r.rainfall / 12.0))
+	r.owner_history.clear()
+	for h: Variant in d.get("owner_history", []):
+		if typeof(h) == TYPE_DICTIONARY:
+			r.owner_history.append({"year": int(h.get("year", 0)), "civ": int(h.get("civ", -1))})
+	r.was_settled = bool(d.get("was_settled", false))
+	return r

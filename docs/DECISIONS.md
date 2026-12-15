@@ -1,0 +1,182 @@
+# WORLDSEED — Architecture and Design Decisions
+
+This file records significant decisions in a short ADR style: context, decision, and
+consequences. Dates are 2026-12 unless noted.
+
+## ADR-01 — Godot 4.8 Stable with GDScript
+
+**Context:** The brief requires Godot 4.8 Stable and GDScript, a 2D strategy map, and a web-
+playable build. **Decision:** Build the game as a single Godot project with GDScript only, no C#,
+no plugins, and no external runtime dependencies. The Web export uses the no-threads template so
+the build works on ordinary static hosting without SharedArrayBuffer constraints.
+**Consequences:** Fast iteration and readable code; single-threaded CPU-bound simulation; web
+file sizes are dominated by the Godot WASM runtime (~32 MB).
+
+## ADR-02 — Custom-drawn hex map rather than TileMap
+
+**Context:** The world is a 40×25 odd-r offset hex grid with ten analytical layers, realm borders,
+trade arcs, markers, hover tooltips, and zoom. **Decision:** Draw the map in a single custom
+`Control` (`WorldMap`) using `_draw()` primitives and manual camera math (pan, zoom around
+pointer, pick region/settlement).
+**Consequences:** Full control over layer colouring, performance, and input; no editor-authored
+scene; map geometry must stay in sync with HUD chrome margins (left rail 156 px, top bar 74 px,
+inspector 404 px, ticker 42 px when visible).
+
+## ADR-03 — Programmatic UI with a shared kit/theme
+
+**Context:** Most screens are information-dense inspectors and dialogs whose layout depends on
+live state. **Decision:** Build all UI in GDScript using `UIKit` and `UITheme` helpers instead of
+authoring many `.tscn` files. Only the main scene is a `.tscn`.
+**Consequences:** UI is version-controlled as code and easy to generate per state; layout bugs
+must be caught by headless smoke tests and visual browser review; theme changes rebuild the HUD
+and active overlay.
+
+## ADR-04 — Static simulation modules over plain state objects
+
+**Context:** Many systems read and write shared world state each month. **Decision:** Represent
+state as `RefCounted` classes with `class_name`; implement simulation as static functions on
+`*Sim` classes orchestrated by `Simulation`. Avoid autoloads and hidden singletons. Data is
+loaded into static dictionaries on `GameData`.
+**Consequences:** Easy to instantiate multiple worlds in tests; `GameData.load_all()` must be
+called before any simulation; no scene-tree dependency in simulation.
+
+## ADR-05 — Named RNG streams and deterministic simulation
+
+**Context:** The brief requires a deterministic seeded simulation and save/load continuation.
+**Decision:** Derive a named `RandomNumberGenerator` per system from the world seed
+(`world.rng("technology")`, etc.). Save the state of every stream. Simulation must not consult
+global RNG functions.
+**Consequences:** Systems cannot accidentally perturb each other's random draws; saving and
+restoring gives identical future random sequences. Tests compare canonical state hashes after
+5 years from the same seed and after loading a save.
+
+## ADR-06 — Data-driven JSON packs with load-time validation
+
+**Context:** Content (20 resources, 30 buildings, 37 technologies, 6 governments, 13 laws, 8
+cultures, 12 traits, disasters/epidemics) should be editable without touching logic.
+**Decision:** Store content in `data/**/*.json`; `GameData.load_all()` reads and validates
+cross-references (resource ids in recipes/costs, technology prerequisites and unlocks, law
+requirements, building requirements) and exposes helper accessors.
+**Consequences:** Content changes cannot silently reference missing ids; web exports must
+explicitly include JSON files (`include_filter`). Numbers in data are the single source of truth
+for building costs, recipes, effects, and tech costs.
+
+## ADR-07 — Three roles with AI skipping only for the player's realm
+
+**Context:** The brief asks for Observer, Steward, and Manage modes. **Decision:** Store role in
+`world.settings["mode"]` and the managed realm in `player_civ_id`. `CivilizationAI`,
+`DiplomacySim.quarterly_ai`, and `ConflictSim.ai_quarterly` skip realms where
+`Simulation.is_player_controlled(world, civ)` is true. World powers check the Steward role.
+**Consequences:** A managed realm only acts when the player acts; the rest of the world runs
+normally. Manage worlds behave like Observer worlds for AI realms, which keeps tests simple. A
+player who does nothing will watch their realm stagnate rather than be AI-managed.
+
+## ADR-08 — Causal event schema
+
+**Context:** History must never show unexplained outcomes. **Decision:** Every event carries
+`id, year, month, type, title, text, importance, location, region_id, settlement_id, civ_ids,
+causes, cause_ids, immediate, followed_by, icon`. `Chronicle.add_event` links a new event into
+each referenced parent's `followed_by`; the chronicle UI presents causes, linked earlier entries,
+immediate effects, and linked later entries, and states explicitly when none were recorded.
+Events are written by simulation systems (not by the UI), including power uses.
+**Consequences:** The chronicle is a graph, not a flat log; tests enforce the contract on all
+events for multiple seeds. Systems that forget to attach causes to a dramatic outcome will fail
+the event-contract test.
+
+## ADR-09 — Chronicle compaction preserves chains
+
+**Context:** Long campaigns could grow the event list without bound. **Decision:** Cap at 9,000
+events; when full, drop the oldest 25% of importance-1 entries, keep importance-2/3 events,
+renumber ids sequentially, and remap `cause_ids`, `followed_by`, and settlement event ids.
+**Consequences:** Memory and save size stay bounded; some old routine entries vanish but chains
+stay consistent. Tests accept links to ids below the retained range as condensed history.
+
+## ADR-10 — Save format: atomic JSON plus exact binary world blob
+
+**Context:** JSON is readable and robust for metadata, but Godot's JSON round-trip did not preserve
+double precision exactly; tests showed a loaded 3-year save diverging from the original timeline
+within 4 more years (47 vs 48 events). **Decision:** Keep a readable JSON world as fallback, but
+add `world_blob` (base64 of `var_to_bytes(world.to_dict())`) with a SHA-256 hash. On load, use the
+blob if its hash matches and it decodes; otherwise fall back to JSON. Writes go to `.tmp`, are
+parsed back, the previous save is copied to `.bak`, and the temp file is renamed into place.
+**Consequences:** Exact round-trip and deterministic continuation were achieved and are tested.
+Save files are larger (roughly 0.8–1 MB for a mature small world) because they contain both
+representations. Cross-engine-major blob incompatibility falls back to slightly rounded JSON.
+
+## ADR-11 — Trust saved derived values on load
+
+**Context:** `SaveManager.load_slot` originally recomputed services on load, which changed
+health, housing ratio, admin efficiency, and dropped extra service fields, making the loaded
+world diverge from the saved one. **Decision:** Do not recalculate services on load. Trust saved
+stocks, services, caps, and caches that are serialized; only rebuild index-like structures
+(`rebuild_civ_settlement_lists`, `Effects.refresh`, clearing trade partner/reach caches).
+**Consequences:** Exact state equality and deterministic continuation; older future save formats
+must include all derived fields they rely on or add migrations.
+
+## ADR-12 — Test strategy: headless simulation suite + UI smoke + CI
+
+**Context:** A simulation with many interacting systems regresses easily, and the UI is
+programmatic. **Decision:** Maintain `tests/run_tests.gd` (data, worldgen, determinism, long-run
+invariants, event contract, economy, drought/migration, technology, politics, diplomacy, war,
+construction, saves) and `tests/ui_smoke.gd` (boots the real main scene and walks modals/roles).
+Run both in GitHub Actions. Browser visual checks are done during development and recorded in
+`PLAYTESTING.md`.
+**Consequences:** 392 checks run in a few seconds headlessly; UI layout and pixel correctness are
+not fully covered by CI and require browser review.
+
+## ADR-13 — Balance changes during implementation
+
+These were applied after simulation probes and recorded in the changelog/playtesting notes:
+
+- **Food consumption:** the coverage ratio originally divided available food by need; corrected
+  to need/available. Spoilage now barely affects durable goods and uses a base food rate plus
+  overflow above storage.
+- **Trade volume:** inter-realm trade read a non-existent dictionary key; fixed to use the
+  intended volume field.
+- **Bootstrap building costs:** lumber camps cost 42 gold and no tools; sawmills take 10 timber;
+  quarry/clay pit/copper mine/copper smelter/mason drop tools costs; waterworks require 2 tools.
+  AI building utility accounts for local vs. globally available goods, and lumber camps are
+  prioritised so early construction does not stall.
+- **Expansion:** AI founding requires 58 gold plus 16 timber, 1 tool, 10 grain, 5 vegetables from
+  the origin settlement. Terrain buffer and border restrictions in construction were removed so
+  realms can create contiguous borders.
+- **Diplomacy:** treaty thresholds set at trade 14, non-aggression 36, alliance 60, union 82,
+  with a +4 courtesy baseline. Friction is 0.8 per bordering district. Land trade reach is
+  12 + capacity×8. AI gifts are quiet (not chronicled), only sent when there is no trade pact and
+  relations are cool, with a 72-tick cooldown. Trade reach checks are cached on WorldState and
+  invalidated yearly/when founding occurs.
+- **War:** war score considers ruler traits, relations, exhaustion, and luck; AI declaration
+  threshold requires a score above 0.14, with monthly chance `(score − 0.14) × 0.32` clamped to
+  2%–22%. A dedicated war test forces a conflict, checks invariants and events, and negotiates
+  peace.
+- **Budget/army upkeep:** AI prioritises keeping food security, housing, and a positive treasury
+  before expansion or war.
+
+## ADR-14 — Typography and accessibility
+
+**Context:** Default Godot fonts look generic and text in dense inspectors can become tiny in a
+scaled web canvas. **Decision:** Bundle Cormorant Garamond (display) and Manrope (body) under
+OFL; centralize font sizing in `UITheme.fs(size)` with a 1.08 reading boost and user font scale
+(0.9, 1.0, 1.15); provide high-contrast, colorblind-safe palette, and reduced-motion settings;
+make decorative controls mouse-transparent so scrolling is never blocked.
+**Consequences:** Clear visual identity and better readability in the 1008×659 browser preview;
+very long labels must wrap or clip with tooltips, and dense rows use a title/action line plus a
+full-width detail line.
+
+## ADR-15 — Web build served by a small Python dev server
+
+**Context:** The preview environment serves the game through a port; Godot web exports must be
+served over HTTP with correct MIME types for `.wasm` and `.pck`. **Decision:** Ship
+`dev_server.py` (threaded static server with correct MIME types, no-store caching, and
+COOP/COEP/CORP headers) and an `export_presets.cfg` targeting `build/web/index.html`.
+**Consequences:** Export and serve are two reproducible commands; `build/` stays out of git.
+The no-threads build does not require cross-origin isolation, but headers are harmless and help
+if a threaded build is used later.
+
+## ADR-16 — No audio, English only, no cloud saves in 0.9.0
+
+**Context:** Time and scope were focused on simulation depth, causality, correctness, and a
+coherent UI. **Decision:** Ship 0.9.0 without sound, localization, or cloud storage, and say so
+in the docs and roadmap instead of stubbing non-functional controls.
+**Consequences:** Every visible control does real work; missing features are explicit roadmap
+items.

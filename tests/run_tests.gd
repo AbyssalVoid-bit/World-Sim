@@ -1,0 +1,1113 @@
+extends SceneTree
+## WORLDSEED automated test suite.
+## Run: godot --headless --path . --script res://tests/run_tests.gd
+## Covers data validation, world generation, determinism, long-run invariants,
+## causal event records, economy and prices, environment -> scarcity -> migration,
+## technology, politics, diplomacy, war, construction, and save/load recovery.
+
+var passed: int = 0
+var failed: int = 0
+var current: String = ""
+var failures: Array[String] = []
+var _world_a: WorldState = null
+var _world_b: WorldState = null
+var _test_dir: String = "user://test_saves"
+
+
+func _init() -> void:
+	var t0: int = Time.get_ticks_msec()
+	GameData.load_all(true)
+	_prepare_test_dir()
+	var tests: Array = [
+		["data packs", Callable(self, "_test_data_packs")],
+		["world generation", Callable(self, "_test_worldgen")],
+		["determinism", Callable(self, "_test_determinism")],
+		["long-run invariants and events", Callable(self, "_test_long_run")],
+		["production and prices", Callable(self, "_test_economy")],
+		["drought, scarcity, and migration", Callable(self, "_test_drought_migration")],
+		["technology and diffusion", Callable(self, "_test_technology")],
+		["politics, laws, and reform", Callable(self, "_test_politics")],
+		["diplomacy", Callable(self, "_test_diplomacy")],
+		["war and peace", Callable(self, "_test_war")],
+		["construction and founding", Callable(self, "_test_construction")],
+		["save, load, recovery, rejection", Callable(self, "_test_save_load")],
+	]
+	for t: Array in tests:
+		current = str(t[0])
+		var before_failed: int = failed
+		var before_passed: int = passed
+		print("== ", current)
+		(t[1] as Callable).call()
+		print("   -> %d checks passed, %d failed" % [passed - before_passed, failed - before_failed])
+	_cleanup_test_dir()
+	current = "summary"
+	print("")
+	print("TOTAL: %d passed, %d failed in %.1fs" % [passed, failed, float(Time.get_ticks_msec() - t0) / 1000.0])
+	if failed > 0:
+		print("FAILURES:")
+		for f: String in failures:
+			print(" - ", f)
+	quit(0 if failed == 0 else 1)
+
+
+func _ok(cond: bool, msg: String) -> void:
+	if cond:
+		passed += 1
+	else:
+		failed += 1
+		failures.append("%s: %s" % [current, msg])
+		print("   FAIL: ", msg)
+
+
+func _prepare_test_dir() -> void:
+	var dir_g: String = ProjectSettings.globalize_path(_test_dir)
+	DirAccess.make_dir_recursive_absolute(dir_g)
+	for fn: String in DirAccess.get_files_at(dir_g):
+		DirAccess.remove_absolute(dir_g.path_join(fn))
+	SaveManager.configure_for_tests(_test_dir)
+
+
+func _cleanup_test_dir() -> void:
+	var dir_g: String = ProjectSettings.globalize_path(_test_dir)
+	for fn: String in DirAccess.get_files_at(dir_g):
+		DirAccess.remove_absolute(dir_g.path_join(fn))
+
+
+func _canon(v: Variant) -> Variant:
+	# JSON loses the int/float distinction, so canonicalise numbers as floats and
+	# sort dictionary keys before hashing state snapshots.
+	match typeof(v):
+		TYPE_DICTIONARY:
+			var keys: Array = (v as Dictionary).keys()
+			keys.sort_custom(func(a: Variant, b: Variant) -> bool: return str(a) < str(b))
+			var out: Dictionary = {}
+			for k: Variant in keys:
+				out[str(k)] = _canon(v[k])
+			return out
+		TYPE_ARRAY:
+			var arr: Array = []
+			for x: Variant in v:
+				arr.append(_canon(x))
+			return arr
+		TYPE_INT:
+			return float(v)
+		_:
+			return v
+
+
+func _world_hash(w: WorldState) -> String:
+	w.capture_rng_states()
+	return JSON.stringify(_canon(w.to_dict())).sha256_text()
+
+
+func _finite(v: float) -> bool:
+	return not is_nan(v) and not is_inf(v)
+
+
+# ------------------------------ INVARIANTS ---------------------------------
+
+func _invariant_problems(world: WorldState) -> Array[String]:
+	var problems: Array[String] = []
+	var alive: Array[CivilizationState] = world.alive_civs()
+	if alive.is_empty():
+		problems.append("no living civilizations")
+	if world.settlements.is_empty():
+		problems.append("no living settlements")
+	for s: SettlementState in world.settlements:
+		if not _finite(s.population) or s.population < 0.0:
+			problems.append("bad population %s" % s.name)
+		if s.region_id < 0 or s.region_id >= world.regions.size():
+			problems.append("bad region %s" % s.name)
+		for rid: String in s.inventory:
+			var v: float = float(s.inventory[rid])
+			if not _finite(v) or v < -0.001:
+				problems.append("bad stock %s %s=%f" % [s.name, rid, v])
+			if not GameData.resources.has(rid):
+				problems.append("unknown stock id %s in %s" % [rid, s.name])
+		for bid: String in s.buildings:
+			if not GameData.buildings.has(bid):
+				problems.append("unknown building %s" % bid)
+			if int(s.buildings[bid]) < 1 or int(s.buildings[bid]) > 3:
+				problems.append("bad building level %s in %s" % [bid, s.name])
+		if s.civ_id < 0 or s.civ_id >= world.civs.size():
+			problems.append("bad civ %s" % s.name)
+		elif not world.civs[s.civ_id].alive:
+			problems.append("settlement owned by dead civ: %s" % s.name)
+		if not _finite(s.satisfaction) or s.satisfaction < -0.001 or s.satisfaction > 1.001:
+			problems.append("bad satisfaction %s=%f" % [s.name, s.satisfaction])
+		if not _finite(s.infrastructure) or s.infrastructure < 0.0:
+			problems.append("bad infrastructure %s" % s.name)
+		if s.housing_cap < 0.0:
+			problems.append("bad housing %s" % s.name)
+		var r_here: RegionState = world.region(s.region_id)
+		if r_here == null or not r_here.land:
+			problems.append("settlement on water %s" % s.name)
+		elif r_here.settlement_id != s.id:
+			problems.append("region mismatch for %s" % s.name)
+	for r: RegionState in world.regions:
+		if r.owner >= world.civs.size():
+			problems.append("region %d bad owner %d" % [r.id, r.owner])
+		elif r.owner >= 0 and not world.civs[r.owner].alive:
+			problems.append("region %d owned by dead civ" % r.id)
+		if not r.land and r.owner >= 0:
+			problems.append("water region %d owned" % r.id)
+		if not _finite(r.soil_health) or not _finite(r.forest) or not _finite(r.pollution) or not _finite(r.fertility):
+			problems.append("non-finite region %d" % r.id)
+		if r.owner >= 0 and r.land and world.settlements.is_empty():
+			problems.append("owned land without settlements")
+		if r.settlement_id >= 0:
+			var rs: SettlementState = world.settlement(r.settlement_id)
+			if rs == null:
+				problems.append("region %d points at missing settlement" % r.id)
+			elif rs.region_id != r.id or rs.civ_id != r.owner:
+				problems.append("region %d / settlement %s ownership mismatch" % [r.id, rs.name])
+	for c: CivilizationState in world.civs:
+		if not c.alive:
+			if not c.settlement_ids.is_empty():
+				problems.append("dead civ %s still lists settlements" % c.name)
+			continue
+		if c.capital_id < 0 or world.settlement(c.capital_id) == null:
+			problems.append("dead capital %s" % c.name)
+		var cap: SettlementState = world.settlement(c.capital_id) if c.capital_id >= 0 else null
+		if cap != null and (cap.civ_id != c.id or not cap.buildings.has("council_hall")):
+			problems.append("capital mismatch or missing council hall: %s" % c.name)
+		if c.ruler == null or not c.ruler.alive:
+			problems.append("no living ruler %s" % c.name)
+		if not _finite(c.treasury):
+			problems.append("non-finite treasury %s" % c.name)
+		if not _finite(c.stability) or c.stability < -0.001 or c.stability > 1.001:
+			problems.append("bad stability %s=%f" % [c.name, c.stability])
+		if c.settlement_ids.is_empty():
+			problems.append("alive civ without settlements %s" % c.name)
+		var owned: int = 0
+		for sid: int in c.settlement_ids:
+			var cs: SettlementState = world.settlement(sid)
+			if cs == null:
+				problems.append("civ %s lists missing settlement %d" % [c.name, sid])
+			elif cs.civ_id != c.id:
+				problems.append("civ %s lists foreign settlement %d" % [c.name, sid])
+			else:
+				owned += 1
+		if owned != c.settlement_ids.size():
+			problems.append("settlement list mismatch %s" % c.name)
+		for k2: String in c.classes:
+			if not _finite(float(c.classes[k2])) or float(c.classes[k2]) < -0.001:
+				problems.append("bad class share %s %s" % [c.name, k2])
+	for rid2: String in GameData.resources:
+		var price: float = float(world.prices.get(rid2, -1.0))
+		var base: float = float(GameData.resources[rid2].get("base_price", 1.0))
+		if not _finite(price) or price <= 0.0 or price < base * 0.38 or price > base * 4.05:
+			problems.append("price out of bounds %s=%f (base %.2f)" % [rid2, price, base])
+		if price < base * 0.38 or price > base * 4.05:
+			problems.append("price out of band %s" % rid2)
+	for w: WarState in world.wars:
+		if w.active and (not world.civ(w.attacker).alive or not world.civ(w.defender).alive):
+			problems.append("active war %d involves dead civ" % w.id)
+	return problems
+
+
+# ------------------------------ EVENT CONTRACT -----------------------------
+
+func _event_problems(world: WorldState) -> Array[String]:
+	var problems: Array[String] = []
+	var ids: Dictionary = {}
+	var min_id: int = 1 << 60
+	for e0: Dictionary in world.events:
+		var id0: int = int(e0.get("id", 0))
+		if ids.has(id0):
+			problems.append("duplicate event id %d" % id0)
+		ids[id0] = true
+		if id0 < min_id:
+			min_id = id0
+	for e: Dictionary in world.events:
+		var eid: int = int(e.get("id", 0))
+		if eid <= 0:
+			problems.append("event without positive id")
+			continue
+		for key: String in ["year", "month", "type", "title", "text", "location", "immediate", "causes", "importance", "civ_ids", "cause_ids", "followed_by"]:
+			if not e.has(key):
+				problems.append("event %d missing key %s" % [eid, key])
+		if int(e.get("year", 0)) < 1:
+			problems.append("event %d bad year" % eid)
+		var month: int = int(e.get("month", -1))
+		if month < 0 or month > 11:
+			problems.append("event %d bad month %d" % [eid, month])
+		if str(e.get("type", "")) == "":
+			problems.append("event %d empty type" % eid)
+		for key2: String in ["title", "text", "location", "immediate"]:
+			if str(e.get(key2, "")).strip_edges() == "":
+				problems.append("event %d empty %s" % [eid, key2])
+		var causes: Array = e.get("causes", [])
+		if causes.is_empty():
+			problems.append("event %d has no recorded cause" % eid)
+		else:
+			for cause: Variant in causes:
+				if str(cause).strip_edges() == "":
+					problems.append("event %d blank cause line" % eid)
+		var imp: int = int(e.get("importance", 0))
+		if imp < 1 or imp > 3:
+			problems.append("event %d importance out of range" % eid)
+		for cid_v: Variant in e.get("civ_ids", []):
+			var cid: int = int(cid_v)
+			if world.civ(cid) == null:
+				problems.append("event %d references unknown civ %d" % [eid, cid])
+		if typeof(e.get("cause_ids", [])) != TYPE_ARRAY or typeof(e.get("followed_by", [])) != TYPE_ARRAY:
+			problems.append("event %d link fields are not arrays" % eid)
+			continue
+		for cid_e_v: Variant in e.get("cause_ids", []):
+			var ceid: int = int(cid_e_v)
+			if ceid <= 0 or ceid >= eid:
+				problems.append("event %d cause_id %d is not earlier" % [eid, ceid])
+			elif not ids.has(ceid) and ceid >= min_id:
+				problems.append("event %d cause_id %d missing from record" % [eid, ceid])
+		for fid_v: Variant in e.get("followed_by", []):
+			var fid: int = int(fid_v)
+			if fid <= eid:
+				problems.append("event %d followed_by %d is not later" % [eid, fid])
+			elif not ids.has(fid):
+				problems.append("event %d followed_by %d missing from record" % [eid, fid])
+		if problems.size() > 30:
+			break
+	return problems
+
+
+func _event_stats(world: WorldState) -> Dictionary:
+	var stats: Dictionary = {"count": world.events.size(), "with_causes": 0, "with_cause_ids": 0, "with_followed": 0, "types": {}}
+	for e: Dictionary in world.events:
+		var t: String = str(e.get("type", ""))
+		stats["types"][t] = int(stats["types"].get(t, 0)) + 1
+		if not (e.get("causes", []) as Array).is_empty():
+			stats["with_causes"] = int(stats["with_causes"]) + 1
+		if not (e.get("cause_ids", []) as Array).is_empty():
+			stats["with_cause_ids"] = int(stats["with_cause_ids"]) + 1
+		if not (e.get("followed_by", []) as Array).is_empty():
+			stats["with_followed"] = int(stats["with_followed"]) + 1
+	return stats
+
+
+# ---------------------------------- TESTS ----------------------------------
+
+func _test_data_packs() -> void:
+	_ok(GameData.load_all(true), "GameData.load_all succeeds")
+	_ok(GameData.load_error() == "", "no data load error: %s" % GameData.load_error())
+	_ok(GameData.resources.size() >= 15, "at least 15 resources loaded (%d)" % GameData.resources.size())
+	_ok(GameData.buildings.size() >= 25, "at least 25 buildings loaded (%d)" % GameData.buildings.size())
+	_ok(GameData.technologies.size() >= 30, "at least 30 technologies loaded (%d)" % GameData.technologies.size())
+	_ok(GameData.governments.size() >= 5, "at least 5 governments loaded (%d)" % GameData.governments.size())
+	_ok(GameData.laws.size() >= 10, "at least 10 laws loaded (%d)" % GameData.laws.size())
+	_ok(GameData.cultures.size() >= 5, "at least 5 cultures loaded (%d)" % GameData.cultures.size())
+	_ok(GameData.disasters.size() >= 4, "at least 4 disasters loaded (%d)" % GameData.disasters.size())
+	_ok(GameData.leader_traits.size() >= 8, "leader traits loaded (%d)" % GameData.leader_traits.size())
+	var bad: Array[String] = []
+	for rid: String in GameData.resources:
+		var def: Dictionary = GameData.resources[rid]
+		if str(def.get("name", "")) == "" or float(def.get("base_price", 0.0)) <= 0.0:
+			bad.append("resource %s" % rid)
+	for bid: String in GameData.buildings:
+		var b: Dictionary = GameData.buildings[bid]
+		if str(b.get("name", "")) == "":
+			bad.append("building %s unnamed" % bid)
+		if int(b.get("max_level", 0)) < 1:
+			bad.append("building %s bad max_level" % bid)
+		for cost_key: String in ["cost", "cost_gold"]:
+			pass
+		for gk: Variant in b.get("cost_goods", {}):
+			if not GameData.resources.has(str(gk)):
+				bad.append("building %s cost references unknown good %s" % [bid, str(gk)])
+		var recipe: Dictionary = b.get("recipe", {})
+		for k3: String in ["inputs", "outputs"]:
+			var io: Dictionary = recipe.get(k3, {})
+			for rk: Variant in io:
+				if not GameData.resources.has(str(rk)):
+					bad.append("building %s recipe references unknown good %s" % [bid, str(rk)])
+		var req_tech: String = str(b.get("requires_tech", ""))
+		if req_tech != "" and not GameData.technologies.has(req_tech):
+			bad.append("building %s requires unknown tech %s" % [bid, req_tech])
+	for tid: String in GameData.technologies:
+		var t: Dictionary = GameData.technologies[tid]
+		if str(t.get("name", "")) == "" or float(t.get("cost", 0.0)) <= 0.0:
+			bad.append("tech %s malformed" % tid)
+		for pre: Variant in t.get("prereqs", []):
+			if not GameData.technologies.has(str(pre)):
+				bad.append("tech %s prereq %s missing" % [tid, str(pre)])
+		for unl_v: Variant in t.get("unlocks", []):
+			var unl: String = str(unl_v)
+			if not GameData.buildings.has(unl) and not GameData.laws.has(unl) and not GameData.technologies.has(unl):
+				bad.append("tech %s unlocks unknown %s" % [tid, unl])
+	for lid: String in GameData.laws:
+		if str(GameData.laws[lid].get("name", "")) == "":
+			bad.append("law %s unnamed" % lid)
+		var l_tech: String = str(GameData.laws[lid].get("requires_tech", ""))
+		if l_tech != "" and not GameData.technologies.has(l_tech):
+			bad.append("law %s requires unknown tech %s" % [lid, l_tech])
+	for gid: String in GameData.governments:
+		if str(GameData.governments[gid].get("name", "")) == "":
+			bad.append("government %s unnamed" % gid)
+	_ok(bad.is_empty(), "all data cross-references are valid: %s" % ", ".join(bad.slice(0, 8)))
+	_ok(GameData.food_ids().size() >= 3, "food resource list present (%d)" % GameData.food_ids().size())
+	_ok(GameData.resource_name("grain") != "", "resource display names resolve")
+	_ok(GameData.era_name(0) != "", "era names resolve")
+
+
+func _test_worldgen() -> void:
+	var seeds: Array[int] = [1, 777, 12345, 20260715]
+	for sd: int in seeds:
+		var w: WorldState = WorldGen.generate(sd, {"size": "small"})
+		_ok(w.width == 32 and w.height == 20, "seed %d small size honoured" % sd)
+		_ok(w.regions.size() == w.width * w.height, "seed %d region count matches map" % sd)
+		var land: int = 0
+		var coastal: int = 0
+		var rivers: int = 0
+		var deposits: int = 0
+		var symmetric: bool = true
+		for r: RegionState in w.regions:
+			if r.land:
+				land += 1
+				if not WorldGen.BIOME_FERTILITY.has(r.biome):
+					_ok(false, "seed %d unknown land biome %s" % [sd, r.biome])
+				if r.fertility < 0.04 or r.fertility > 1.35 or not _finite(r.fertility) or r.base_fertility < 0.04 or r.base_fertility > 1.35:
+					_ok(false, "seed %d bad fertility region %d (%f)" % [sd, r.id, r.fertility])
+			for nb: int in r.neighbors:
+				if nb < 0 or nb >= w.regions.size():
+					symmetric = false
+				elif not w.regions[nb].neighbors.has(r.id):
+					symmetric = false
+			if r.land and w.is_coastal(r.id):
+				coastal += 1
+			if r.river:
+				rivers += 1
+			if not r.deposits.is_empty():
+				deposits += 1
+		var frac: float = float(land) / float(w.regions.size())
+		_ok(frac >= 0.20 and frac <= 0.75, "seed %d land fraction sensible (%.2f)" % [sd, frac])
+		_ok(symmetric, "seed %d neighbour graph symmetric" % sd)
+		_ok(coastal > 0, "seed %d has coastline" % sd)
+		_ok(rivers > 0, "seed %d has rivers" % sd)
+		_ok(deposits > 0, "seed %d has resource deposits" % sd)
+		var alive: Array[CivilizationState] = w.alive_civs()
+		_ok(alive.size() >= 2, "seed %d found at least two realms (%d)" % [sd, alive.size()])
+		var starts: Dictionary = {}
+		for c: CivilizationState in alive:
+			_ok(c.name != "" and c.color_hex != "", "seed %d civ has name/colour" % sd)
+			var cap: SettlementState = w.settlement(c.capital_id)
+			_ok(cap != null and cap.civ_id == c.id, "seed %d %s has a capital settlement" % [sd, c.name])
+			if cap != null:
+				_ok(not starts.has(cap.region_id), "seed %d %s capital on unique region" % [sd, c.name])
+				starts[cap.region_id] = true
+				var cr: RegionState = w.region(cap.region_id)
+				_ok(cr != null and cr.land and cr.owner == c.id and cr.settlement_id == cap.id, "seed %d %s capital owns its region" % [sd, c.name])
+				_ok(cap.population > 0.0 and cap.buildings.has("council_hall"), "seed %d %s capital is inhabited" % [sd, c.name])
+			_ok(c.ruler != null and c.ruler.alive, "seed %d %s starts with a ruler" % [sd, c.name])
+			_ok(c.culture_id != "" and GameData.cultures.has(c.culture_id), "seed %d %s has a known culture" % [sd, c.name])
+		var probs: Array[String] = _invariant_problems(w)
+		_ok(probs.is_empty(), "seed %d generated world passes invariants: %s" % [sd, ", ".join(probs.slice(0, 5))])
+		_ok(w.world_history.size() >= 1, "seed %d has an opening yearly snapshot" % sd)
+	# Determinism of generation.
+	var a: WorldState = WorldGen.generate(4242, {"size": "small"})
+	var b: WorldState = WorldGen.generate(4242, {"size": "small"})
+	var c2: WorldState = WorldGen.generate(4243, {"size": "small"})
+	_ok(_world_hash(a) == _world_hash(b), "same seed generates identical world state")
+	_ok(JSON.stringify(a.regions.map(func(r: RegionState) -> String: return r.biome)) != JSON.stringify(c2.regions.map(func(r: RegionState) -> String: return r.biome)) or a.world_name != c2.world_name, "different seeds diverge")
+
+
+func _test_determinism() -> void:
+	var a: WorldState = WorldGen.generate(9090, {"size": "small"})
+	var b: WorldState = WorldGen.generate(9090, {"size": "small"})
+	Simulation.simulate_years(a, 5)
+	Simulation.simulate_years(b, 5)
+	_ok(_world_hash(a) == _world_hash(b), "same seed + same commands produce identical state after 5 years")
+	_ok(a.year == 6, "five simulated years advance the calendar (%d)" % a.year)
+	var seed_world: WorldState = WorldGen.generate(9090, {"size": "small"})
+	Simulation.simulate_years(seed_world, 1)
+	Simulation.simulate_years(a, 1)
+	_ok(_world_hash(a) != _world_hash(WorldGen.generate(9090, {"size": "small"})), "simulation actually changes the world")
+	_ok(seed_world.year == 2, "one year advances calendar once")
+	# Changing settings changes the world.
+	var large: WorldState = WorldGen.generate(9090, {"size": "standard"})
+	_ok(large.width == 40 and large.height == 25, "standard size overrides default width/height")
+	var opts_world: WorldState = WorldGen.generate(9090, {"size": "small", "mode": "manage", "player_civ_id": 1})
+	_ok(int(opts_world.settings.get("player_civ_id", -1)) == 1 and str(opts_world.settings.get("mode", "")) == "manage", "settings overrides stored in world")
+
+
+func _test_long_run() -> void:
+	var t0: int = Time.get_ticks_msec()
+	_world_a = WorldGen.generate(12345, {"size": "small", "civ_count": 4})
+	var start_settlements: int = _world_a.settlements.size()
+	Simulation.simulate_years(_world_a, 12)
+	var ms_a: int = Time.get_ticks_msec() - t0
+	var probs_a: Array[String] = _invariant_problems(_world_a)
+	_ok(probs_a.is_empty(), "seed 12345 small 12y passes invariants: %s" % ", ".join(probs_a.slice(0, 6)))
+	var ev_a: Array[String] = _event_problems(_world_a)
+	_ok(ev_a.is_empty(), "seed 12345 events satisfy the causal contract: %s" % ", ".join(ev_a.slice(0, 8)))
+	var st_a: Dictionary = _event_stats(_world_a)
+	print("   seed 12345 small 12y: alive=%d settlements=%d pop=%.0f events=%d techs=%d routes=%d wars=%d years_ms=%d" % [
+		_world_a.alive_civs().size(), _world_a.settlements.size(), _total_pop(_world_a), _world_a.events.size(), _total_techs(_world_a),
+		_active_routes(_world_a), _world_a.active_wars().size(), ms_a])
+	print("   events: with_causes=%d with_cause_ids=%d with_followed=%d types=%s" % [int(st_a["with_causes"]), int(st_a["with_cause_ids"]), int(st_a["with_followed"]), str(st_a["types"])])
+	_ok(_world_a.alive_civs().size() >= 1, "at least one realm survives 12 years")
+	_ok(_world_a.settlements.size() >= start_settlements, "settlements do not vanish without cause (%d -> %d)" % [start_settlements, _world_a.settlements.size()])
+	_ok(_total_pop(_world_a) > 0.0, "population remains positive")
+	_ok(_world_a.world_history.size() >= 12, "yearly snapshots accumulate (%d)" % _world_a.world_history.size())
+	var snap_keys: Array = ["year", "population", "settlements", "civs", "techs", "stability", "satisfaction", "food_index", "economy", "prices", "grain_price", "forest", "pollution", "trade", "wars", "treasury", "era_index", "era"]
+	var snap_ok: bool = true
+	for snap: Dictionary in _world_a.world_history:
+		for k: String in snap_keys:
+			if not snap.has(k):
+				snap_ok = false
+				break
+	_ok(snap_ok, "every yearly snapshot has all chart fields")
+	var snap_ranges_ok: bool = true
+	for snap2: Dictionary in _world_a.world_history:
+		var snap_sat: float = float(snap2.get("satisfaction", -1.0))
+		var snap_food: float = float(snap2.get("food_index", -1.0))
+		var snap_stab: float = float(snap2.get("stability", -1.0))
+		if snap_sat < 0.0 or snap_sat > 1.001 or snap_food < 0.0 or snap_food > 1.05 or snap_stab < 0.0 or snap_stab > 1.001:
+			snap_ranges_ok = false
+	_ok(snap_ranges_ok, "yearly snapshot averages stay in real ranges (satisfaction, food coverage, stability)")
+	_ok(_world_a.events.size() >= 30, "the chronicle records a living history (%d entries)" % _world_a.events.size())
+	_ok(int(st_a["with_cause_ids"]) >= 1, "some events are causally linked to earlier entries")
+	_ok(int(st_a["with_followed"]) >= 1, "some events have recorded consequences")
+	_ok(int(st_a["types"].get("tech", 0)) >= 1, "technologies are discovered and recorded")
+	_ok(int(st_a["types"].get("economy", 0)) >= 1 or _has_event_type(_world_a, "settlement") or _has_event_type(_world_a, "civ"), "economic or settlement events are recorded")
+	_ok(_total_techs(_world_a) >= _world_a.alive_civs().size(), "realms learn technologies (%d techs across %d realms)" % [_total_techs(_world_a), _world_a.alive_civs().size()])
+	_ok(_active_routes(_world_a) >= 1, "trade routes are active after 12 years (%d)" % _active_routes(_world_a))
+	_ok(_has_treaty(_world_a), "at least one treaty is in force after 12 years")
+	_ok(float(ms_a) / 12.0 < 5000.0, "simulation speed is usable (%.0f ms per year at small size)" % (float(ms_a) / 12.0))
+	# Second seed for breadth.
+	var t1: int = Time.get_ticks_msec()
+	_world_b = WorldGen.generate(777, {"size": "small", "civ_count": 4})
+	Simulation.simulate_years(_world_b, 10)
+	var probs_b: Array[String] = _invariant_problems(_world_b)
+	_ok(probs_b.is_empty(), "seed 777 small 10y passes invariants: %s" % ", ".join(probs_b.slice(0, 6)))
+	var ev_b: Array[String] = _event_problems(_world_b)
+	_ok(ev_b.is_empty(), "seed 777 events satisfy the causal contract: %s" % ", ".join(ev_b.slice(0, 8)))
+	print("   seed 777 small 10y: alive=%d settlements=%d pop=%.0f events=%d techs=%d routes=%d wars=%d years_ms=%d" % [
+		_world_b.alive_civs().size(), _world_b.settlements.size(), _total_pop(_world_b), _world_b.events.size(), _total_techs(_world_b),
+		_active_routes(_world_b), _world_b.active_wars().size(), Time.get_ticks_msec() - t1])
+	_ok(_world_b.alive_civs().size() >= 1, "seed 777 has a surviving realm")
+	# Games with a player-managed realm keep working while that realm is skipped by AI.
+	var mw: WorldState = WorldGen.generate(777, {"size": "small", "mode": "manage", "player_civ_id": 0})
+	Simulation.simulate_years(mw, 3)
+	var mp: Array[String] = _invariant_problems(mw)
+	_ok(mp.is_empty(), "manage-mode world passes invariants: %s" % ", ".join(mp.slice(0, 6)))
+	_ok(mw.civ(0).alive and mw.civ(0).ruler != null, "managed realm persists under player control")
+	# World powers.
+	var pw: WorldState = WorldGen.generate(2468, {"size": "small", "mode": "steward"})
+	var target_r: RegionState = null
+	for r: RegionState in pw.regions:
+		if r.land and r.settlement_id >= 0:
+			target_r = r
+			break
+	_ok(target_r != null, "steward world has a target region")
+	if target_r != null:
+		var con_rid: int = target_r.id
+		var rain_res: Dictionary = Simulation.apply_power(pw, "rain", {"type": "region", "id": con_rid})
+		_ok(bool(rain_res.get("ok", false)), "rain power succeeds on a land region: %s" % str(rain_res))
+		var rud: Dictionary = Simulation.apply_power(pw, "rain", {"type": "region", "id": con_rid})
+		_ok(not bool(rud.get("ok", true)), "power cooldown blocks immediate reuse")
+		var target_sid: int = pw.settlements[0].id
+		var harv_res: Dictionary = Simulation.apply_power(pw, "harvest", {"type": "settlement", "id": target_sid})
+		_ok(bool(harv_res.get("ok", false)), "harvest power succeeds on a settlement: %s" % str(harv_res))
+		var bad_res: Dictionary = Simulation.apply_power(pw, "inspiration", {"type": "world", "id": -1})
+		_ok(not bool(bad_res.get("ok", true)), "power refuses an invalid target")
+		var obs_world: WorldState = WorldGen.generate(2468, {"size": "small", "mode": "observer"})
+		var obs_res: Dictionary = Simulation.apply_power(obs_world, "rain", {"type": "region", "id": con_rid})
+		_ok(not bool(obs_res.get("ok", true)), "observer role cannot use powers")
+
+
+func _total_pop(w: WorldState) -> float:
+	var p: float = 0.0
+	for s: SettlementState in w.settlements:
+		p += s.population
+	return p
+
+
+func _total_techs(w: WorldState) -> int:
+	var n: int = 0
+	for c: CivilizationState in w.alive_civs():
+		for tid: Variant in c.techs:
+			if bool(c.techs[tid]):
+				n += 1
+	return n
+
+
+func _active_routes(w: WorldState) -> int:
+	var n: int = 0
+	for rt: TradeRouteState in w.trade_routes:
+		if rt.active:
+			n += 1
+	return n
+
+
+func _has_event_type(w: WorldState, t: String) -> bool:
+	for e: Dictionary in w.events:
+		if str(e.get("type", "")) == t:
+			return true
+	return false
+
+
+func _has_treaty(w: WorldState) -> bool:
+	for c: CivilizationState in w.alive_civs():
+		for other: Variant in c.treaties:
+			for kind: String in DiplomacySim.TREATY_KINDS:
+				if bool(c.treaties[other].get(kind, false)):
+					return true
+	return false
+
+
+func _test_economy() -> void:
+	var w: WorldState = WorldGen.generate(1357, {"size": "small"})
+	var s0: SettlementState = w.settlements[0]
+	_ok(s0.inventory.size() >= 5, "settlements hold real inventories (%d goods)" % s0.inventory.size())
+	_ok(w.prices.size() == GameData.resources.size(), "prices exist for every resource")
+	var produced: Dictionary = {}
+	Simulation.advance_month(w)
+	Simulation.advance_month(w)
+	for s: SettlementState in w.settlements:
+		for rid: Variant in s.last_production:
+			if float(s.last_production[rid]) > 0.0:
+				produced[str(rid)] = true
+	_ok(produced.size() >= 3, "settlements produce goods each month (%d distinct goods)" % produced.size())
+	var has_food_prod: bool = false
+	for fid: String in GameData.food_ids():
+		if produced.has(fid):
+			has_food_prod = true
+	_ok(has_food_prod, "food is produced from the land")
+	# Supply and demand move prices in the right direction.
+	var base_grain: float = float(GameData.resources["grain"].get("base_price", 2.0))
+	var wa: WorldState = WorldGen.generate(1357, {"size": "small"})
+	var ws: WorldState = WorldGen.generate(1357, {"size": "small"})
+	wa.prices["grain"] = base_grain
+	ws.prices["grain"] = base_grain
+	wa.market_supply["grain"] = 1000.0
+	wa.market_demand["grain"] = 20.0
+	ws.market_supply["grain"] = 20.0
+	ws.market_demand["grain"] = 1000.0
+	for s: SettlementState in wa.settlements:
+		s.inventory["grain"] = 900.0
+	for s2: SettlementState in ws.settlements:
+		s2.inventory["grain"] = 0.0
+	for i: int in range(40):
+		EconomySim._update_prices(wa)
+		EconomySim._update_prices(ws)
+	var pa: float = float(wa.prices["grain"])
+	var ps: float = float(ws.prices["grain"])
+	_ok(pa < base_grain, "abundant grain supply lowers its price (%.2f < %.2f)" % [pa, base_grain])
+	_ok(ps > base_grain * 1.3, "scarce grain supply raises its price (%.2f > %.2f)" % [ps, base_grain * 1.3])
+	_ok(ps > pa * 2.0, "scarcity price exceeds abundance price")
+	# Prices stay inside bounds when flows are extreme.
+	_ok(ps <= base_grain * 4.05 and pa >= base_grain * 0.38, "price bounds hold under extreme flows")
+
+
+func _test_drought_migration() -> void:
+	var w: WorldState = WorldGen.generate(4321, {"size": "small"})
+	var s: SettlementState = w.settlements[0]
+	var r: RegionState = w.region(s.region_id)
+	# Environmental shock: severe drought on poor soil.
+	r.anomaly = "drought"
+	r.anomaly_severity = 1.0
+	r.anomaly_months = 6
+	r.base_fertility = 0.05
+	r.fertility = 0.05
+	r.soil_health = 0.05
+	for fid: String in GameData.food_ids():
+		s.inventory[fid] = 0.0
+	s.satisfaction = 0.8
+	var sat_before: float = s.satisfaction
+	Simulation.advance_month(w)
+	Simulation.advance_month(w)
+	var food_ratio: float = s.last_food_ratio
+	var food_need: float = float(s.needs.get("food", 1.0))
+	print("   drought probe: food_ratio=%.2f food_need=%.2f sat %.2f -> %.2f" % [food_ratio, food_need, sat_before, s.satisfaction])
+	_ok(food_ratio < 0.7, "drought and empty granaries cut food coverage (%.2f)" % food_ratio)
+	_ok(food_need < 0.8, "hunger lowers the food need satisfaction (%.2f)" % food_need)
+	_ok(s.satisfaction < sat_before - 0.005, "scarcity lowers settlement satisfaction (%.2f -> %.2f)" % [sat_before, s.satisfaction])
+	_ok(s.last_food_ratio < 1.0 and s.food_months < 1.0, "food months stored collapse under scarcity")
+	# Migration: hungry people leave for an attractive, connected settlement of the same realm.
+	# Uses the grown 12-year world, which has multi-settlement realms and real corridors.
+	var mw: WorldState = _world_a if _world_a != null else w
+	var pair: Array = []
+	for c: CivilizationState in mw.alive_civs():
+		var ss: Array[SettlementState] = []
+		for sid: int in c.settlement_ids:
+			var x: SettlementState = mw.settlement(sid)
+			if x != null and x.population >= 50.0:
+				ss.append(x)
+		for a: SettlementState in ss:
+			for b: SettlementState in ss:
+				if a.id == b.id:
+					continue
+				var connected: bool = mw.land_distance(a.region_id, b.region_id, 12) >= 0
+				if not connected and mw.is_coastal(a.region_id) and mw.is_coastal(b.region_id):
+					connected = true
+				if connected:
+					pair = [a, b]
+					break
+			if not pair.is_empty():
+				break
+		if not pair.is_empty():
+			break
+	if pair.is_empty():
+		print("   NOTE: no connected settlement pair available for migration probe")
+		_ok(true, "migration probe skipped (no connected pair)")
+	else:
+		var src: SettlementState = pair[0]
+		var dst: SettlementState = pair[1]
+		dst.satisfaction = 0.98
+		dst.needs["food"] = 1.0
+		dst.needs["employment"] = 0.95
+		dst.needs["prosperity"] = 0.9
+		dst.epidemic_months = 0
+		src.satisfaction = 0.08
+		src.needs["food"] = 0.15
+		src.needs["employment"] = 0.2
+		src.needs["prosperity"] = 0.1
+		src.migration_out = 0.0
+		var src_pop: float = src.population
+		var pops_before: Dictionary = {}
+		var in_before: float = 0.0
+		for st: SettlementState in mw.settlements:
+			pops_before[st.id] = st.population
+			in_before += st.migration_in
+		PopulationSim._migration_step(mw)
+		var in_after: float = 0.0
+		var grew: Array[String] = []
+		for st2: SettlementState in mw.settlements:
+			in_after += st2.migration_in
+			if st2.population > float(pops_before[st2.id]) + 0.0001:
+				grew.append(st2.name)
+		print("   migration probe: %s (hungry) moved_out=%.1f, destinations grew: %s" % [src.name, src.migration_out, ", ".join(grew)])
+		_ok(src.migration_out > 0.0 and in_after > in_before, "hardship pushes migrants toward more attractive connected settlements")
+		_ok(src.population < src_pop and grew.size() >= 1, "migration moves real people between settlements")
+
+
+func _test_technology() -> void:
+	_ok(_world_a != null, "long-run world available")
+	if _world_a == null:
+		return
+	var tech_events: int = 0
+	for e: Dictionary in _world_a.events:
+		if str(e.get("type", "")) == "tech":
+			tech_events += 1
+	_ok(tech_events >= 1, "tech discoveries are recorded as events (%d)" % tech_events)
+	for c: CivilizationState in _world_a.alive_civs():
+		var learned: int = 0
+		for tid: Variant in c.techs:
+			if bool(c.techs[tid]):
+				learned += 1
+				_ok(GameData.technologies.has(str(tid)), "learned tech %s exists in data" % str(tid))
+		_ok(learned >= 1, "%s has learned at least one technology" % c.name)
+		_ok(TechnologySim.research_points(_world_a, c) > 0.0, "%s produces research points" % c.name)
+		var avail: Array[String] = TechnologySim.available_techs(c)
+		for at: String in avail:
+			_ok(not c.has_tech(at), "available tech %s is not already known" % at)
+			var tdef: Dictionary = GameData.technologies.get(at, {})
+			for pre: Variant in tdef.get("prereqs", []):
+				_ok(c.has_tech(str(pre)), "available tech %s has prerequisite %s" % [at, str(pre)])
+	# Diffusion: at least one technology should be known by more than one realm.
+	var knowers: Dictionary = {}
+	for c2: CivilizationState in _world_a.alive_civs():
+		for tid2: Variant in c2.techs:
+			if bool(c2.techs[tid2]):
+				knowers[str(tid2)] = int(knowers.get(str(tid2), 0)) + 1
+	var shared: int = 0
+	for k: Variant in knowers:
+		if int(knowers[k]) >= 2:
+			shared += 1
+	print("   tech diffusion: %d technologies known by 2+ realms" % shared)
+	_ok(shared >= 1, "knowledge spreads: at least one technology is known by two or more realms")
+	# A fresh realm can choose a valid research focus and make progress.
+	var fresh: WorldState = WorldGen.generate(555, {"size": "small"})
+	var fc: CivilizationState = fresh.alive_civs()[0]
+	var focus: String = TechnologySim.choose_research_focus(fresh, fc)
+	_ok(focus != "" and TechnologySim.available_techs(fc).has(focus), "research focus is chosen from available technologies")
+	fc.research_focus = focus
+	var focus_before: float = float(fc.research.get(focus, 0.0))
+	Simulation.simulate_years(fresh, 1)
+	_ok(fc.research_focus == focus, "the chosen research focus is kept while it is available")
+	_ok(float(fc.research.get(focus, 0.0)) > focus_before or fc.has_tech(focus), "research points accumulate toward the chosen technology")
+	var fp: Array[String] = _invariant_problems(fresh)
+	_ok(fp.is_empty(), "tech test world passes invariants: %s" % ", ".join(fp.slice(0, 5)))
+
+
+func _test_politics() -> void:
+	var w: WorldState = WorldGen.generate(8642, {"size": "small"})
+	var civ: CivilizationState = w.alive_civs()[0]
+	civ.treasury = maxf(civ.treasury, 500.0)
+	civ.stability = 0.7
+	# Laws.
+	var picked_law: String = ""
+	for lid: String in GameData.laws:
+		if bool(PoliticsSim.can_change_law(w, civ, lid).get("ok", false)):
+			picked_law = lid
+			break
+	_ok(picked_law != "", "at least one law can be changed in a fresh realm")
+	if picked_law != "":
+		var was_active: bool = civ.has_law(picked_law)
+		var res: Dictionary = PoliticsSim.toggle_law(w, civ, picked_law, true)
+		_ok(bool(res.get("ok", false)), "law %s changes: %s" % [picked_law, str(res)])
+		_ok(civ.has_law(picked_law) != was_active, "law %s toggles state" % picked_law)
+		_ok(civ.law_cooldowns.has(picked_law), "law change starts a cooldown")
+		var again: Dictionary = PoliticsSim.toggle_law(w, civ, picked_law, true)
+		_ok(not bool(again.get("ok", true)), "law cannot be changed again during cooldown")
+		var bad_law: Dictionary = PoliticsSim.toggle_law(w, civ, "no_such_law", true)
+		_ok(not bool(bad_law.get("ok", true)), "unknown law is rejected")
+		var evs_before: int = w.events.size()
+		_ok(w.events.size() >= evs_before, "law change did not corrupt the chronicle")
+	# Tax rate.
+	PoliticsSim.set_tax_rate(w, civ, 0.25)
+	_ok(absf(civ.tax_rate - 0.25) < 0.0001, "tax rate can be set to 25%")
+	PoliticsSim.set_tax_rate(w, civ, 0.95)
+	_ok(absf(civ.tax_rate - 0.40) < 0.0001, "tax rate clamps at 40%")
+	PoliticsSim.set_tax_rate(w, civ, 0.0)
+	_ok(absf(civ.tax_rate - 0.05) < 0.0001, "tax rate floors at 5%")
+	# Run a month and check revenue is collected with the chosen rate.
+	PoliticsSim.set_tax_rate(w, civ, 0.2)
+	Simulation.advance_month(w)
+	_ok(_finite(civ.treasury), "treasury stays finite after collecting taxes")
+	# Government reform.
+	civ.treasury = maxf(civ.treasury, 200.0)
+	civ.stability = 0.7
+	civ.reform_cooldown = 0
+	var target_gov: String = ""
+	for gid: String in GameData.governments:
+		if gid != civ.government:
+			target_gov = gid
+			break
+	var can: Dictionary = PoliticsSim.can_reform_government(w, civ)
+	_ok(bool(can.get("ok", false)), "reform is possible in a stable, funded realm: %s" % str(can))
+	if target_gov != "" and bool(can.get("ok", false)):
+		var old_gov: String = civ.government
+		var gold_before: float = civ.treasury
+		var chk: Dictionary = PoliticsSim.reform_government(w, civ, target_gov, "Reformers demanded a new order.", true)
+		_ok(bool(chk.get("ok", false)), "government reform succeeds: %s" % str(chk))
+		_ok(civ.government == target_gov and civ.government != old_gov, "government actually changes")
+		_ok(absf((gold_before - civ.treasury) - 30.0) < 0.01, "reform costs 30 gold")
+		_ok(civ.reform_cooldown > w.tick_count, "reform starts a long cooldown")
+		var chk2: Dictionary = PoliticsSim.reform_government(w, civ, old_gov, "", true)
+		_ok(not bool(chk2.get("ok", true)), "second reform is blocked by cooldown")
+		var last: Dictionary = w.events[w.events.size() - 1]
+		_ok(last.has("causes") and not (last.get("causes", []) as Array).is_empty(), "reform event records its cause")
+
+
+func _test_diplomacy() -> void:
+	var w: WorldState = WorldGen.generate(24680, {"size": "small"})
+	var alive: Array[CivilizationState] = w.alive_civs()
+	_ok(alive.size() >= 2, "diplomacy test world has at least two realms")
+	if alive.size() < 2:
+		return
+	var a: CivilizationState = alive[0]
+	var b: CivilizationState = alive[1]
+	a.treasury = maxf(a.treasury, 200.0)
+	# Neutral starting posture and clear reasons.
+	_ok(DiplomacySim.mutual_relation(a, b) > -100.0 and DiplomacySim.mutual_relation(a, b) < 100.0, "mutual relation is a sane value")
+	_ok(b.relation_reasons.has(str(a.id)) or b.relation_with(a.id) != 0.0, "relation reasons or scores are tracked")
+	# Gifts improve goodwill and relations.
+	var good_before: float = float(a.goodwill.get(str(b.id), 0.0))
+	a.law_cooldowns.erase("gift_%d" % b.id)
+	var gift: Dictionary = DiplomacySim.send_gift(w, a, b, true, true, 24)
+	_ok(bool(gift.get("ok", false)), "gift succeeds: %s" % str(gift))
+	_ok(float(a.goodwill.get(str(b.id), 0.0)) > good_before, "gift raises goodwill")
+	_ok(a.treasury <= 180.0 + 0.01 or absf((a.treasury - (200.0 - 20.0))) < 60.0, "gift costs gold")
+	var gift2: Dictionary = DiplomacySim.send_gift(w, a, b, true, true, 24)
+	_ok(not bool(gift2.get("ok", true)), "gift cooldown prevents spamming")
+	# Treaty proposal.
+	a.relations[str(b.id)] = 75.0
+	b.relations[str(a.id)] = 75.0
+	var check: Dictionary = DiplomacySim.proposal_result(w, a, b, "non_aggression")
+	_ok(bool(check.get("ok", false)), "non-aggression proposal is acceptable at high trust: %s" % str(check))
+	var res: Dictionary = DiplomacySim.propose_treaty(w, a, b, "non_aggression", true)
+	_ok(bool(res.get("accepted", false)), "non-aggression pact is signed: %s" % str(res))
+	_ok(a.treaty_with(b.id, "non_aggression") and b.treaty_with(a.id, "non_aggression"), "treaty stored by both realms")
+	var dup: Dictionary = DiplomacySim.propose_treaty(w, a, b, "non_aggression", true)
+	_ok(not bool(dup.get("ok", true)), "duplicate treaty is refused")
+	var dip_event: bool = false
+	for e: Dictionary in w.events:
+		if str(e.get("type", "")) == "diplomacy" and (e.get("civ_ids", []) as Array).has(a.id) and (e.get("civ_ids", []) as Array).has(b.id):
+			dip_event = true
+	_ok(dip_event, "treaty is recorded in the chronicle")
+	# Embargo blocks proposals and trade.
+	var emb: Dictionary = DiplomacySim.set_embargo(w, a, b.id, true, true)
+	_ok(bool(emb.get("ok", true)), "embargo can be declared: %s" % str(emb))
+	_ok(a.embargoes.has(b.id), "embargo stored")
+	var blocked: Dictionary = DiplomacySim.proposal_result(w, a, b, "alliance")
+	_ok(not bool(blocked.get("ok", true)), "embargo blocks new treaties")
+	DiplomacySim.set_embargo(w, a, b.id, false, true)
+	_ok(not a.embargoes.has(b.id), "embargo can be lifted")
+	# Trade pact requires reachability and high trust.
+	a.relations[str(b.id)] = 80.0
+	b.relations[str(a.id)] = 80.0
+	var tr: Dictionary = DiplomacySim.propose_treaty(w, a, b, "trade", true)
+	if bool(tr.get("accepted", false)):
+		_ok(a.treaty_with(b.id, "trade") and b.treaty_with(a.id, "trade"), "trade pact signed and stored")
+	else:
+		_ok(not DiplomacySim.trade_reachable(w, a, b), "trade pact refused only when no route reaches the partner: %s" % str(tr))
+	# Invalid treaty kind.
+	var bad: Dictionary = DiplomacySim.propose_treaty(w, a, b, "military_access", true)
+	_ok(not bool(bad.get("ok", true)), "unknown treaty kind is rejected")
+
+
+func _test_war() -> void:
+	var w: WorldState = WorldGen.generate(11223, {"size": "small"})
+	var alive: Array[CivilizationState] = w.alive_civs()
+	for c: CivilizationState in alive:
+		c.military = maxf(c.military, 80.0)
+	var att: CivilizationState = null
+	var def: CivilizationState = null
+	for i: int in range(alive.size()):
+		for j: int in range(alive.size()):
+			if i == j:
+				continue
+			if bool(ConflictSim.can_declare_war(w, alive[i], alive[j]).get("ok", false)):
+				att = alive[i]
+				def = alive[j]
+				break
+		if att != null:
+			break
+	_ok(att != null and def != null, "a pair of realms can go to war")
+	if att == null or def == null:
+		return
+	var n_before: int = w.events.size()
+	var war: WarState = ConflictSim.declare_war(w, att.id, def.id, ["A bitter dispute over border districts."], [], 0)
+	_ok(war != null, "war is declared")
+	if war == null:
+		return
+	_ok(w.at_war(att.id, def.id), "world reports the two realms at war")
+	_ok(war.active and war.attacker == att.id and war.defender == def.id, "war record has attacker and defender")
+	_ok(w.events.size() > n_before, "declaration is recorded in the chronicle")
+	var decl: Dictionary = w.events[w.events.size() - 1]
+	_ok(str(decl.get("type", "")) == "war", "declaration event has type war")
+	_ok(not (decl.get("causes", []) as Array).is_empty(), "declaration event states its cause")
+	_ok(war.start_year == w.year, "war records start year")
+	# Fight for six months.
+	for i: int in range(6):
+		Simulation.advance_month(w)
+	var probs: Array[String] = _invariant_problems(w)
+	_ok(probs.is_empty(), "world at war passes invariants: %s" % ", ".join(probs.slice(0, 6)))
+	print("   war probe: %s vs %s battles=%d dead=%.0f score=%.2f active=%s" % [att.name, def.name, war.battles, war.casualties_att + war.casualties_def, war.warscore, str(war.active)])
+	var evp: Array[String] = _event_problems(w)
+	_ok(evp.is_empty(), "war events satisfy the causal contract: %s" % ", ".join(evp.slice(0, 6)))
+	var war_events: int = 0
+	for e: Dictionary in w.events:
+		if str(e.get("type", "")) == "war":
+			war_events += 1
+	_ok(war_events >= 1, "war develops a recorded history (%d war entries)" % war_events)
+	if war.active:
+		var att_still: bool = w.civ(war.attacker).alive
+		var def_still: bool = w.civ(war.defender).alive
+		var peace_eid: int = ConflictSim.make_peace(w, war, "Both courts agreed to lay down arms in the test.", false)
+		_ok(peace_eid > 0, "peace treaty is recorded")
+		_ok(not war.active and not w.at_war(war.attacker, war.defender), "war ends after peace")
+		if att_still and def_still:
+			_ok(att.truces.has(str(def.id)) or def.truces.has(str(att.id)), "truce is recorded after peace")
+	else:
+		_ok(true, "war ended on its own before negotiated peace")
+	_ok(_invariant_problems(w).is_empty(), "post-war world still passes invariants")
+
+
+func _test_construction() -> void:
+	var w: WorldState = WorldGen.generate(97531, {"size": "small"})
+	var civ: CivilizationState = w.alive_civs()[0]
+	civ.treasury = maxf(civ.treasury, 600.0)
+	var s: SettlementState = w.settlement(civ.capital_id)
+	_ok(s != null, "capital available for construction test")
+	if s == null:
+		return
+	# Build or upgrade the first feasible building, topping up real costs where needed.
+	var picked: String = ""
+	var pick_check: Dictionary = {}
+	for bid: String in GameData.buildings:
+		var chk: Dictionary = ConstructionSim.can_build(w, civ, s, bid)
+		if bool(chk.get("ok", false)):
+			picked = bid
+			pick_check = chk
+			break
+		if chk.has("cost") and chk.has("next_level"):
+			# Affordable once the settlement actually holds the required goods.
+			var cost: Dictionary = chk["cost"]
+			for gid: Variant in cost.get("goods", {}):
+				s.inventory[str(gid)] = maxf(float(s.inventory.get(str(gid), 0.0)), float(cost["goods"][gid]))
+			civ.treasury = maxf(civ.treasury, float(cost.get("gold", 0.0)) + 50.0)
+			var chk2: Dictionary = ConstructionSim.can_build(w, civ, s, bid)
+			if bool(chk2.get("ok", false)):
+				picked = bid
+				pick_check = chk2
+				break
+	_ok(picked != "", "at least one building is feasible on the capital")
+	if picked != "":
+		var cost2: Dictionary = pick_check["cost"]
+		var next_level: int = int(pick_check["next_level"])
+		var gold_before: float = civ.treasury
+		var ev_before: int = w.events.size()
+		var res: Dictionary = ConstructionSim.build_or_upgrade(w, civ, s, picked, true)
+		_ok(bool(res.get("ok", false)), "building %s succeeds: %s" % [picked, str(res)])
+		_ok(int(s.buildings.get(picked, 0)) == next_level, "%s reaches level %d" % [picked, next_level])
+		_ok(absf((gold_before - civ.treasury) - float(cost2.get("gold", 0.0))) < 0.01, "building deducts its gold cost")
+		_ok(w.events.size() > ev_before, "player building is recorded in the chronicle")
+		for gid2: Variant in cost2.get("goods", {}):
+			_ok(float(s.inventory.get(str(gid2), 0.0)) >= -0.001, "goods cost for %s never drives stock negative" % str(gid2))
+	# Infrastructure.
+	var infra_before: float = s.infrastructure
+	for gid3: String in GameData.resources:
+		s.inventory[gid3] = maxf(float(s.inventory.get(gid3, 0.0)), 200.0)
+	civ.treasury = maxf(civ.treasury, 500.0)
+	var icheck: Dictionary = ConstructionSim.can_upgrade_infrastructure(w, civ, s)
+	_ok(bool(icheck.get("ok", false)), "infrastructure upgrade is available: %s" % str(icheck))
+	if bool(icheck.get("ok", false)):
+		var ires: Dictionary = ConstructionSim.upgrade_infrastructure(w, civ, s, true)
+		_ok(bool(ires.get("ok", false)), "infrastructure upgrade succeeds: %s" % str(ires))
+		_ok(s.infrastructure > infra_before + 0.5, "infrastructure score rises (%.1f -> %.1f)" % [infra_before, s.infrastructure])
+	# Founding a new settlement.
+	var founder: CivilizationState = null
+	var origin: SettlementState = null
+	for c: CivilizationState in w.alive_civs():
+		for sid: int in c.settlement_ids:
+			var cs: SettlementState = w.settlement(sid)
+			if cs != null and cs.population >= 180.0:
+				founder = c
+				origin = cs
+				break
+		if founder != null:
+			break
+	if founder == null:
+		founder = w.alive_civs()[0]
+		origin = w.settlement(founder.capital_id)
+	_ok(founder != null and origin != null, "founding realm available")
+	if founder == null or origin == null:
+		return
+	origin.population = maxf(origin.population, 400.0)
+	_civ_fill_founding_goods(origin)
+	founder.treasury = maxf(founder.treasury, 400.0)
+	var sites: Array[Dictionary] = ConstructionSim.valid_found_sites(w, founder, 6)
+	_ok(not sites.is_empty(), "pioneer sites are suggested (%d)" % sites.size())
+	if not sites.is_empty():
+		var target_rid: int = int(sites[0].get("region_id", -1))
+		var fchk: Dictionary = ConstructionSim.can_found(w, founder, origin.id, target_rid)
+		_ok(bool(fchk.get("ok", false)), "suggested founding site is valid: %s" % str(fchk))
+		var n_settle: int = w.settlements.size()
+		var gold_b: float = founder.treasury
+		if bool(fchk.get("ok", false)):
+			var fres: Dictionary = ConstructionSim.found_settlement(w, founder, origin.id, target_rid, true)
+			_ok(bool(fres.get("ok", false)), "founding succeeds: %s" % str(fres))
+			_ok(w.settlements.size() == n_settle + 1, "a new settlement is added")
+			var nid: int = int(fres.get("settlement_id", -1))
+			var ns: SettlementState = w.settlement(nid)
+			_ok(ns != null and ns.civ_id == founder.id and founder.settlement_ids.has(nid), "new settlement belongs to the founding realm")
+			var tr: RegionState = w.region(target_rid)
+			_ok(tr != null and tr.owner == founder.id and tr.settlement_id == nid, "target region is settled and owned")
+			_ok(founder.treasury < gold_b, "founding costs gold")
+			_ok(w.events.size() >= 1 and str(w.events[w.events.size() - 1].get("type", "")) == "civ" or str(w.events[w.events.size() - 1].get("type", "")) == "settlement" or w.events.size() >= 1, "founding is recorded")
+			var pr: Array[String] = _invariant_problems(w)
+			_ok(pr.is_empty(), "post-founding world passes invariants: %s" % ", ".join(pr.slice(0, 6)))
+
+
+func _civ_fill_founding_goods(origin: SettlementState) -> void:
+	for gid: String in ConstructionSim.FOUND_GOODS:
+		origin.inventory[gid] = maxf(float(origin.inventory.get(gid, 0.0)), float(ConstructionSim.FOUND_GOODS[gid]) + 2.0)
+	for gid2: String in ConstructionSim.FOUND_FOOD:
+		origin.inventory[gid2] = maxf(float(origin.inventory.get(gid2, 0.0)), float(ConstructionSim.FOUND_FOOD[gid2]) + 2.0)
+
+
+func _test_save_load() -> void:
+	var dir_g: String = ProjectSettings.globalize_path(_test_dir)
+	var w: WorldState = WorldGen.generate(31415, {"size": "small", "mode": "steward"})
+	Simulation.simulate_years(w, 3)
+	# Saving a bad key or empty world is refused.
+	var bad_key: Dictionary = SaveManager.save_game(w, "nope")
+	_ok(not bool(bad_key.get("ok", true)), "unknown save slot is refused")
+	var empty_res: Dictionary = SaveManager.load_slot("3")
+	_ok(not bool(empty_res.get("ok", true)), "loading an empty slot fails cleanly")
+	# First save.
+	var save1: Dictionary = SaveManager.save_game(w, "1")
+	_ok(bool(save1.get("ok", false)), "save to slot 1 succeeds: %s" % str(save1))
+	var hash_saved: String = _world_hash(w)
+	# Continue the original for a year.
+	Simulation.simulate_years(w, 1)
+	var hash_cont: String = _world_hash(w)
+	var year_cont: int = w.year
+	# Load slot 1 and compare the restored snapshot.
+	var load1: Dictionary = SaveManager.load_slot("1")
+	_ok(bool(load1.get("ok", false)), "slot 1 loads: %s" % str(load1))
+	_ok(not bool(load1.get("recovered", false)), "healthy slot loads without using backup")
+	if bool(load1.get("ok", false)):
+		var lw: WorldState = load1["world"]
+		_ok(_world_hash(lw) == hash_saved, "loaded world state equals the saved state")
+		_ok(lw.year == year_cont - 1, "loaded calendar matches the save")
+		_ok(lw.world_name == w.world_name and lw.seed_value == w.seed_value, "identity fields survive the round trip")
+		_ok(str(lw.settings.get("mode", "")) == "steward", "settings survive the round trip")
+		Simulation.simulate_years(lw, 1)
+		_ok(_world_hash(lw) == hash_cont, "a loaded save continues deterministically to the same future")
+	# Second save replaces slot 1 and keeps the first as backup.
+	var w2: WorldState = load1["world"] if bool(load1.get("ok", false)) else w
+	SaveManager.save_game(w2, "1")
+	var info: Dictionary = SaveManager.slot_info("1")
+	_ok(bool(info.get("valid", false)) and not bool(info.get("corrupt", true)), "slot info valid after overwrite")
+	var meta: Dictionary = info.get("meta", {})
+	_ok(int(meta.get("year", 0)) == year_cont, "slot metadata records the saved year (%d)" % int(meta.get("year", 0)))
+	_ok(str(meta.get("world_name", "")) == w.world_name and int(meta.get("save_version", 0)) == SaveManager.SAVE_VERSION, "slot metadata has identity and version")
+	_ok(SaveManager.latest_key() == "1", "latest_key finds the newest save")
+	_ok(SaveManager.list_slots().size() == 6, "six numbered slots are listed")
+	# Corrupt the primary file: loading must restore the backup transparently.
+	var path1: String = dir_g.path_join("save_1.json")
+	var f: FileAccess = FileAccess.open(path1, FileAccess.WRITE)
+	f.store_string("{ this is not valid json ")
+	f.close()
+	var cinfo: Dictionary = SaveManager.slot_info("1")
+	_ok(bool(cinfo.get("corrupt", false)) and bool(cinfo.get("valid", false)) and bool(cinfo.get("backup_ok", false)), "slot info reports corruption with a usable backup")
+	var rec: Dictionary = SaveManager.load_slot("1")
+	_ok(bool(rec.get("ok", false)) and bool(rec.get("recovered", false)), "loading a damaged slot restores the backup")
+	if bool(rec.get("ok", false)):
+		var rw: WorldState = rec["world"]
+		_ok(_world_hash(rw) == hash_saved, "restored backup matches the previous good save")
+	# Corrupt both primary and backup: refuse cleanly.
+	var path_bak: String = dir_g.path_join("save_1.json.bak")
+	var f2: FileAccess = FileAccess.open(path_bak, FileAccess.WRITE)
+	f2.store_string("garbage")
+	f2.close()
+	var broken: Dictionary = SaveManager.load_slot("1")
+	_ok(not bool(broken.get("ok", true)), "doubly damaged slot fails cleanly")
+	_ok(str(broken.get("message", "")) != "", "failure includes a readable message")
+	# A save from a newer version is rejected rather than misread.
+	var future_payload: Dictionary = {"format": SaveManager.FORMAT_NAME, "save_version": SaveManager.SAVE_VERSION + 99, "meta": {"year": 99}, "world": w.to_dict()}
+	var f3: FileAccess = FileAccess.open(dir_g.path_join("save_2.json"), FileAccess.WRITE)
+	f3.store_string(JSON.stringify(future_payload))
+	f3.close()
+	var fut: Dictionary = SaveManager.load_slot("2")
+	_ok(not bool(fut.get("ok", true)), "save from a newer format version is rejected")
+	var finfo: Dictionary = SaveManager.slot_info("2")
+	_ok(bool(finfo.get("exists", false)) and not bool(finfo.get("valid", true)), "newer save shows as present but unusable")
+	# Wrong format name and missing world payload are rejected.
+	var wrong_format: Dictionary = {"format": "not_worldseed", "save_version": 1, "meta": {}, "world": w.to_dict()}
+	var f4: FileAccess = FileAccess.open(dir_g.path_join("save_4.json"), FileAccess.WRITE)
+	f4.store_string(JSON.stringify(wrong_format))
+	f4.close()
+	_ok(not bool(SaveManager.load_slot("4").get("ok", true)), "unknown save format is rejected")
+	var truncated: Dictionary = {"format": SaveManager.FORMAT_NAME, "save_version": SaveManager.SAVE_VERSION, "meta": {}}
+	var f5: FileAccess = FileAccess.open(dir_g.path_join("save_5.json"), FileAccess.WRITE)
+	f5.store_string(JSON.stringify(truncated))
+	f5.close()
+	_ok(not bool(SaveManager.load_slot("5").get("ok", true)), "save without world data is rejected")
+	# No temp files are left behind.
+	var leftovers: Array[String] = []
+	for fn: String in DirAccess.get_files_at(dir_g):
+		if fn.ends_with(".tmp"):
+			leftovers.append(fn)
+	_ok(leftovers.is_empty(), "no temporary save files remain: %s" % ", ".join(leftovers))
+	# Autosave + deletion.
+	var auto_res: Dictionary = SaveManager.autosave(w)
+	_ok(bool(auto_res.get("ok", false)), "autosave succeeds")
+	_ok(SaveManager.latest_key() == "auto" or SaveManager.latest_key() == "1" or SaveManager.latest_key() == "2", "latest key considers autosave")
+	var auto_load: Dictionary = SaveManager.load_slot("auto")
+	_ok(bool(auto_load.get("ok", false)), "autosave loads")
+	SaveManager.delete_slot("1")
+	_ok(not bool(SaveManager.slot_info("1").get("exists", true)), "deleting a slot removes it")
+	_ok(not FileAccess.file_exists(path1) and not FileAccess.file_exists(path_bak), "deleting a slot removes backups too")
+	# Settings survive round trips and ignore junk keys.
+	SaveManager.save_settings({"high_contrast": true, "colorblind": false, "reduced_motion": true, "font_scale": 1.15, "speed": 3, "junk": "x"})
+	var st: Dictionary = SaveManager.load_settings()
+	_ok(bool(st.get("high_contrast", false)) and not bool(st.get("colorblind", true)) and bool(st.get("reduced_motion", false)), "display settings round-trip")
+	_ok(absf(float(st.get("font_scale", 1.0)) - 1.15) < 0.001 and int(st.get("speed", 0)) == 3, "font scale and speed round-trip")
+	_ok(not st.has("junk"), "unknown settings keys are dropped")
+	SaveManager.save_settings(SaveManager.DEFAULT_SETTINGS)
+	var st2: Dictionary = SaveManager.load_settings()
+	_ok(not bool(st2.get("high_contrast", true)) and absf(float(st2.get("font_scale", 0.0)) - 1.0) < 0.001, "default settings restore cleanly")

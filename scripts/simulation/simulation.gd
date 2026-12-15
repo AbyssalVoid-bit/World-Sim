@@ -1,0 +1,387 @@
+class_name Simulation
+extends RefCounted
+## Orchestrates simulation time. Monthly steps handle economy, population,
+## technology, conflict, and politics. Quarterly steps handle decisions and
+## weather. Annual steps handle succession, reforms, and historical snapshots.
+
+const TICKS_PER_YEAR: int = 12
+const POWERS: Dictionary = {
+	"rain": {"name": "Gentle Rains", "desc": "End a drought and nourish the soil of the selected region.", "target": "region", "cooldown_months": 24, "icon": "cloud"},
+	"harvest": {"name": "Bountiful Harvest", "desc": "Fill granaries in the selected settlement with grain, vegetables, and livestock.", "target": "settlement", "cooldown_months": 48, "icon": "grain"},
+	"inspiration": {"name": "Spark of Insight", "desc": "Grant 28 research points to the selected civilization's current study.", "target": "civ", "cooldown_months": 36, "icon": "book"},
+	"aid": {"name": "Aid Caravan", "desc": "Send food, clothing, tools, and building goods to the selected settlement.", "target": "settlement", "cooldown_months": 18, "icon": "cart"}
+}
+
+
+static func is_player_controlled(world: WorldState, civ: CivilizationState) -> bool:
+	if civ == null:
+		return false
+	if str(world.settings.get("mode", "observer")) != "manage":
+		return false
+	return int(world.settings.get("player_civ_id", -1)) == civ.id
+
+
+static func advance_month(world: WorldState) -> void:
+	if world == null:
+		return
+	world.month += 1
+	var new_year: bool = false
+	if world.month >= 12:
+		world.month = 0
+		world.year += 1
+		new_year = true
+	world.tick_count += 1
+	# Monthly core systems.
+	EnvironmentSim.monthly_step(world)
+	EconomySim.simulate_month(world)
+	PopulationSim.simulate_month(world)
+	TechnologySim.simulate_month(world)
+	ConflictSim.simulate_month(world)
+	PoliticsSim.administer_month(world)
+	DiplomacySim.simulate_month(world)
+	_handle_food_crises(world)
+	_check_abandoned(world)
+	# Quarterly strategic evaluation.
+	if world.tick_count % 3 == 0:
+		for civ: CivilizationState in world.alive_civs():
+			CivilizationAI.quarterly_step(world, civ)
+		for civ: CivilizationState in world.alive_civs():
+			if civ.alive:
+				DiplomacySim.quarterly_ai(world, civ)
+		for civ: CivilizationState in world.alive_civs():
+			if civ.alive:
+				ConflictSim.ai_quarterly(world, civ)
+	# Annual institutional updates.
+	if new_year:
+		world._reach_cache.clear()
+		_annual_step(world)
+
+
+static func _annual_step(world: WorldState) -> void:
+	PopulationSim.annual_step(world)
+	for civ: CivilizationState in world.alive_civs():
+		if civ.alive:
+			CivilizationAI.annual_step(world, civ)
+	PoliticsSim.annual_step(world)
+	TechnologySim.update_world_era(world, true)
+	# Prune old inactive routes.
+	var kept_routes: Array[TradeRouteState] = []
+	for rt: TradeRouteState in world.trade_routes:
+		if rt.active or world.year - rt.last_year <= 2:
+			kept_routes.append(rt)
+	world.trade_routes = kept_routes
+	capture_yearly_snapshot(world)
+
+
+static func simulate_years(world: WorldState, years: int) -> void:
+	for _y: int in range(years):
+		for _m: int in range(12):
+			advance_month(world)
+
+
+static func _handle_food_crises(world: WorldState) -> void:
+	for s: SettlementState in world.settlements:
+		if s.food_crisis_cooldown > 0:
+			s.food_crisis_cooldown -= 1
+		var r: RegionState = world.region(s.region_id)
+		if s.last_food_ratio < 0.62 and s.population >= 55.0 and s.food_crisis_cooldown <= 0:
+			var pct: int = int(round(s.last_food_ratio * 100.0))
+			var causes: Array[String] = ["Harvests and imports cover only %d%% of household food needs." % pct]
+			var cause_ids: Array[int] = []
+			if r != null and r.anomaly != "":
+				causes.append("%s is cutting yields and raising prices." % r.anomaly_display())
+				if r.anomaly_event > 0:
+					cause_ids.append(r.anomaly_event)
+			if r != null and r.soil_health < 0.78:
+				causes.append("Soil health has slipped to %d%% after years of heavy cropping." % int(round(r.soil_health * 100.0)))
+			if float(s.import_value) > 0.0:
+				causes.append("Imports were not enough to close the gap.")
+			var civ: CivilizationState = world.civ(s.civ_id)
+			var grain_price: float = float(world.prices.get("grain", 2.0))
+			var text: String = "Food stores in %s cover only %d%% of needs. Grain trades at %.1f gold against a base of 2.0, and poor households are already cutting meals." % [s.name, pct, grain_price]
+			var eid: int = world.record_event("economy", "Hunger stalks %s" % s.name, text, 3 if s.last_food_ratio < 0.38 else 2, {
+				"civ_ids": [s.civ_id] if civ != null else [], "settlement_id": s.id,
+				"region_id": s.region_id, "location": s.name,
+				"causes": causes, "cause_ids": cause_ids,
+				"immediate": "Households eat through reserves. Satisfaction falls, migration rises, and deaths increase among the weakest.",
+				"icon": "grain"
+			})
+			s.last_food_crisis_event = eid
+			s.food_crisis_cooldown = 18
+			s.add_history("Year %d — Hunger crisis (%d%% of food needs met)." % [world.year, pct])
+		elif s.last_food_crisis_event > 0 and s.food_crisis_cooldown <= 0 and s.last_food_ratio >= 0.9:
+			world.record_event("economy", "Food supply recovers in %s" % s.name,
+				"Granaries and markets in %s again cover household needs. The worst of the shortage has passed." % s.name, 1, {
+				"civ_ids": [s.civ_id], "settlement_id": s.id, "region_id": s.region_id, "location": s.name,
+				"causes": ["Harvests, trade, or relief supplies closed the food gap."],
+				"cause_ids": [s.last_food_crisis_event],
+				"immediate": "Satisfaction recovers and migration eases.", "icon": "grain"})
+			s.add_history("Year %d — Food supply recovered." % world.year)
+			s.last_food_crisis_event = 0
+
+
+static func _check_abandoned(world: WorldState) -> void:
+	var to_check: Array[SettlementState] = world.settlements.duplicate()
+	for s: SettlementState in to_check:
+		if s.population < 15.0:
+			ConstructionSim.abandon_settlement(world, s, "Population fell to %d after hunger, war, or emigration." % int(round(s.population)))
+
+
+static func _trim_history(arr: Array[Dictionary], limit: int) -> void:
+	if arr.size() > limit:
+		var kept: Array[Dictionary] = []
+		for i: int in range(0, arr.size(), 2):
+			kept.append(arr[i])
+		if (arr.size() - 1) % 2 != 0:
+			kept.append(arr[arr.size() - 1])
+		arr.clear()
+		for e: Dictionary in kept:
+			arr.append(e)
+
+
+static func capture_yearly_snapshot(world: WorldState) -> void:
+	var snap_year: int = world.year if world.tick_count == 0 else world.year - 1
+	var total_pop: float = 0.0
+	var food_sum: float = 0.0
+	var sat_sum: float = 0.0
+	var production_sum: float = 0.0
+	var active_settlements: int = 0
+	for s: SettlementState in world.settlements:
+		total_pop += s.population
+		food_sum += s.last_food_ratio * s.population
+		sat_sum += s.satisfaction * s.population
+		production_sum += s.production_value
+		active_settlements += 1
+	var alive: Array[CivilizationState] = world.alive_civs()
+	var stability_sum: float = 0.0
+	var techs_sum: int = 0
+	var treasury_sum: float = 0.0
+	for c: CivilizationState in alive:
+		stability_sum += c.stability
+		techs_sum += c.techs.size()
+		treasury_sum += c.treasury
+	var land_count: int = 0
+	var forest_sum: float = 0.0
+	var pollution_sum: float = 0.0
+	for r: RegionState in world.regions:
+		if r.land:
+			land_count += 1
+			forest_sum += r.forest
+			pollution_sum += r.pollution
+	var trade_sum: float = 0.0
+	for rt: TradeRouteState in world.trade_routes:
+		if rt.active:
+			trade_sum += rt.value
+	var active_wars: int = 0
+	for w: WarState in world.wars:
+		if w.active:
+			active_wars += 1
+	var entry: Dictionary = {
+		"year": snap_year, "population": total_pop, "settlements": active_settlements,
+		"civs": alive.size(), "techs": techs_sum, "stability": stability_sum / float(maxi(1, alive.size())),
+		# Satisfaction and food coverage are averages weighted by population.
+		"satisfaction": sat_sum / maxf(1.0, total_pop),
+		"food_index": food_sum / maxf(1.0, total_pop),
+		"economy": production_sum, "prices": EconomySim.price_index(world) * 100.0,
+		"grain_price": float(world.prices.get("grain", 2.0)),
+		"forest": forest_sum / float(maxi(1, land_count)),
+		"pollution": pollution_sum / float(maxi(1, land_count)),
+		"trade": trade_sum, "wars": active_wars, "treasury": treasury_sum,
+		"era_index": world.era_index, "era": world.era_name
+	}
+	var replaced: bool = false
+	if not world.world_history.is_empty() and int(world.world_history[world.world_history.size() - 1].get("year", -1)) == snap_year:
+		world.world_history[world.world_history.size() - 1] = entry
+		replaced = true
+	else:
+		world.world_history.append(entry)
+	_trim_history(world.world_history, 500)
+	# Per-settlement snapshots for charts and local histories.
+	for s: SettlementState in world.settlements:
+		if s.population < 1.0:
+			continue
+		var sentry: Dictionary = {
+			"year": snap_year, "pop": s.population, "satisfaction": s.satisfaction,
+			"food": s.last_food_ratio, "wealth": s.wealth, "production": s.production_value
+		}
+		if not s.history.is_empty() and int(s.history[s.history.size() - 1].get("year", -1)) == snap_year:
+			s.history[s.history.size() - 1] = sentry
+		else:
+			s.history.append(sentry)
+			_trim_history(s.history, 260)
+	# Per-civilization snapshots.
+	for c: CivilizationState in world.civs:
+		if not c.alive:
+			continue
+		var cpop: float = 0.0
+		for sid: int in c.settlement_ids:
+			var cs: SettlementState = world.settlement(sid)
+			if cs != null and cs.civ_id == c.id:
+				cpop += cs.population
+		var centry: Dictionary = {
+			"year": snap_year, "pop": cpop, "regions": world.region_count(c.id),
+			"settlements": c.settlement_ids.size(), "treasury": c.treasury,
+			"techs": c.techs.size(), "stability": c.stability, "military": c.military,
+			"satisfaction": c.avg_satisfaction
+		}
+		if not c.history.is_empty() and int(c.history[c.history.size() - 1].get("year", -1)) == snap_year:
+			c.history[c.history.size() - 1] = centry
+		else:
+			c.history.append(centry)
+			_trim_history(c.history, 300)
+
+
+static func power_cooldown_months(world: WorldState, power_id: String) -> int:
+	if not POWERS.has(power_id):
+		return 0
+	var remaining_ticks: float = float(world.power_cooldowns.get(power_id, 0.0)) - float(world.tick_count)
+	if remaining_ticks <= 0.0:
+		return 0
+	return int(ceil(remaining_ticks / 3.0))
+
+
+static func apply_power(world: WorldState, power_id: String, selection: Dictionary) -> Dictionary:
+	if not POWERS.has(power_id):
+		return {"ok": false, "message": "Unknown power."}
+	if str(world.settings.get("mode", "observer")) != "steward":
+		return {"ok": false, "message": "Only the Steward role can use world powers."}
+	var cd: int = power_cooldown_months(world, power_id)
+	if cd > 0:
+		return {"ok": false, "message": "%s is not ready for another %d months." % [str(POWERS[power_id]["name"]), cd]}
+	var pdef: Dictionary = POWERS[power_id]
+	var target_type: String = str(pdef.get("target", "region"))
+	# Resolve selection into region, settlement, and/or civ.
+	var r: RegionState = null
+	var s: SettlementState = null
+	var civ: CivilizationState = null
+	var sel_type: String = str(selection.get("type", "world"))
+	var sel_id: int = int(selection.get("id", -1))
+	match sel_type:
+		"region":
+			r = world.region(sel_id)
+		"settlement":
+			s = world.settlement(sel_id)
+			if s != null:
+				r = world.region(s.region_id)
+		"civ":
+			civ = world.civ(sel_id)
+		"notable":
+			civ = world.civ(int(selection.get("civ_id", -1)))
+		"war":
+			var w: WarState = null
+			for cand: WarState in world.wars:
+				if cand.id == sel_id:
+					w = cand
+					break
+			if w != null:
+				civ = world.civ(int(selection.get("civ_id", w.attacker)))
+	if s == null and r != null and r.settlement_id >= 0:
+		s = world.settlement(r.settlement_id)
+	if civ == null and s != null:
+		civ = world.civ(s.civ_id)
+	if civ == null and r != null and r.owner >= 0:
+		civ = world.civ(r.owner)
+	# Validate targets.
+	if target_type == "region" and r == null:
+		return {"ok": false, "message": "Select a land region on the map first, then use Gentle Rains."}
+	if target_type == "region" and not r.land:
+		return {"ok": false, "message": "Choose a land region, not open water."}
+	if target_type == "settlement" and s == null:
+		return {"ok": false, "message": "Select a settlement on the map first, then use %s." % str(pdef["name"])}
+	if target_type == "civ" and (civ == null or not civ.alive):
+		return {"ok": false, "message": "Select a settlement, region, or realm first, then use Spark of Insight."}
+	var loc_name: String = ""
+	if s != null:
+		loc_name = s.name
+	elif r != null:
+		loc_name = "%s district" % r.biome_display()
+	else:
+		loc_name = civ.name if civ != null else "Known World"
+	var cooldown_ticks: int = int(pdef.get("cooldown_months", 24)) * 3
+	match power_id:
+		"rain":
+			if r == null:
+				return {"ok": false, "message": "Select a land region first."}
+			var ended_drought: bool = r.anomaly == "drought"
+			var old_event: int = r.anomaly_event if ended_drought else 0
+			if ended_drought:
+				r.anomaly = ""
+				r.anomaly_months = 0
+				r.anomaly_severity = 0.0
+				r.anomaly_event = 0
+			r.soil_health = minf(1.12, r.soil_health + 0.07)
+			r.forest = minf(0.98, r.forest + 0.015)
+			r.disaster_cooldown = maxi(r.disaster_cooldown, 4)
+			if s != null:
+				s.satisfaction = clampf(s.satisfaction + 0.035, 0.0, 1.0)
+				s.add_history("Year %d — Gentle rains ended the drought." % world.year if ended_drought else "Year %d — Gentle rains nourished the fields." % world.year)
+			var title: String = ("Gentle rains end the drought in %s" if ended_drought else "Gentle rains nourish %s") % loc_name
+			world.record_event("environment", title, ("A soft, steady rain breaks the drought around %s. Wells rise and the soil drinks deep." if ended_drought else "A soft, steady rain falls over %s, refreshing soil and woodland.") % loc_name, 2, {
+				"region_id": r.id, "settlement_id": s.id if s != null else -1,
+				"civ_ids": [civ.id] if civ != null and s != null else [],
+				"causes": ["A steward of the world called gentle rains."], "cause_ids": [old_event] if old_event > 0 else [],
+				"immediate": "Soil health improves and fields recover.", "location": loc_name, "icon": "cloud"})
+			world.power_cooldowns[power_id] = float(world.tick_count + cooldown_ticks)
+			return {"ok": true, "message": "Gentle rains fall over %s%s." % [loc_name, "; the drought has ended" if ended_drought else ""], "cooldown_months": int(pdef["cooldown_months"])}
+		"harvest":
+			if s == null:
+				return {"ok": false, "message": "Select a settlement first."}
+			var grain: float = s.population * 0.16
+			var veg: float = s.population * 0.07
+			var meat: float = s.population * 0.025
+			s.inventory["grain"] = float(s.inventory.get("grain", 0.0)) + grain
+			s.inventory["vegetables"] = float(s.inventory.get("vegetables", 0.0)) + veg
+			s.inventory["livestock"] = float(s.inventory.get("livestock", 0.0)) + meat
+			if r != null:
+				r.soil_health = minf(1.12, r.soil_health + 0.04)
+			s.add_history("Year %d — A bountiful harvest filled the granaries." % world.year)
+			world.record_event("environment", "Bountiful harvest blesses %s" % s.name,
+				"Favourable weather and careful tending bring unusually full granaries to %s. Stores gain about %.0f units of food." % [s.name, grain + veg + meat],
+				2, {"region_id": s.region_id, "settlement_id": s.id, "civ_ids": [s.civ_id],
+				"causes": ["A steward of the world blessed the fields."],
+				"immediate": "Food security improves and prices should ease.", "location": s.name, "icon": "grain"})
+			world.power_cooldowns[power_id] = float(world.tick_count + cooldown_ticks)
+			return {"ok": true, "message": "Bountiful harvest fills %s's granaries." % s.name, "cooldown_months": int(pdef["cooldown_months"])}
+		"inspiration":
+			if civ == null or not civ.alive:
+				return {"ok": false, "message": "Select a living civilization first."}
+			var focus: String = civ.research_focus
+			if focus == "":
+				focus = TechnologySim.choose_research_focus(world, civ)
+				civ.research_focus = focus
+			if focus == "":
+				return {"ok": false, "message": "%s has already mastered every known art." % civ.name}
+			civ.research[focus] = float(civ.research.get(focus, 0.0)) + 28.0
+			world.record_event("culture", "A spark of insight reaches %s" % civ.name,
+				"An unexpected flash of clarity spreads through the scholars of %s, advancing their work on %s." % [civ.name, GameData.tech_name(focus)],
+				2, {"civ_ids": [civ.id], "settlement_id": civ.capital_id,
+				"causes": ["A steward of the world whispered an idea into careful minds."],
+				"immediate": "Research on %s gains 28 points." % GameData.tech_name(focus), "location": civ.name, "icon": "book"})
+			world.power_cooldowns[power_id] = float(world.tick_count + cooldown_ticks)
+			return {"ok": true, "message": "Inspiration advances %s's study of %s." % [civ.name, GameData.tech_name(focus)], "cooldown_months": int(pdef["cooldown_months"])}
+		"aid":
+			if s == null:
+				return {"ok": false, "message": "Select a settlement first."}
+			var g_add: float = s.population * 0.16
+			var c_add: float = s.population * 0.004
+			s.inventory["grain"] = float(s.inventory.get("grain", 0.0)) + g_add
+			s.inventory["vegetables"] = float(s.inventory.get("vegetables", 0.0)) + s.population * 0.05
+			s.inventory["clothing"] = float(s.inventory.get("clothing", 0.0)) + c_add
+			s.inventory["tools"] = float(s.inventory.get("tools", 0.0)) + 3.0
+			s.inventory["timber"] = float(s.inventory.get("timber", 0.0)) + 10.0
+			s.inventory["stone"] = float(s.inventory.get("stone", 0.0)) + 8.0
+			if civ != null:
+				civ.treasury += 12.0
+			s.add_history("Year %d — An aid caravan arrived." % world.year)
+			world.record_event("economy", "Aid caravans reach %s" % s.name,
+				"Pack trains arrive in %s with grain, clothing, tools, timber, and a little coin for the treasury." % s.name,
+				2, {"region_id": s.region_id, "settlement_id": s.id, "civ_ids": [s.civ_id],
+				"causes": ["A steward of the world sent aid to the settlement."],
+				"immediate": "Stores gain about %.0f units of food and emergency supplies." % (g_add + s.population * 0.05), "location": s.name, "icon": "cart"})
+			world.power_cooldowns[power_id] = float(world.tick_count + cooldown_ticks)
+			return {"ok": true, "message": "Aid supplies reach %s." % s.name, "cooldown_months": int(pdef["cooldown_months"])}
+	return {"ok": false, "message": "Nothing happened."}
+
+
+static func _settlement_food_imports(s: SettlementState) -> float:
+	return 1.0 if float(s.import_value) > 0.0 else 0.0

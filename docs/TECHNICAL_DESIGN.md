@@ -1,0 +1,308 @@
+# WORLDSEED — Technical Design
+
+## 1. Stack and repository map
+
+- **Engine:** Godot 4.8 Stable, GDScript, GL Compatibility renderer, 2D.
+- **Viewport:** 1440×900 logical, resizable, `canvas_items` stretch with `expand` aspect.
+- **Entry scene:** `res://scenes/main/Main.tscn` (root `Control` with `scripts/ui/main.gd`).
+- **35 GDScript files, ~13,300 lines**, plus JSON data packs and documentation.
+
+```
+scripts/
+  core/
+    game_data.gd          Loads JSON packs from res://data, validates references, helpers
+    rng_streams.gd        (Named stream support)
+  world/
+    world_state.gd        Root state, indexes, RNG streams, events, serialization
+    region_state.gd       Hex district data, terrain, deposits, anomalies
+    settlement_state.gd   Population, cohorts, classes, buildings, inventory, services, history
+    civilization_state.gd Realm state, ruler, notables, laws, techs, treaties, factions
+    notable_person.gd     Named individuals with traits and skills
+    trade_route_state.gd  Visible trade flows
+    war_state.gd          Wars and battle records
+    name_gen.gd           Procedural names
+    world_gen.gd          Deterministic generation pipeline
+  civilizations/
+    notable_factory.gd    Ruler, governor, courtier creation
+  history/
+    chronicle.gd          Event creation, cause/consequence linking, compaction, queries
+    explain.gd            Human-readable explanation helpers
+  simulation/
+    simulation.gd         Orchestrator, powers, snapshots, simulation_years
+    environment_sim.gd    Seasons, climate, soil, forest, pollution, anomalies, disasters
+    economy_sim.gd        Production, consumption, spoilage, trade, routes, prices, finance
+    population_sim.gd     Needs, demography, classes, migration, annual structure
+    technology_sim.gd     Research, completion, diffusion, eras, focus choice
+    politics_sim.gd       Administration, unrest, factions, laws, taxes, reforms, secession
+    diplomacy_sim.gd      Relations, reasons, gifts, treaties, embargoes, unions, AI
+    conflict_sim.gd       War declaration, battles, occupation, peace, elimination, AI
+    construction_sim.gd   Building, infrastructure, founding, abandonment
+    civilization_ai.gd    Quarterly/annual strategic decisions (buildings, research, expansion)
+    effects.gd            Derived modifiers, costs, refresh
+    development_sim.gd    Services, housing, workforce, jobs, admin, building costs
+  saving/
+    save_manager.gd       Atomic saves, backups, recovery, rejection, settings
+  map/
+    world_map.gd          Custom-drawn hex map, ten layers, pan/zoom/selection/tooltips
+  ui/
+    main.gd               WorldseedApp shell: loop, input, saves, toasts, modal state
+    hud.gd                Top bar, layer rail, ticker, inspector host
+    inspector.gd          All inspector panels and manage/diplomacy actions
+    overlays.gd           Title screen, modals (new world, saves, settings, help, powers,
+                          chronicle, atlas, pause), shared modal shell
+    ui_theme.gd           Colours, palette, fonts, accessibility flags, font scaling
+    ui_kit.gd             Styleboxes, labels, buttons, chips, bars, layout helpers
+    line_chart.gd         Custom-drawn multi-series chart
+data/
+  resources/resources.json, buildings/buildings.json, technologies/technologies.json,
+  governments/governments.json, laws.json, cultures/cultures.json, leaders.json,
+  events/world_events.json
+```
+
+## 2. State model and conventions
+
+- Simulation logic is **static functions on class_name scripts** operating on plain
+  `RefCounted` state objects (`WorldState`, `CivilizationState`, `SettlementState`, `RegionState`,
+  `WarState`, `TradeRouteState`, `NotablePerson`). There are no simulation autoloads.
+- `GameData.load_all(force)` must run before simulation. It loads every JSON pack into static
+  dictionaries and validates names, costs, recipe references, prerequisites, unlocks, and
+  required technologies, setting a readable `load_error()` on failure. `Main._ready()` calls
+  `GameData.load_all(true)`; tests call it explicitly.
+- **WorldState** owns all mutable state: regions, settlements, civs, wars, trade routes, events,
+  prices, supply/demand flows, history snapshots, settings, cooldowns, and per-stream RNG states.
+  Lookup helpers (`region`, `region_at`, `settlement`, `civ`, `alive_civs`, `war_between`,
+  `land_neighbors`, `is_coastal`, `hex_distance`, `land_distance`, `border_contact`, …) and caches
+  (`_trade_partners`, `_reach_cache`) are rebuilt or invalidated when needed.
+- **Derived modifiers** (`civ.modifiers`) are computed by `Effects.refresh(civ)` from government,
+  laws, technologies, ruler traits, and faction pressure. Costs and outputs read modifiers through
+  Effects so balance changes to content flow through automatically.
+- **Services** (water, health, education, research, commerce, order, admin, legitimacy,
+  admin_efficiency, housing_ratio, plague_resistance, market_count, drought_hit) and derived
+  settlement fields (housing_cap, storage_cap, workforce, jobs_total, unemployment) are recomputed
+  by `DevelopmentSim.calculate_services(world, s)` when buildings change and during monthly
+  simulation.
+
+## 3. Determinism and randomness
+
+- `WorldState.rng(stream_name)` returns a named `RandomNumberGenerator` seeded deterministically
+  from the world seed and the stream name. Distinct streams (worldgen, environment, economy,
+  diplomacy, technology, politics, conflict, names, …) prevent unrelated systems from perturbing
+  each other's random sequences.
+- `world.capture_rng_states()` stores each stream's state as a string; `to_dict()` includes these
+  states and `from_dict()` restores them. Saves therefore resume the same random streams.
+- Generation is a pure function of seed and options. `WorldGen.generate(seed, overrides)` begins
+  from `WorldState.DEFAULT_SETTINGS`, applies the size preset for width/height/civ_count unless
+  the caller overrides those keys explicitly, clamps options, and runs the generation pipeline.
+
+## 4. Tick pipeline
+
+`Simulation.advance_month(world)`:
+
+1. Advance calendar (`month`, `year` rollover, `tick_count`).
+2. **Monthly:** `EnvironmentSim.monthly_step` → `EconomySim.simulate_month` →
+   `PopulationSim.simulate_month` → `TechnologySim.simulate_month` → `ConflictSim.monthly_step` →
+   `PoliticsSim.administer_month` → `DiplomacySim.simulate_month` → food crisis response →
+   abandoned-settlement checks.
+3. **Quarterly (every 3rd tick):** `CivilizationAI.quarterly_step` for each living realm;
+   `DiplomacySim.quarterly_ai`; `ConflictSim.ai_quarterly`. Player-controlled realms in Manage
+   mode are skipped by these AI loops (`Simulation.is_player_controlled`).
+4. **Annually (year rollover):** clear reach cache; `PopulationSim.annual_step`;
+   `CivilizationAI.annual_step`; `PoliticsSim.annual_step`; `TechnologySim.update_world_era`;
+   prune inactive trade routes older than two years; `capture_yearly_snapshot`.
+
+`Simulation.simulate_years(world, years)` simply runs 12 months per year. `WorldseedApp` advances
+time in `_process` using per-speed intervals (speed 1: 1.6 s/month, 2: 0.6 s, 3: 0.2 s, paused: 0)
+and steps manually via `step_months(n)`, which pauses automatic time.
+
+### Monthly details
+
+- **Economy** (`EconomySim.simulate_month`): resets flows; produces in every settlement by
+  iterating buildings and running recipes with staffing and weather; consumes settlement needs
+  from stocks; applies spoilage; runs trade (`_run_trade`) over cached partner links;
+  updates/creates routes (`_update_routes`); updates prices (`_update_prices`); settles
+  settlement/civ accounts and upkeep.
+- **Population** (`PopulationSim.simulate_month`): updates needs and class satisfaction;
+  demography (births, deaths, cohort aging); migration step; then annual structure update and
+  class normalisation once per year.
+- **Technology:** for each living realm, ensures a valid focus, accumulates research points, checks
+  completion (which records a linked event), and diffuses knowledge quarterly.
+- **Conflict:** resolves battles for active wars, updates occupation and war score, checks for
+  peace and elimination, and records linked events.
+- **Politics:** monthly administration and updates of stability, legitimacy, unrest, military,
+  and war exhaustion; annual step handles aging and ruler death/succession, factions, crises, and
+  possible secession.
+- **Diplomacy:** monthly relation updates from reasons, truce expiry, treaty and embargo effects;
+  quarterly AI sends gifts, signs treaties, adjusts embargoes, and proposes unions.
+- **Environment:** season progression, climate cycles, soil/forest/pollution updates, anomaly
+  duration and expiry, disasters, and epidemics.
+
+### World powers
+
+`Simulation.apply_power(world, power_id, selection)` validates role (must be Steward and mode set
+accordingly), power id, cooldown (from `world.power_cooldowns` against tick count), and selection
+compatibility (world, region, settlement, civ, notable, war, route), applies effects, records a
+chronicle event with causes and immediate outcome, starts the cooldown, and returns a result
+dictionary `{ok, message, event_id?, …}`. `power_cooldown_months` reports remaining months.
+
+## 5. History and event model
+
+`WorldState.record_event(type, title, text, importance, opts)` delegates to
+`Chronicle.add_event`. The event dictionary schema is:
+
+```
+id, year, month, type, title, text, importance, region_id, settlement_id,
+civ_ids, causes, cause_ids, followed_by, immediate, location, icon
+```
+
+- `id = world.events.size() + 1` while below `MAX_EVENTS` (9000).
+- On append, for each `cause_id` the referenced parent's `followed_by` receives the new id.
+- Settlement-scoped events are also appended to `settlement.event_ids` (capped at 16).
+- At 9000 entries `_compact_history` drops the oldest 25% of importance-1 entries, keeps
+  importance 2–3, remaps ids sequentially, and rewrites `cause_ids`, `followed_by`, and
+  settlement event id lists so no dangling links remain.
+- Queries: `event_by_id` (fast path for sequential ids), `latest`, `filtered`,
+  `events_for_settlement`, `events_for_civ`, plus type labels/colours and date formatting.
+- A dedicated test verifies the causal contract across multiple seeds: required keys, valid
+  months/years, non-empty titles/text/locations/immediate effects/causes, importance 1–3, known
+  civ ids, strict ordering of causes (earlier) and consequences (later), and link existence
+  (allowing references to entries condensed out of the record).
+
+## 6. Save system
+
+`SaveManager` (static) manages numbered slots `1..6` and `auto` under `user://saves` (or a test
+directory via `configure_for_tests`).
+
+- **File format:** JSON root `{format: "worldseed_save", save_version: 1, meta: {...}, world:
+  {...readable world state...}, world_blob: "<base64>", world_blob_hash: "<sha256>"}`.
+- **Exact binary copy:** `world.to_dict()` is serialized with `var_to_bytes` and base64-encoded.
+  Because Godot's JSON round-trip loses low-order float precision (which can change simulation
+  outcomes over time), loading prefers the blob when its SHA-256 hash matches and it decodes to
+  a dictionary with world regions. Otherwise the readable JSON `world` is used as a fallback.
+- **Atomic write:** capture RNG states → build payload → write `.tmp` → parse the temporary file
+  back and verify format → if the real save exists, copy it to `.bak` → rename `.tmp` over the
+  slot. No `.tmp` files are left behind.
+- **Load:** parse primary; on failure (missing, damaged, wrong format, newer version, incomplete
+  world) fall back to `.bak` and mark `recovered`; reject cleanly when both fail. After decode,
+  `WorldState.from_dict` rebuilds typed fields; faction entries preserve both numeric fields
+  and the text `interest`; `rebuild_civ_settlement_lists()` and `Effects.refresh()` run for
+  derived indexes/modifiers. Saved service values are trusted as-is (no recalculation), which
+  keeps loaded states bit-identical to the saved state and allows deterministic continuation
+  from the restored RNG streams.
+- **Validation:** format name, integer version (`> SAVE_VERSION` rejected as newer, `< 1`
+  rejected as too old), presence of world data, regions and civs arrays; `load_slot` additionally
+  checks for non-empty regions/civs/settlements.
+- **Metadata:** world name, seed, year, month, population, settlements, living/total realms, era
+  name, mode, player realm id, save timestamp, version, optional label.
+- **Slot info:** `slot_info(key)` reports `exists`, `valid`, `corrupt` (primary bad, backup
+  valid), `backup_ok`, and metadata. `list_slots()` returns six numbered slots; `latest_key()`
+  picks the newest valid save between autosave and slots; `delete_slot()` removes primary, backup,
+  and temp files.
+- **Settings:** `user://settings.json` (separate from worlds) with defaults for `high_contrast`,
+  `colorblind`, `reduced_motion`, `font_scale`, and `speed`; unknown keys and bad values are
+  dropped/clamped on load.
+
+Tests cover round-trip equality, deterministic continuation, overwrite backups, primary
+corruption recovery, double corruption, newer version, wrong format, missing world, leftover temp
+files, autosave, deletion, and settings persistence.
+
+## 7. UI architecture
+
+- **`WorldseedApp` (`scripts/ui/main.gd`, class `WorldseedApp`)** owns the world, map, HUD,
+  overlays, toast layer, settings, selection, layer, speed, and clock. Responsibilities:
+  boot and showcase world generation, main menu state, starting/continuing/loading/saving/deleting
+  worlds, modal routing (`open_modal`, `close_modal`, `open_chronicle`), stepping and pausing,
+  layer switching, selection validation, power use, settings application (theme flags → theme
+  refresh → HUD rebuild → overlays refresh), toasts, and keyboard input (`Esc`, `Space`, `0–3`,
+  `F`, `T`).
+- **`HudLayer`** builds the top bar (world name/date, time controls, modal shortcuts), the
+  ten-layer left rail, and the ticker; it hosts `InspectorPanel` on the right. It is hidden in
+  the menu and rebuilt on theme changes.
+- **`InspectorPanel`** renders live panels per selection type (world, region, settlement, civ,
+  notable, war, route) from real state. It includes charts, service bars, lists of buildings,
+  stores, laws, techs, decisions, relations, and role-gated action controls wired to simulation
+  functions (`ConstructionSim`, `PoliticsSim`, `TechnologySim`, `DiplomacySim`, `ConflictSim`).
+  Action results are shown as toasts and trigger a UI refresh.
+- **`OverlayLayer`** owns the title screen and all modal dialogs. Shared `_modal_shell` provides
+  dimming, centering, header, Close button, and Escape/close handling. Helpers `_scroll_body`
+  wrap scrollable content in an expanding margin so dialogs use the full panel width. Modals:
+  new world (with live preview and Manage realm picker), save/load, settings, help, powers,
+  chronicle (filter chips, entry list, detail with clickable causes/consequences/locations),
+  world atlas, pause menu. `refresh_theme()` and `refresh_current()` rebuild the active
+  menu/modal after settings changes or state mutations.
+- **`WorldMap`** is a custom-drawn `Control`: odd-r pointy-top hex geometry, camera offset/zoom,
+  pan (drag), zoom (wheel around pointer), hover tooltip, selection highlight, settlement
+  markers and labels, realm borders, route arcs, layer-specific colouring and marker overlays,
+  and chrome margins that keep the map clear of the HUD rail and inspector. It emits
+  `region_clicked(rid)` and `settlement_clicked(sid)`.
+- **`UIKit` / `UITheme`** centralize visual tokens and building blocks. `UITheme.fs(size)` applies
+  a 1.08 reading-size boost times the user font scale (clamped to a minimum of 9). Realm colours
+  come from `UITheme.civ_color` (normal or colorblind-safe palette). All cards/panels created by
+  `UIKit.panel` use `MOUSE_FILTER_PASS` so scroll containers receive wheel input; chips, bars,
+  separators, spacers, and charts are mouse-transparent so they never block scrolling or clicks.
+- **`LineChart`** draws framed multi-series line charts with grid, y labels, start/end year
+  labels, and a legend, fed by yearly snapshot fields.
+- **Toasts** appear top-center in a dedicated overlay layer; with reduced motion they do not use
+  fade tweens.
+
+### Input and coordinate details
+
+World logic uses logical 1440×900 units (expanded vertically on wider aspect ratios). On the web,
+the canvas is 1008×659 CSS pixels at scale 0.7 in the preview browser, so logical positions map
+to CSS by multiplying by 0.7 (viewport width / 1440).
+
+## 8. Rendering and performance
+
+- Terrain, political, and other layers are drawn with `_draw()` primitives (polygons, polylines,
+  circles, text) rather than thousands of nodes; only visible hexes and markers are drawn.
+- Trade reachability and partner lists are cached on `WorldState` (`_trade_partners`,
+  `_trade_partners_sig`, `_reach_cache`) and cleared annually or when settlements/founding change.
+- Balance-only probes: a development build simulated 12 months at 32 settlements in ~0.9 s
+  (quarterly AI and diplomacy dominated; caching reachability reduced diplomacy cost). In the
+  automated suite, a 12-year Small (32×20, 4 realms) campaign runs in roughly 1.2–1.7 s including
+  generation and invariant checks (~100–150 ms per simulated year). Headless performance varies
+  by machine; the suite asserts a generous ceiling (< 5 s per year on Small).
+- History arrays are trimmed (world 500, civ 300, settlement 260 years) to bound save size and
+  memory; the chronicle keeps up to 9,000 events with compaction.
+
+## 9. Testing and CI
+
+- `tests/run_tests.gd` (SceneTree script, Godot headless): 12 groups, 392 checks as of 0.9.0.
+  Tests use `SaveManager.configure_for_tests("user://test_saves")` and clean up files before and
+  after. World-state hashing canonicalises ints/floats and sorts keys so exact JSON comparisons
+  ignore numeric type representation.
+- `tests/ui_smoke.gd`: instantiates `res://scenes/main/Main.tscn`, opens every menu modal, starts
+  Steward and Manage worlds, steps time, exercises selection variants, saves/loads/deletes,
+  returns to the menu, opens all in-game modals, switches layers, and reports errors via exit
+  code.
+- Developer probes: `tests/balance_probe.gd` accepts `-- seed1,seed2 years` and prints campaign
+  diagnostics and invariants; `tests/perf_probe.gd` profiles systems; `tests/smoke_check.gd`
+  performs an early generation/simulation sanity check. Not run in CI.
+- CI: `.github/workflows/ci.yml` runs on push and pull request with Godot 4.8.0 via
+  `chickensoft-games/setup-godot@v2`: import, simulation/data tests, UI smoke test, and a Python
+  JSON sanity check of all data packs.
+
+## 10. Export and deployment
+
+- `export_presets.cfg` defines a single **Web** preset using the no-threads template
+  (`variant/thread_support=false`), exporting to `build/web/index.html`. Data packs and fonts are
+  included via `include_filter` (`data/*.json`, `data/*/*.json`, fonts and OFL texts); `tests/`,
+  `docs/`, `build/`, and `dev_server.py` are excluded. `build/` is git-ignored; the export is
+  reproducible with:
+  `godot --headless --path . --export-release "Web" build/web/index.html`.
+- `dev_server.py` is a threaded static server with correct `.wasm`/`.pck` MIME types, no-store
+  caching, and COOP/COEP/CORP headers. Defaults: port 3000, directory `build/web`.
+
+## 11. Known technical limitations
+
+- Saving relies on Godot's `var_to_bytes`/`bytes_to_var` format for the exact blob; a save
+  written by a different Godot major version may not decode, in which case the loader falls back
+  to the readable JSON world (with minor float rounding).
+- The chronicle condenses oldest routine entries at 9,000 events; high-importance entries are
+  kept, but some very old low-importance links disappear and are reported as condensed.
+- Simulation is single-threaded and CPU-bound on large worlds; no incremental sleeping of distant
+  settlements yet.
+- UI is built programmatically; there are no `.tscn` files per screen, so layout changes are
+  code changes and headless tests do not verify pixel-level appearance. Browser verification was
+  done manually through screenshots and synthetic input (see `PLAYTESTING.md`).
+- The web preview relies on the browser's storage for `user://` saves.
+- Localization and right-to-left layout are not implemented; all text is English.

@@ -1,0 +1,479 @@
+class_name DiplomacySim
+extends RefCounted
+## Diplomatic attitudes, treaties, gifts, embargoes, alliances, and peaceful unions.
+## Every attitude shows its reasons so the player can understand foreign policy.
+
+const TRADE_THRESHOLD: float = 14.0
+const NAP_THRESHOLD: float = 36.0
+const ALLIANCE_THRESHOLD: float = 60.0
+const UNION_THRESHOLD: float = 82.0
+const TREATY_KINDS: Array[String] = ["trade", "non_aggression", "alliance"]
+const TREATY_NAMES: Dictionary = {"trade": "Trade Agreement", "non_aggression": "Non-Aggression Pact", "alliance": "Alliance"}
+
+
+static func simulate_month(world: WorldState) -> void:
+	var alive: Array[CivilizationState] = world.alive_civs()
+	for i: int in range(alive.size()):
+		for j: int in range(alive.size()):
+			if i == j:
+				continue
+			update_relation(world, alive[i], alive[j], false)
+	# Goodwill from gifts and envoys decays very slowly.
+	if world.tick_count % 24 == 0:
+		for c: CivilizationState in alive:
+			for k: String in c.goodwill:
+				c.goodwill[k] = float(c.goodwill[k]) * 0.92
+
+
+static func update_relation(world: WorldState, civ: CivilizationState, other: CivilizationState, initial: bool = false) -> void:
+	if civ == null or other == null or civ.id == other.id:
+		return
+	var key: String = str(other.id)
+	var target: float = 4.0
+	var reasons: Array[String] = ["Peacetime courtesy (+4)"]
+	# Culture
+	if civ.culture_id == other.culture_id:
+		target += 16.0
+		reasons.append("Shared culture (+16)")
+	elif civ.language_family == other.language_family:
+		target += 8.0
+		reasons.append("Kindred language (+8)")
+	# Treaties
+	if civ.treaty_with(other.id, "trade"):
+		target += 10.0
+		reasons.append("Trade agreement (+10)")
+	if civ.treaty_with(other.id, "non_aggression"):
+		target += 8.0
+		reasons.append("Non-aggression pact (+8)")
+	if civ.treaty_with(other.id, "alliance"):
+		target += 18.0
+		reasons.append("Alliance (+18)")
+	if world.at_war(civ.id, other.id):
+		target -= 85.0
+		reasons.append("At war (−85)")
+	elif float(civ.truces.get(key, 0.0)) > float(world.year):
+		target += 4.0
+		reasons.append("Truce still holds (+4)")
+	# Trade interdependence (actual monthly flows).
+	var trade_value: float = 0.0
+	for rt: TradeRouteState in world.trade_routes:
+		if not rt.active:
+			continue
+		if ((rt.a_civ == civ.id and rt.b_civ == other.id) or (rt.a_civ == other.id and rt.b_civ == civ.id)):
+			trade_value += rt.value
+	if trade_value > 0.5:
+		var bonus: float = clampf(sqrt(trade_value) * 1.4, 1.0, 18.0)
+		target += bonus
+		reasons.append("Mutual trade (+%d)" % int(round(bonus)))
+	# Shared enemies
+	for c: CivilizationState in world.civs:
+		if not c.alive or c.id == civ.id or c.id == other.id:
+			continue
+		if world.at_war(c.id, civ.id) and world.at_war(c.id, other.id):
+			target += 6.0
+			reasons.append("Shared enemy: %s (+6)" % c.name)
+			break
+	# Border friction and threat
+	var border_regions: int = world.shared_border_regions(civ.id, other.id).size()
+	if border_regions > 0:
+		var friction: float = clampf(float(border_regions) * 0.8, 1.0, 9.0)
+		target -= friction
+		reasons.append("Border friction (%d districts, −%d)" % [border_regions, int(round(friction))])
+		var ratio: float = other.military / maxf(civ.military, 1.0)
+		if ratio > 1.25:
+			var threat: float = clampf((ratio - 1.0) * 4.0, 1.0, 12.0)
+			target -= threat
+			reasons.append("Stronger neighbor (%s) (−%d)" % [other.name, int(round(threat))])
+	# Leadership and goodwill
+	if other.ruler != null:
+		if other.ruler.traits.has("diplomatic"):
+			target += 4.0
+			reasons.append("%s is known for courtesy (+4)" % other.ruler.name)
+		elif other.ruler.traits.has("reckless") or other.ruler.traits.has("greedy"):
+			target -= 3.0
+			reasons.append("%s is seen as unpredictable (−3)" % other.ruler.name)
+	if civ.has_law("open_borders") and other.has_law("open_borders"):
+		target += 4.0
+		reasons.append("Both realms keep open borders (+4)")
+	if civ.embargoes.has(other.id) or other.embargoes.has(civ.id):
+		target -= 22.0
+		reasons.append("Trade embargo (−22)")
+	var gw: float = float(civ.goodwill.get(key, 0.0))
+	if absf(gw) > 0.2:
+		target += gw
+		reasons.append("Recent envoys and gifts (%s%d)" % ["+" if gw >= 0.0 else "−", int(round(absf(gw)))])
+	target = clampf(target, -100.0, 100.0)
+	var current: float = float(civ.relations.get(key, 0.0))
+	if initial:
+		civ.relations[key] = target
+	else:
+		civ.relations[key] = clampf(current + (target - current) * 0.14, -100.0, 100.0)
+	civ.relation_reasons[key] = reasons
+
+
+static func treaty_threshold(kind: String) -> float:
+	match kind:
+		"trade": return TRADE_THRESHOLD
+		"non_aggression": return NAP_THRESHOLD
+		"alliance": return ALLIANCE_THRESHOLD
+		_: return 100.0
+
+
+static func mutual_relation(a: CivilizationState, b: CivilizationState) -> float:
+	return (a.relation_with(b.id) + b.relation_with(a.id)) * 0.5
+
+
+static func trade_reachable(world: WorldState, a: CivilizationState, b: CivilizationState) -> bool:
+	var ck: String = "%d:%d" % [mini(a.id, b.id), maxi(a.id, b.id)]
+	if world._reach_cache.has(ck):
+		return bool(world._reach_cache[ck])
+	var res: bool = _trade_reachable_raw(world, a, b)
+	world._reach_cache[ck] = res
+	return res
+
+
+static func _trade_reachable_raw(world: WorldState, a: CivilizationState, b: CivilizationState) -> bool:
+	# Would at least one pair of settlements be able to trade once a pact exists?
+	var sa: Array[SettlementState] = world.civ_settlements(a.id)
+	var sb: Array[SettlementState] = world.civ_settlements(b.id)
+	if sa.is_empty() or sb.is_empty():
+		return false
+	if world.border_contact(a.id, b.id):
+		return true
+	var reach_a: float = 12.0 + a.modifier("trade_capacity") * 8.0
+	var reach_b: float = 12.0 + b.modifier("trade_capacity") * 8.0
+	var land_reach: float = maxf(reach_a, reach_b) + 3.0
+	for x: SettlementState in sa:
+		for y: SettlementState in sb:
+			var ld: int = world.land_distance(x.region_id, y.region_id, int(land_reach) + 3)
+			if ld >= 0 and float(ld) <= land_reach:
+				return true
+			if world.is_coastal(x.region_id) and world.is_coastal(y.region_id):
+				var range_a: float = Effects.sea_trade_range(a)
+				var range_b: float = Effects.sea_trade_range(b)
+				if range_a > 0.0 and range_b > 0.0 and world.hex_distance(x.region_id, y.region_id) <= maxf(range_a, range_b) + 4.0:
+					return true
+	return false
+
+
+static func proposal_result(world: WorldState, from_civ: CivilizationState, to_civ: CivilizationState, kind: String) -> Dictionary:
+	if not to_civ.alive or not from_civ.alive:
+		return {"ok": false, "reason": "That realm no longer exists."}
+	if world.at_war(from_civ.id, to_civ.id):
+		return {"ok": false, "reason": "Envoys will not cross a battlefield. Make peace first."}
+	if from_civ.treaty_with(to_civ.id, kind) and to_civ.treaty_with(from_civ.id, kind):
+		return {"ok": false, "reason": "%s is already in force." % TREATY_NAMES.get(kind, kind)}
+	if from_civ.embargoes.has(to_civ.id) or to_civ.embargoes.has(from_civ.id):
+		return {"ok": false, "reason": "An embargo stands in the way."}
+	var relation: float = mutual_relation(from_civ, to_civ)
+	var threshold: float = treaty_threshold(kind)
+	# Shared enemies and desperation can soften the threshold for alliances.
+	if kind == "alliance":
+		if ConflictSim.civ_at_war(world, to_civ.id):
+			threshold -= 8.0
+		for c: CivilizationState in world.civs:
+			if c.alive and c.id != from_civ.id and c.id != to_civ.id and world.at_war(c.id, from_civ.id) and world.at_war(c.id, to_civ.id):
+				threshold -= 8.0
+				break
+	if relation < threshold:
+		return {"ok": false, "reason": "%s decline. Trust is too low (relations %d, need about %d)." % [to_civ.name, int(round(relation)), int(round(threshold))]}
+	if kind == "trade" and not trade_reachable(world, from_civ, to_civ):
+		return {"ok": false, "reason": "%s decline: no road or sea lane can yet carry goods between you." % to_civ.name}
+	return {"ok": true, "reason": ""}
+
+
+static func propose_treaty(world: WorldState, from_civ: CivilizationState, to_civ: CivilizationState, kind: String, player: bool = false) -> Dictionary:
+	if not TREATY_KINDS.has(kind):
+		return {"ok": false, "accepted": false, "reason": "Unknown treaty."}
+	var result: Dictionary = proposal_result(world, from_civ, to_civ, kind)
+	if not bool(result["ok"]):
+		var msg: String = str(result["reason"])
+		if msg.contains("Trust is too low"):
+			from_civ.goodwill[str(to_civ.id)] = float(from_civ.goodwill.get(str(to_civ.id), 0.0)) - 2.0
+		return {"ok": false, "accepted": false, "reason": msg}
+	# AI acceptance has a small amount of caution noise unless the player asks.
+	var accepted: bool = true
+	if not player:
+		var rng: RandomNumberGenerator = world.rng("diplomacy")
+		var relation: float = mutual_relation(from_civ, to_civ)
+		if relation < treaty_threshold(kind) + 8.0 and rng.randf() < 0.25:
+			accepted = false
+	if not accepted:
+		return {"ok": false, "accepted": false, "reason": "%s are not ready to sign %s yet." % [to_civ.name, TREATY_NAMES.get(kind, kind)]}
+	from_civ.treaties[str(to_civ.id)] = _treaty_dict(from_civ.treaties.get(str(to_civ.id), {}))
+	to_civ.treaties[str(from_civ.id)] = _treaty_dict(to_civ.treaties.get(str(from_civ.id), {}))
+	from_civ.treaties[str(to_civ.id)][kind] = true
+	to_civ.treaties[str(from_civ.id)][kind] = true
+	_sign_event(world, from_civ, to_civ, kind, player)
+	update_relation(world, from_civ, to_civ, false)
+	update_relation(world, to_civ, from_civ, false)
+	return {"ok": true, "accepted": true, "reason": "%s signed with %s." % [TREATY_NAMES.get(kind, kind), to_civ.name]}
+
+
+static func _treaty_dict(existing: Variant) -> Dictionary:
+	var out: Dictionary = {"trade": false, "non_aggression": false, "alliance": false}
+	if typeof(existing) == TYPE_DICTIONARY:
+		for k: Variant in existing:
+			out[str(k)] = bool(existing[k])
+	return out
+
+
+static func _sign_event(world: WorldState, a: CivilizationState, b: CivilizationState, kind: String, player: bool) -> void:
+	var title: String = ""
+	match kind:
+		"trade": title = "Trade pact signed between %s and %s" % [a.name, b.name]
+		"non_aggression": title = "%s and %s swear non-aggression" % [a.name, b.name]
+		"alliance": title = "%s and %s forge an alliance" % [a.name, b.name]
+		_: title = "Treaty signed"
+	var text: String = ""
+	match kind:
+		"trade": text = "Merchants from %s and %s may now carry goods along safe roads and sea lanes. Tariffs will enrich both treasuries." % [a.name, b.name]
+		"non_aggression": text = "The rulers of %s and %s have pledged not to wage war on one another while the pact holds." % [a.name, b.name]
+		"alliance": text = "%s and %s have bound themselves to common defense. An attack on one is now a call to arms for the other." % [a.name, b.name]
+	var rel: float = mutual_relation(a, b)
+	var causes: Array[String] = ["Relations had risen to %d." % int(round(rel))]
+	var reasons: Array = a.relation_reasons.get(str(b.id), [])
+	if not reasons.is_empty():
+		causes.append("Chief cause of friendship: %s." % str(reasons[reasons.size() - 1]))
+	if player:
+		causes.append("The ruler's envoys pressed the case in person.")
+	else:
+		causes.append("Both courts judged the agreement useful.")
+	world.record_event("diplomacy", title, text, 3 if kind == "alliance" else 2, {
+		"civ_ids": [a.id, b.id], "settlement_id": a.capital_id,
+		"causes": causes, "immediate": "Relations improve and the agreement takes effect at once.",
+		"location": "%s & %s" % [a.name, b.name], "icon": "handshake"
+	})
+
+
+static func cancel_treaty(world: WorldState, civ: CivilizationState, other_id: int, kind: String, reason: String = "") -> void:
+	var other: CivilizationState = world.civ(other_id)
+	if other == null:
+		return
+	var key_o: String = str(civ.id)
+	if other.treaties.has(key_o):
+		other.treaties[key_o][kind] = false
+	if civ.treaties.has(str(other_id)):
+		civ.treaties[str(other_id)][kind] = false
+	civ.goodwill[str(other_id)] = float(civ.goodwill.get(str(other_id), 0.0)) - 8.0
+	other.goodwill[key_o] = float(other.goodwill.get(key_o, 0.0)) - 8.0
+	if reason != "":
+		world.record_event("diplomacy", "%s ends %s with %s" % [civ.name, str(TREATY_NAMES.get(kind, kind)).to_lower(), other.name], reason, 2, {
+			"civ_ids": [civ.id, other.id], "causes": [reason],
+			"immediate": "Trust falls and the agreement is void.", "location": "%s & %s" % [civ.name, other.name], "icon": "scroll"
+		})
+
+
+static func set_embargo(world: WorldState, civ: CivilizationState, other_id: int, active: bool, player: bool = false) -> Dictionary:
+	var other: CivilizationState = world.civ(other_id)
+	if other == null or not other.alive or other.id == civ.id:
+		return {"ok": false, "reason": "No such trading partner."}
+	if active:
+		if civ.embargoes.has(other_id):
+			return {"ok": false, "reason": "An embargo already applies."}
+		civ.embargoes.append(other_id)
+		civ.goodwill[str(other_id)] = float(civ.goodwill.get(str(other_id), 0.0)) - 10.0
+		other.goodwill[str(civ.id)] = float(other.goodwill.get(str(civ.id), 0.0)) - 8.0
+		if civ.treaty_with(other_id, "trade") or other.treaty_with(civ.id, "trade"):
+			if civ.treaties.has(str(other_id)):
+				civ.treaties[str(other_id)]["trade"] = false
+			if other.treaties.has(str(civ.id)):
+				other.treaties[str(civ.id)]["trade"] = false
+		world.record_event("diplomacy", "%s embargoes %s" % [civ.name, other.name], "All trade between %s and %s is forbidden. Merchants on both sides will feel the loss." % [civ.name, other.name], 2, {
+			"civ_ids": [civ.id, other.id], "causes": ["Political rivalry and disputes led %s to close its markets." % civ.name if not player else "The ruler ordered an embargo against %s." % other.name],
+			"immediate": "Trade stops and relations worsen.", "location": "%s & %s" % [civ.name, other.name], "icon": "scroll"
+		})
+		return {"ok": true, "reason": "Embargo declared on %s." % other.name}
+	else:
+		if not civ.embargoes.has(other_id):
+			return {"ok": false, "reason": "No embargo is in force."}
+		civ.embargoes.erase(other_id)
+		civ.goodwill[str(other_id)] = float(civ.goodwill.get(str(other_id), 0.0)) + 3.0
+		other.goodwill[str(civ.id)] = float(other.goodwill.get(str(civ.id), 0.0)) + 3.0
+		return {"ok": true, "reason": "Embargo on %s lifted." % other.name}
+
+
+static func send_gift(world: WorldState, from_civ: CivilizationState, to_civ: CivilizationState, player: bool = false, announce: bool = true, cooldown_ticks: int = 24) -> Dictionary:
+	if to_civ == null or not to_civ.alive:
+		return {"ok": false, "reason": "That realm no longer exists."}
+	if world.at_war(from_civ.id, to_civ.id):
+		return {"ok": false, "reason": "Gifts cannot cross an active war."}
+	var cooldown_key: String = "gift_%d" % to_civ.id
+	if float(from_civ.law_cooldowns.get(cooldown_key, 0.0)) > float(world.tick_count):
+		return {"ok": false, "reason": "Your envoys are still guests at the court of %s. Wait a few months." % to_civ.name}
+	if from_civ.treasury < 20.0:
+		return {"ok": false, "reason": "The treasury cannot spare 20 gold for a gift."}
+	from_civ.treasury -= 20.0
+	var charm_bonus: float = (from_civ.ruler.skill("charm") - 0.5) * 6.0 if from_civ.ruler != null else 0.0
+	var gain: float = clampf(9.0 + charm_bonus, 3.0, 15.0)
+	var key: String = str(to_civ.id)
+	from_civ.goodwill[key] = clampf(float(from_civ.goodwill.get(key, 0.0)) + gain, -30.0, 30.0)
+	from_civ.law_cooldowns[cooldown_key] = float(world.tick_count + cooldown_ticks)
+	# The gift also encourages some reciprocity.
+	var back: String = str(from_civ.id)
+	to_civ.goodwill[back] = clampf(float(to_civ.goodwill.get(back, 0.0)) + gain * 0.35, -30.0, 30.0)
+	if announce:
+		world.record_event("diplomacy", "Envoys from %s bring gifts to %s" % [from_civ.name, to_civ.name],
+			"Rich presents and careful words from %s have improved the mood at the court of %s." % [from_civ.name, to_civ.name], 1, {
+				"civ_ids": [from_civ.id, to_civ.id], "causes": ["The court of %s sent 20 gold in gifts." % from_civ.name],
+				"immediate": "Goodwill rises; relations should improve in the coming months.", "location": "%s & %s" % [from_civ.name, to_civ.name], "icon": "handshake"
+			})
+	update_relation(world, to_civ, from_civ, false)
+	update_relation(world, from_civ, to_civ, false)
+	return {"ok": true, "reason": "Gifts delivered. Relations with %s should warm." % to_civ.name}
+
+
+static func can_unite(world: WorldState, senior: CivilizationState, junior: CivilizationState, player: bool = false) -> Dictionary:
+	if not senior.alive or not junior.alive:
+		return {"ok": false, "reason": "One of the realms no longer exists."}
+	if world.at_war(senior.id, junior.id):
+		return {"ok": false, "reason": "Two warring states cannot unite."}
+	if not (senior.treaty_with(junior.id, "alliance") and junior.treaty_with(senior.id, "alliance")):
+		return {"ok": false, "reason": "An alliance must come first."}
+	if ConflictSim.civ_at_war(world, junior.id):
+		return {"ok": false, "reason": "%s is at war and cannot dissolve its government now." % junior.name}
+	var relation: float = mutual_relation(senior, junior)
+	if relation < UNION_THRESHOLD:
+		return {"ok": false, "reason": "%s will not surrender its independence yet (relations %d, need %d)." % [junior.name, int(round(relation)), int(round(UNION_THRESHOLD))]}
+	var s_sen: Array[SettlementState] = world.civ_settlements(senior.id)
+	var s_jun: Array[SettlementState] = world.civ_settlements(junior.id)
+	if s_jun.size() > 3:
+		return {"ok": false, "reason": "%s is too large and proud to dissolve into another realm." % junior.name}
+	var pop_sen: float = 0.0
+	var pop_jun: float = 0.0
+	for s: SettlementState in s_sen:
+		pop_sen += s.population
+	for s: SettlementState in s_jun:
+		pop_jun += s.population
+	if pop_sen < pop_jun * 1.25:
+		return {"ok": false, "reason": "%s does not see %s as a senior partner." % [junior.name, senior.name]}
+	if senior.culture_id != junior.culture_id and senior.language_family != junior.language_family:
+		return {"ok": false, "reason": "The two peoples do not share enough culture for a peaceful union."}
+	return {"ok": true, "reason": ""}
+
+
+static func propose_union(world: WorldState, senior: CivilizationState, junior: CivilizationState, player: bool = false) -> Dictionary:
+	var check: Dictionary = can_unite(world, senior, junior, player)
+	if not bool(check["ok"]):
+		return {"ok": false, "accepted": false, "reason": str(check["reason"])}
+	# AI caution unless the player is the one proposing.
+	if not player:
+		var rng: RandomNumberGenerator = world.rng("diplomacy")
+		if mutual_relation(senior, junior) < UNION_THRESHOLD + 8.0 and rng.randf() < 0.35:
+			return {"ok": false, "accepted": false, "reason": "%s's council still values independence too highly." % junior.name}
+	_merge_civs(world, senior, junior)
+	return {"ok": true, "accepted": true, "reason": "%s and %s unite under one government." % [senior.name, junior.name]}
+
+
+static func _merge_civs(world: WorldState, senior: CivilizationState, junior: CivilizationState) -> void:
+	var junior_name: String = junior.name
+	var junior_ruler: String = junior.ruler.name if junior.ruler != null else "its council"
+	# Transfer settlements and territory.
+	for rid: int in range(world.regions.size()):
+		var r: RegionState = world.regions[rid]
+		if r.owner == junior.id:
+			world.set_region_owner(rid, senior.id)
+	for s: SettlementState in world.settlements:
+		if s.civ_id == junior.id:
+			s.civ_id = senior.id
+			s.add_history("Year %d — %s and %s united peacefully." % [world.year, senior.name, junior.name])
+	senior.treasury += junior.treasury * 0.8
+	for tid: String in junior.techs:
+		if bool(junior.techs[tid]):
+			senior.techs[tid] = true
+	senior.prestige += 8.0
+	senior.culture_influence += junior.culture_influence * 0.4
+	Effects.refresh(senior)
+	# End treaties and clean up references to the junior realm.
+	for c: CivilizationState in world.civs:
+		if c.id == junior.id or c.id == senior.id:
+			continue
+		if c.treaties.has(str(junior.id)):
+			c.treaties.erase(str(junior.id))
+		c.relations.erase(str(junior.id))
+		if c.embargoes.has(junior.id):
+			c.embargoes.erase(junior.id)
+	junior.alive = false
+	junior.settlement_ids.clear()
+	world.rebuild_civ_settlement_lists()
+	var senior_cap: SettlementState = world.settlement(senior.capital_id)
+	if senior_cap == null:
+		for sid: int in senior.settlement_ids:
+			var cand: SettlementState = world.settlement(sid)
+			if cand != null:
+				senior.capital_id = sid
+				senior_cap = cand
+				break
+	world.record_event("diplomacy", "%s and %s unite as one realm" % [senior.name, junior.name],
+		"After years of alliance and friendship, the people of %s have joined %s. %s becomes a province of the larger state, governed from %s." % [junior_name, senior.name, junior_name, senior_cap.name if senior_cap != null else senior.name],
+		3, {"civ_ids": [senior.id, junior.id], "settlement_id": senior.capital_id, "region_id": senior_cap.region_id if senior_cap != null else -1,
+		"causes": ["The two realms shared an alliance and warm relations.", "The smaller realm's council accepted union under %s." % senior.name],
+		"immediate": "The realm of %s ceases to exist as a separate state; its cities and treasury join %s." % [junior_name, senior.name],
+		"location": senior_cap.name if senior_cap != null else senior.name, "icon": "flag"})
+	Effect_cleanup_after_change(world, senior, junior)
+
+
+static func Effect_cleanup_after_change(world: WorldState, senior: CivilizationState, junior: CivilizationState) -> void:
+	# Remove stale treaties between the merged pair and refresh relations.
+	for c: CivilizationState in world.civs:
+		if not c.alive or c.id == senior.id:
+			continue
+		c.treaties.erase(str(junior.id))
+		if c.treaties.has(str(senior.id)):
+			# Inherit trade agreements the junior realm held with third parties.
+			if junior.treaty_with(c.id, "trade"):
+				c.treaties[str(senior.id)]["trade"] = true
+	update_relation(world, senior, junior, true)
+	# Refresh settlement ownership lists and modifiers.
+	world.rebuild_civ_settlement_lists()
+	for c: CivilizationState in world.civs:
+		if c.alive:
+			Effects.refresh(c)
+
+
+static func quarterly_ai(world: WorldState, civ: CivilizationState) -> void:
+	if not civ.alive or Simulation.is_player_controlled(world, civ):
+		return
+	var rng: RandomNumberGenerator = world.rng("diplomacy")
+	# Avoid duplicate work if another civ already merged this one this quarter.
+	for other: CivilizationState in world.civs:
+		if other.id == civ.id or not other.alive:
+			continue
+		if world.at_war(civ.id, other.id):
+			continue
+		var rel: float = mutual_relation(civ, other)
+		# Quiet envoys and gifts are used to open the way to a first trade pact.
+		if rel > -12.0 and rel < 22.0 and not civ.treaty_with(other.id, "trade") and civ.treasury > 70.0:
+			var key: String = "gift_%d" % other.id
+			if float(civ.law_cooldowns.get(key, 0.0)) <= float(world.tick_count):
+				if rng.randf() < 0.14 + float(civ.personality.get("diplomatic", 0.5)) * 0.22 + Effects.ai_bias(civ, "diplomacy") * 0.18:
+					send_gift(world, civ, other, false, false, 72)
+					continue
+		if civ.embargoes.has(other.id) and rel > -20.0 and rng.randf() < 0.25:
+			set_embargo(world, civ, other.id, false, false)
+			continue
+		# Treaties
+		if not civ.treaty_with(other.id, "trade") and rel >= TRADE_THRESHOLD and trade_reachable(world, civ, other):
+			if rng.randf() < 0.4 + float(civ.personality.get("diplomatic", 0.5)) * 0.25:
+				propose_treaty(world, civ, other, "trade", false)
+				continue
+		if not civ.treaty_with(other.id, "non_aggression") and rel >= NAP_THRESHOLD and (world.border_contact(civ.id, other.id) or ConflictSim.civ_at_war(world, civ.id)):
+			if rng.randf() < 0.16 + Effects.ai_bias(civ, "defense") * 0.2 - float(civ.personality.get("risk", 0.5)) * 0.14:
+				propose_treaty(world, civ, other, "non_aggression", false)
+				continue
+		if not civ.treaty_with(other.id, "alliance") and rel >= ALLIANCE_THRESHOLD:
+			var threat: bool = ConflictSim.civ_at_war(world, civ.id) or ConflictSim.civ_at_war(world, other.id)
+			if threat or rng.randf() < 0.1 + float(civ.personality.get("diplomatic", 0.5)) * 0.14:
+				propose_treaty(world, civ, other, "alliance", false)
+				continue
+		if civ.treaty_with(other.id, "alliance") and rel >= UNION_THRESHOLD and world.year - civ.founded_year > 10:
+			var s_sen: int = world.civ_settlements(civ.id).size()
+			var s_oth: int = world.civ_settlements(other.id).size()
+			if s_oth <= 2 and s_oth < s_sen and not ConflictSim.civ_at_war(world, other.id):
+				if rng.randf() < 0.06:
+					propose_union(world, civ, other, false)
+					continue
+		# Embargoes as a tool of rivalry.
+		if rel < -24.0 and not civ.treaty_with(other.id, "non_aggression") and not civ.treaty_with(other.id, "alliance"):
+			if not civ.embargoes.has(other.id) and rng.randf() < 0.1 + float(civ.personality.get("martial", 0.5)) * 0.08:
+				set_embargo(world, civ, other.id, true, false)

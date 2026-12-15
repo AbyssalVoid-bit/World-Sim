@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+jobs:
+  test:
+    name: Headless tests (Godot 4.8)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Godot 4.8
+        uses: chickensoft-games/setup-godot@v2
+        with:
+          version: 4.8.0
+          use-dotnet: false
+          include-templates: false
+
+      - name: Import project
+        run: godot --headless --path . --import --quit
+
+      - name: Simulation and data tests
+        run: godot --headless --path . --script res://tests/run_tests.gd
+
+      - name: UI smoke test
+        run: godot --headless --path . --script res://tests/ui_smoke.gd
+
+      - name: Data pack JSON sanity
+        run: |
+          python3 - <<'EOF'
+          import json, glob, sys
+          bad = []
+          for path in glob.glob("data/**/*.json", recursive=True):
+              try:
+                  json.load(open(path, encoding="utf-8"))
+              except Exception as exc:  # noqa: BLE001
+                  bad.append(f"{path}: {exc}")
+          if bad:
+              print("\n".join(bad))
+              sys.exit(1)
+          print("All data packs parse.")
+          EOF

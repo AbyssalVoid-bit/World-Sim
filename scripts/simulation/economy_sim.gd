@@ -1,0 +1,669 @@
+class_name EconomySim
+extends RefCounted
+## Monthly economy: production chains, trade, consumption, prices, income and taxes.
+## Goods are real stocks; shortages and gluts move prices; trade moves real goods.
+
+const FOOD_NEED_PER_PERSON: float = 0.055
+const CLOTHING_NEED_PER_PERSON: float = 0.0035
+const POTTERY_NEED_PER_PERSON: float = 0.0016
+const FURNITURE_NEED_PER_PERSON: float = 0.00045
+const FOOD_BASKET: Dictionary = {"grain": 0.4, "vegetables": 0.2, "fruit": 0.08, "livestock": 0.17, "bread": 0.15}
+const TRADE_GOODS: Array[String] = ["grain", "vegetables", "fruit", "livestock", "bread", "timber", "stone", "clay", "iron_ore", "copper_ore", "coal", "lumber", "flour", "iron", "copper", "tools", "clothing", "furniture", "building_materials", "pottery"]
+
+
+static func initialize_world_market(world: WorldState) -> void:
+	for rid: String in GameData.resources:
+		if not world.prices.has(rid):
+			world.prices[rid] = float(GameData.resources[rid].get("base_price", 1.0))
+		world.market_supply[rid] = 0.0
+		world.market_demand[rid] = 0.0
+
+
+static func simulate_month(world: WorldState) -> void:
+	for c: CivilizationState in world.civs:
+		if c.alive:
+			Effects.refresh(c)
+	for rid: String in GameData.resources:
+		world.market_supply[rid] = 0.0
+		world.market_demand[rid] = 0.0
+	# 1. Production, spoilage, and maintenance.
+	for s: SettlementState in world.settlements:
+		if s.population < 1.0:
+			continue
+		var civ: CivilizationState = world.civ(s.civ_id)
+		if civ == null or not civ.alive:
+			continue
+		var r: RegionState = world.region(s.region_id)
+		if r == null:
+			continue
+		DevelopmentSim.calculate_services(world, s)
+		_produce_settlement(world, civ, s, r)
+	# 2. Trade flows.
+	_run_trade(world)
+	# 3. Household consumption, unmet needs, and market demand records.
+	for s: SettlementState in world.settlements:
+		if s.population < 1.0:
+			continue
+		var civ: CivilizationState = world.civ(s.civ_id)
+		if civ == null or not civ.alive:
+			continue
+		_consume_settlement(world, s)
+	# 4. Prices respond to supply, demand, and stock coverage.
+	_update_prices(world)
+	# 5. Income, taxes, government upkeep, and prosperity.
+	for c: CivilizationState in world.civs:
+		if not c.alive:
+			continue
+		c.last_tax_income = 0.0
+		c.last_expenses = 0.0
+		c.food_security = 1.0
+		c.avg_satisfaction = 0.0
+	for s: SettlementState in world.settlements:
+		if s.population < 1.0:
+			continue
+		var civ: CivilizationState = world.civ(s.civ_id)
+		if civ == null or not civ.alive:
+			continue
+		_settle_accounts(world, civ, s)
+	for c: CivilizationState in world.civs:
+		if not c.alive:
+			continue
+		var settlements: Array[SettlementState] = world.civ_settlements(c.id)
+		var count: int = maxi(1, settlements.size())
+		c.avg_satisfaction /= float(count)
+		c.food_security /= float(count)
+		_settle_government_costs(world, c, settlements.size())
+		DevelopmentSim.update_civ_admin(world, c)
+
+
+static func _produce_settlement(world: WorldState, civ: CivilizationState, s: SettlementState, r: RegionState) -> void:
+	s.last_production.clear()
+	s.last_consumption.clear()
+	s.production_value = 0.0
+	s.export_value = 0.0
+	s.import_value = 0.0
+	s.trade_volume = 0.0
+	var mods: Dictionary = civ.modifiers
+	var staff_ratio: float = 1.0
+	if s.jobs_total > 0.0:
+		staff_ratio = clampf(s.workforce / s.jobs_total, 0.2, 1.0)
+	# Weather multiplier for agriculture.
+	var weather: float = 1.0
+	if r.anomaly == "drought":
+		var resist: float = clampf(float(mods.get("drought_resistance", 0.0)), 0.0, 0.75)
+		weather = 1.0 - 0.58 * r.anomaly_severity * (1.0 - resist)
+	elif r.anomaly == "flood":
+		weather = 1.0 - 0.26 * r.anomaly_severity
+	elif r.anomaly == "storm":
+		weather = 1.0 - 0.16 * r.anomaly_severity
+	var maintenance: float = 0.0
+	for bid: String in s.buildings:
+		var lvl: int = int(s.buildings[bid])
+		if lvl <= 0:
+			continue
+		var bdef: Dictionary = GameData.buildings.get(bid, {})
+		maintenance += DevelopmentSim.building_upkeep(bid, lvl)
+		var recipe: Dictionary = bdef.get("recipe", {})
+		if recipe.is_empty():
+			continue
+		var result: Dictionary = _run_recipe(world, civ, s, r, bid, lvl, staff_ratio, weather)
+		var out_id: String = str(result.get("output", ""))
+		var out_qty: float = float(result.get("quantity", 0.0))
+		if out_id != "" and out_qty > 0.0:
+			s.inventory[out_id] = float(s.inventory.get(out_id, 0.0)) + out_qty
+			s.last_production[out_id] = float(s.last_production.get(out_id, 0.0)) + out_qty
+			world.market_supply[out_id] = float(world.market_supply.get(out_id, 0.0)) + out_qty
+			s.production_value += out_qty * float(world.prices.get(out_id, 1.0))
+			# Environmental consequences of extraction and industry.
+			if bid == "lumber_camp":
+				var cut: float = out_qty * 0.00025 * (1.0 - clampf(float(mods.get("forest_recovery", 0.0)) * 0.35, 0.0, 0.45))
+				r.forest = clampf(r.forest - cut, 0.02, 1.0)
+			elif bid in ["cropland", "market_garden", "orchard"]:
+				var soil_cost: float = out_qty * 0.00005 * (1.0 - clampf(float(mods.get("soil_recovery", 0.0)) * 0.55, 0.0, 0.7))
+				r.soil_health = clampf(r.soil_health - soil_cost, 0.3, 1.15)
+			elif bid in ["quarry", "clay_pit", "iron_mine", "copper_mine", "coal_mine"]:
+				var dep_key: String = str(recipe.get("need", "")).replace("deposit:", "")
+				if r.deposits.has(dep_key):
+					r.deposits[dep_key] = maxf(0.03, float(r.deposits[dep_key]) - out_qty * 0.00016)
+				r.pollution = clampf(r.pollution + out_qty * 0.00012, 0.0, 1.0)
+			elif bid in ["iron_smelter", "copper_smelter", "forge", "smithy", "kiln"]:
+				r.pollution = clampf(r.pollution + out_qty * 0.0003, 0.0, 1.0)
+			elif bid == "mason":
+				r.pollution = clampf(r.pollution + out_qty * 0.00012, 0.0, 1.0)
+	# Spoilage and storage overflow.
+	_apply_spoilage(world, civ, s)
+	s.production_value *= (0.9 + 0.12 * clampf(float(s.services.get("commerce", 1.0)), 0.5, 2.0))
+	s.avg_wage = (s.production_value * 0.5) / maxf(s.workforce, 1.0)
+	# Store maintenance cost on the settlement via a hidden key in services for accounts.
+	s.services["maintenance"] = maintenance
+
+
+static func _run_recipe(world: WorldState, civ: CivilizationState, s: SettlementState, r: RegionState, bid: String, lvl: int, staff_ratio: float, weather: float) -> Dictionary:
+	var bdef: Dictionary = GameData.buildings.get(bid, {})
+	var recipe: Dictionary = bdef.get("recipe", {})
+	var mods: Dictionary = civ.modifiers
+	var output_id: String = str(recipe.get("output", ""))
+	var base_amount: float = float(recipe.get("amount", 0.0))
+	var level_factor: float = DevelopmentSim.production_scale(lvl) * staff_ratio
+	var env: float = 1.0
+	var tech: float = 1.0
+	var need: String = str(recipe.get("need", ""))
+	match bid:
+		"cropland":
+			env = clampf(0.24 + 0.92 * r.effective_fertility(), 0.22, 1.45) * weather * EnvironmentSim.season_growth_factor(world, r)
+			tech = 1.0 + float(mods.get("farm_output", 0.0))
+			if r.anomaly == "drought":
+				tech *= 1.0 + clampf(float(mods.get("drought_resistance", 0.0)), 0.0, 0.75) * 0.18
+		"market_garden":
+			env = clampf(0.3 + 0.78 * r.effective_fertility(), 0.25, 1.35) * weather * EnvironmentSim.season_growth_factor(world, r) * clampf(0.72 + 0.32 * float(s.services.get("water", 0.6)), 0.5, 1.12)
+			tech = 1.0 + float(mods.get("farm_output", 0.0))
+		"orchard":
+			env = clampf(0.34 + 0.68 * r.effective_fertility(), 0.25, 1.3) * weather * EnvironmentSim.season_growth_factor(world, r) * clampf(0.7 + 0.35 * float(s.services.get("water", 0.6)), 0.5, 1.15)
+			tech = 1.0 + float(mods.get("farm_output", 0.0)) * 0.55 + float(mods.get("orchard_output", 0.0))
+		"pasture":
+			env = clampf(0.3 + 0.82 * r.effective_fertility(), 0.24, 1.32) * weather * EnvironmentSim.season_growth_factor(world, r)
+			tech = 1.0 + float(mods.get("livestock_output", 0.0)) + float(mods.get("farm_output", 0.0)) * 0.3
+		"lumber_camp":
+			env = clampf(0.16 + 0.96 * r.forest, 0.2, 1.24) * weather
+			tech = 1.0 + float(mods.get("timber_output", 0.0))
+		"quarry", "clay_pit", "iron_mine", "copper_mine", "coal_mine":
+			var dep_key: String = need.replace("deposit:", "")
+			var rich: float = float(r.deposits.get(dep_key, 0.0))
+			env = clampf(0.16 + 1.02 * rich, 0.18, 1.25) * weather
+			tech = 1.0 + float(mods.get("mine_output", 0.0))
+		"iron_smelter", "copper_smelter":
+			tech = 1.0 + float(mods.get("smelter_output", 0.0)) + float(mods.get("industry_efficiency", 0.0)) * 0.4
+		"smithy", "forge":
+			tech = 1.0 + float(mods.get("tools_output", 0.0)) + float(mods.get("industry_efficiency", 0.0)) * 0.4
+		_:
+			tech = 1.0 + float(mods.get("industry_efficiency", 0.0))
+	var inputs: Dictionary = recipe.get("inputs", {})
+	var input_ratio: float = 1.0
+	var used_inputs: Dictionary = {}
+	if not inputs.is_empty():
+		for in_id: String in inputs:
+			var need_qty: float = float(inputs[in_id]) * level_factor
+			var have: float = float(s.inventory.get(in_id, 0.0))
+			var ratio: float = 1.0 if need_qty <= 0.0 else clampf(have / need_qty, 0.0, 1.0)
+			if ratio < input_ratio:
+				input_ratio = ratio
+			used_inputs[in_id] = need_qty * input_ratio
+	if input_ratio <= 0.001:
+		return {"output": output_id, "quantity": 0.0}
+	for in_id: String in used_inputs:
+		var qty: float = float(used_inputs[in_id])
+		s.inventory[in_id] = maxf(0.0, float(s.inventory.get(in_id, 0.0)) - qty)
+		s.last_consumption[in_id] = float(s.last_consumption.get(in_id, 0.0)) + qty
+		world.market_demand[in_id] = float(world.market_demand.get(in_id, 0.0)) + qty
+	var qty_out: float = base_amount * level_factor * input_ratio * env * tech
+	return {"output": output_id, "quantity": maxf(0.0, qty_out)}
+
+
+static func _apply_spoilage(_world: WorldState, civ: CivilizationState, s: SettlementState) -> void:
+	var total_units: float = 0.0
+	for rid: String in s.inventory:
+		total_units += maxf(0.0, float(s.inventory[rid]))
+	var over: float = clampf((total_units - s.storage_cap) / maxf(s.storage_cap, 1.0), 0.0, 1.0)
+	var food_ids: Array[String] = GameData.food_ids()
+	var durable: Array[String] = ["tools", "stone", "clay", "iron_ore", "copper_ore", "coal", "iron", "copper", "building_materials", "lumber", "timber"]
+	for rid: String in s.inventory:
+		var qty: float = float(s.inventory[rid])
+		if qty <= 0.0:
+			continue
+		var is_food: bool = food_ids.has(rid)
+		var spoil: float = 0.0
+		if is_food:
+			# Baseline spoilage falls with granaries; overflow adds rats and damp.
+			spoil = 0.022 * (1.0 - clampf(civ.modifier("food_reserve") * 0.7, 0.0, 0.35)) + over * 0.055
+		elif durable.has(rid):
+			# Metal, stone, and timber keep for years; crowding only causes minor losses.
+			spoil = 0.0012 + over * 0.0012
+		else:
+			spoil = 0.003 + over * 0.007
+		spoil = clampf(spoil, 0.0, 0.25)
+		s.inventory[rid] = maxf(0.0, qty * (1.0 - spoil))
+
+
+# ------------------------------- TRADE ------------------------------------
+
+
+static func _run_trade(world: WorldState) -> void:
+	var active_sales: Array[SettlementState] = []
+	for s: SettlementState in world.settlements:
+		if s.population >= 1.0:
+			active_sales.append(s)
+	if active_sales.size() < 2:
+		_mark_routes_inactive(world)
+		return
+	var desires: Dictionary = {}
+	var targets: Dictionary = {}
+	for s: SettlementState in active_sales:
+		var d: Dictionary = _monthly_desires(world, s)
+		desires[s.id] = d
+		targets[s.id] = _target_stocks(world, s, d)
+	# Partner reachability changes only when settlements, treaties, wars, or trade
+	# modifiers change, so it is cached and recomputed only when that signature moves.
+	var sig: String = _trade_signature(world)
+	var partners: Dictionary = {}
+	if sig == world._trade_partners_sig:
+		partners = world._trade_partners
+	else:
+		for s: SettlementState in active_sales:
+			partners[s.id] = []
+		for i: int in range(active_sales.size()):
+			for j: int in range(i + 1, active_sales.size()):
+				var a: SettlementState = active_sales[i]
+				var b: SettlementState = active_sales[j]
+				if _can_trade(world, a, b):
+					(partners[a.id] as Array).append(b.id)
+					(partners[b.id] as Array).append(a.id)
+		world._trade_partners = partners
+		world._trade_partners_sig = sig
+	# Temporary aggregate flows per settlement pair.
+	var flow_agg: Dictionary = {}
+	for res_id: String in TRADE_GOODS:
+		var sellers: Array[Dictionary] = []
+		var buyers: Array[Dictionary] = []
+		for s: SettlementState in active_sales:
+			var inv_qty: float = float(s.inventory.get(res_id, 0.0))
+			var target: float = float((targets[s.id] as Dictionary).get(res_id, 0.0))
+			var surplus: float = inv_qty - target
+			if surplus > maxf(1.2, target * 0.18):
+				sellers.append({"s": s, "left": surplus - maxf(0.5, target * 0.1)})
+			elif inv_qty < target * 0.88:
+				var want: float = target * 0.96 - inv_qty
+				if want > 0.35:
+					buyers.append({"s": s, "want": want, "gap": inv_qty / maxf(target, 0.1)})
+		if sellers.is_empty() or buyers.is_empty():
+			continue
+		buyers.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["gap"]) < float(b["gap"]))
+		sellers.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["left"]) > float(b["left"]))
+		var price: float = float(world.prices.get(res_id, 1.0))
+		for buy: Dictionary in buyers:
+			var buyer: SettlementState = buy["s"]
+			var need_left: float = float(buy["want"])
+			if need_left <= 0.01:
+				continue
+			var buyer_partners: Array = partners[buyer.id]
+			var buyer_spend_cap: float = maxf(8.0, buyer.wealth * 0.6)
+			# Pick the nearest seller with surplus, iterate a few passes.
+			for sell: Dictionary in sellers:
+				if need_left <= 0.01:
+					break
+				var seller: SettlementState = sell["s"]
+				var left: float = float(sell["left"])
+				if left <= 0.05 or seller.id == buyer.id:
+					continue
+				if not buyer_partners.has(seller.id):
+					continue
+				var distance: float = world.hex_distance(buyer.region_id, seller.region_id)
+				var markup: float = clampf(0.06 + 0.012 * distance, 0.06, 0.24)
+				markup -= clampf((buyer.infrastructure + seller.infrastructure) / 200.0 * 0.05, 0.0, 0.05)
+				var unit_price: float = price * (1.0 + maxf(0.02, markup))
+				var afford: float = buyer_spend_cap / maxf(unit_price, 0.01)
+				var qty: float = minf(need_left, minf(left, afford))
+				if qty <= 0.02:
+					continue
+				var cost: float = qty * unit_price
+				buyer.wealth = maxf(0.0, buyer.wealth - cost)
+				buyer_spend_cap -= cost
+				buyer.inventory[res_id] = float(buyer.inventory.get(res_id, 0.0)) + qty
+				buyer.import_value += cost
+				seller.inventory[res_id] = maxf(0.0, float(seller.inventory.get(res_id, 0.0)) - qty)
+				seller.wealth += cost
+				seller.export_value += cost
+				buyer.trade_volume += qty
+				seller.trade_volume += qty
+				need_left -= qty
+				sell["left"] = left - qty
+				# Custom duties on cross-civilization trade.
+				if buyer.civ_id != seller.civ_id:
+					var b_civ: CivilizationState = world.civ(buyer.civ_id)
+					var s_civ: CivilizationState = world.civ(seller.civ_id)
+					var duty: float = cost * 0.04
+					if b_civ != null:
+						b_civ.treasury += duty
+					if s_civ != null:
+						s_civ.treasury += duty
+				var key_parts: Array[int] = [mini(buyer.id, seller.id), maxi(buyer.id, seller.id)]
+				var key: String = "%d-%d" % [key_parts[0], key_parts[1]]
+				if not flow_agg.has(key):
+					flow_agg[key] = {"a": key_parts[0], "b": key_parts[1], "volume": 0.0, "value": 0.0, "goods": {}}
+				var agg: Dictionary = flow_agg[key]
+				agg["volume"] = float(agg["volume"]) + qty
+				agg["value"] = float(agg["value"]) + cost
+				agg["goods"][res_id] = float(agg["goods"].get(res_id, 0.0)) + qty
+	_update_routes(world, flow_agg)
+
+
+static func _monthly_desires(world: WorldState, s: SettlementState) -> Dictionary:
+	var d: Dictionary = {}
+	for rid: String in GameData.resources:
+		d[rid] = 0.0
+	var nutrition_need: float = s.population * FOOD_NEED_PER_PERSON
+	for fid: String in FOOD_BASKET:
+		var nutr: float = float(GameData.resources.get(fid, {}).get("nutrition", 1.0))
+		d[fid] = nutrition_need * float(FOOD_BASKET[fid]) / maxf(nutr, 0.1)
+	d["clothing"] = s.population * CLOTHING_NEED_PER_PERSON
+	d["pottery"] = s.population * POTTERY_NEED_PER_PERSON
+	d["furniture"] = s.population * FURNITURE_NEED_PER_PERSON
+	# Building input demand at full staffing.
+	for bid: String in s.buildings:
+		var lvl: int = int(s.buildings[bid])
+		var recipe: Dictionary = GameData.buildings.get(bid, {}).get("recipe", {})
+		if recipe.is_empty():
+			continue
+		var scale: float = DevelopmentSim.production_scale(lvl)
+		for in_id: String in recipe.get("inputs", {}):
+			d[in_id] = float(d.get(in_id, 0.0)) + float(recipe["inputs"][in_id]) * scale
+	# Strategic reserves for construction and tools.
+	d["tools"] = maxf(float(d.get("tools", 0.0)), 1.2 + s.population * 0.0009)
+	d["building_materials"] = maxf(float(d.get("building_materials", 0.0)), 0.8 + s.population * 0.0009)
+	d["stone"] = float(d.get("stone", 0.0)) + 1.6
+	d["timber"] = float(d.get("timber", 0.0)) + 1.8
+	d["clay"] = float(d.get("clay", 0.0)) + 0.9
+	d["lumber"] = float(d.get("lumber", 0.0)) + 0.6
+	return d
+
+
+static func _target_stocks(world: WorldState, s: SettlementState, desires: Dictionary) -> Dictionary:
+	var out: Dictionary = {}
+	var civ: CivilizationState = world.civ(s.civ_id)
+	var reserve_bonus: float = civ.modifier("food_reserve") if civ != null else 0.0
+	var infra_bonus: float = clampf(s.infrastructure / 200.0, 0.0, 0.4)
+	for rid: String in desires:
+		var months: float = 1.75
+		if FOOD_BASKET.has(rid):
+			months = 2.4 + reserve_bonus * 3.0
+		elif rid in ["clothing", "pottery", "furniture"]:
+			months = 2.0
+		elif rid in ["flour", "lumber", "iron", "copper"]:
+			months = 1.6
+		elif rid in ["tools", "building_materials"]:
+			months = 2.2
+		elif rid in ["stone", "timber", "clay"]:
+			months = 1.8
+		months += infra_bonus * 0.25
+		out[rid] = float(desires.get(rid, 0.0)) * months
+	return out
+
+
+static func _owned_connected(world: WorldState, civ_id: int, from_rid: int, to_rid: int, max_depth: int = 28) -> bool:
+	if from_rid == to_rid:
+		return true
+	var seen: Dictionary = {from_rid: true}
+	var frontier: Array[int] = [from_rid]
+	for _d: int in range(max_depth):
+		if frontier.is_empty():
+			break
+		var nxt: Array[int] = []
+		for rid: int in frontier:
+			for nid: int in world.land_neighbors(rid):
+				if nid == to_rid:
+					return true
+				if seen.has(nid):
+					continue
+				var n: RegionState = world.region(nid)
+				if n != null and n.owner == civ_id:
+					seen[nid] = true
+					nxt.append(nid)
+		frontier = nxt
+	return false
+
+
+static func _trade_signature(world: WorldState) -> String:
+	var parts: PackedStringArray = []
+	for s: SettlementState in world.settlements:
+		parts.append("%d/%d/%d" % [s.id, s.civ_id, s.region_id])
+	for c: CivilizationState in world.civs:
+		if not c.alive:
+			continue
+		var emb: Array = c.embargoes.duplicate()
+		emb.sort()
+		var tp: Array[String] = []
+		for k: String in c.treaties:
+			var td: Dictionary = c.treaties[k]
+			for kind: String in ["trade", "non_aggression", "alliance"]:
+				if bool(td.get(kind, false)):
+					tp.append("%s:%s" % [k, kind])
+		tp.sort()
+		parts.append("c%d tc%.2f e%s t%s" % [c.id, float(c.modifier("trade_capacity")), str(emb), ",".join(tp)])
+	for w: WarState in world.wars:
+		if w.active:
+			parts.append("w%d-%d" % [w.attacker, w.defender])
+	return "|".join(parts)
+
+
+static func _can_trade(world: WorldState, a: SettlementState, b: SettlementState) -> bool:
+	if a.id == b.id:
+		return false
+	var ca: CivilizationState = world.civ(a.civ_id)
+	var cb: CivilizationState = world.civ(b.civ_id)
+	if ca == null or cb == null or not ca.alive or not cb.alive:
+		return false
+	if world.at_war(a.civ_id, b.civ_id):
+		return false
+	if ca.embargoes.has(b.civ_id) or cb.embargoes.has(a.civ_id):
+		return false
+	var distance: float = world.hex_distance(a.region_id, b.region_id)
+	if a.civ_id == b.civ_id:
+		var reach: float = 13.0 + float(ca.modifier("trade_capacity")) * 8.0 + a.infrastructure * 0.035
+		if _owned_connected(world, a.civ_id, a.region_id, b.region_id):
+			return true
+		var ld: int = world.land_distance(a.region_id, b.region_id, int(reach) + 4)
+		if ld >= 0 and float(ld) <= reach:
+			return true
+		if world.is_coastal(a.region_id) and world.is_coastal(b.region_id):
+			var sea_range: float = Effects.sea_trade_range(ca)
+			if sea_range > 0.0 and distance <= sea_range:
+				return true
+		return false
+	# Inter-civilization trade needs a trade agreement and a physical link.
+	if not ca.treaty_with(cb.id, "trade") or not cb.treaty_with(ca.id, "trade"):
+		return false
+	var reach_a: float = 12.0 + float(ca.modifier("trade_capacity")) * 8.0
+	var reach_b: float = 12.0 + float(cb.modifier("trade_capacity")) * 8.0
+	var land_reach: float = maxf(reach_a, reach_b)
+	if world.border_contact(a.civ_id, b.civ_id):
+		land_reach += 3.0
+	var ld2: int = world.land_distance(a.region_id, b.region_id, int(land_reach) + 4)
+	if ld2 >= 0 and float(ld2) <= land_reach:
+		return true
+	if world.is_coastal(a.region_id) and world.is_coastal(b.region_id):
+		var range_a: float = Effects.sea_trade_range(ca)
+		var range_b: float = Effects.sea_trade_range(cb)
+		var common_range: float = minf(range_a, range_b)
+		if common_range > 0.0 and distance <= common_range:
+			return true
+	return false
+
+
+static func _update_routes(world: WorldState, flow_agg: Dictionary) -> void:
+	for rt: TradeRouteState in world.trade_routes:
+		if rt.active:
+			rt.active = false
+	for key: String in flow_agg:
+		var agg: Dictionary = flow_agg[key]
+		if float(agg["volume"]) < 0.15:
+			continue
+		var a_sid: int = int(agg["a"])
+		var b_sid: int = int(agg["b"])
+		var existing: TradeRouteState = null
+		for rt: TradeRouteState in world.trade_routes:
+			if rt.a_settlement == a_sid and rt.b_settlement == b_sid:
+				existing = rt
+				break
+		var sa: SettlementState = world.settlement(a_sid)
+		var sb: SettlementState = world.settlement(b_sid)
+		if sa == null or sb == null:
+			continue
+		if existing == null:
+			existing = TradeRouteState.new()
+			existing.id = world.next_route_id
+			world.next_route_id += 1
+			existing.a_settlement = a_sid
+			existing.b_settlement = b_sid
+			existing.created_year = world.year
+			world.trade_routes.append(existing)
+		existing.a_civ = sa.civ_id
+		existing.b_civ = sb.civ_id
+		existing.volume = float(agg["volume"])
+		existing.value = float(agg["value"])
+		existing.goods = (agg["goods"] as Dictionary).duplicate(true)
+		existing.active = true
+		existing.last_year = world.year
+	# Prune stale, inactive routes from several years ago.
+	var kept: Array[TradeRouteState] = []
+	for rt: TradeRouteState in world.trade_routes:
+		if rt.active or world.year - rt.last_year <= 2:
+			kept.append(rt)
+	world.trade_routes = kept
+
+
+static func _mark_routes_inactive(world: WorldState) -> void:
+	for rt: TradeRouteState in world.trade_routes:
+		rt.active = false
+
+
+# ---------------------------- CONSUMPTION ---------------------------------
+
+
+static func _consume_settlement(world: WorldState, s: SettlementState) -> void:
+	var food_ids: Array[String] = GameData.food_ids()
+	var need_nutrition: float = s.population * FOOD_NEED_PER_PERSON
+	s.food_nutrition_need = need_nutrition
+	var available_nutrition: float = 0.0
+	for fid: String in food_ids:
+		available_nutrition += float(s.inventory.get(fid, 0.0)) * float(GameData.resources[fid].get("nutrition", 1.0))
+	var ratio: float = clampf(need_nutrition / maxf(available_nutrition, 0.001), 0.0, 1.0)
+	var provided: float = 0.0
+	for fid: String in food_ids:
+		var have: float = float(s.inventory.get(fid, 0.0))
+		if have <= 0.0:
+			continue
+		var eat: float = have * ratio
+		var nutr: float = float(GameData.resources[fid].get("nutrition", 1.0))
+		s.inventory[fid] = maxf(0.0, have - eat)
+		provided += eat * nutr
+		s.last_consumption[fid] = float(s.last_consumption.get(fid, 0.0)) + eat
+		world.market_demand[fid] = float(world.market_demand.get(fid, 0.0)) + eat
+		if fid == "flour":
+			pass
+	s.food_nutrition_provided = provided
+	s.last_food_ratio = clampf(provided / maxf(need_nutrition, 0.001), 0.0, 1.0)
+	if provided < need_nutrition:
+		var missing_grain_units: float = (need_nutrition - provided) / 1.0
+		world.market_demand["grain"] = float(world.market_demand.get("grain", 0.0)) + missing_grain_units
+	# Clothing
+	var cloth_need: float = s.population * CLOTHING_NEED_PER_PERSON
+	var cloth_have: float = float(s.inventory.get("clothing", 0.0))
+	var cloth_use: float = minf(cloth_have, cloth_need)
+	s.inventory["clothing"] = maxf(0.0, cloth_have - cloth_use)
+	s.last_clothing_ratio = clampf(cloth_use / maxf(cloth_need, 0.001), 0.0, 1.0)
+	s.last_consumption["clothing"] = float(s.last_consumption.get("clothing", 0.0)) + cloth_use
+	world.market_demand["clothing"] = float(world.market_demand.get("clothing", 0.0)) + cloth_use + maxf(0.0, cloth_need - cloth_use)
+	# Pottery and furniture: small comforts with real supply chains.
+	var comfort_score: float = 0.0
+	var comfort_parts: int = 0
+	for pair: Array in [["pottery", POTTERY_NEED_PER_PERSON], ["furniture", FURNITURE_NEED_PER_PERSON]]:
+		var rid: String = pair[0]
+		var need: float = s.population * float(pair[1])
+		var have: float = float(s.inventory.get(rid, 0.0))
+		var use: float = minf(have, need)
+		s.inventory[rid] = maxf(0.0, have - use)
+		var part_ratio: float = clampf(use / maxf(need, 0.001), 0.0, 1.0)
+		comfort_score += part_ratio
+		comfort_parts += 1
+		s.last_consumption[rid] = float(s.last_consumption.get(rid, 0.0)) + use
+		world.market_demand[rid] = float(world.market_demand.get(rid, 0.0)) + use + maxf(0.0, need - use)
+	s.needs["comfort"] = comfort_score / float(maxi(1, comfort_parts))
+	# Update food months and price for food index.
+	var remaining_nutrition: float = 0.0
+	for fid: String in food_ids:
+		remaining_nutrition += float(s.inventory.get(fid, 0.0)) * float(GameData.resources[fid].get("nutrition", 1.0))
+	s.food_months = remaining_nutrition / maxf(s.population * FOOD_NEED_PER_PERSON, 0.001)
+
+
+static func _update_prices(world: WorldState) -> void:
+	# Global stock coverage helps prices respond to inventories, not only flows.
+	var stock: Dictionary = {}
+	for rid: String in GameData.resources:
+		stock[rid] = 0.0
+	for s: SettlementState in world.settlements:
+		if s.population < 1.0:
+			continue
+		for rid: String in GameData.resources:
+			stock[rid] = float(stock[rid]) + maxf(0.0, float(s.inventory.get(rid, 0.0)))
+	for rid: String in GameData.resources:
+		var base: float = float(GameData.resources[rid].get("base_price", 1.0))
+		var supply: float = float(world.market_supply.get(rid, 0.0))
+		var demand: float = float(world.market_demand.get(rid, 0.0))
+		var target: float = base
+		if demand > 0.05 and supply > 0.05:
+			var ratio: float = demand / supply
+			var coverage: float = float(stock[rid]) / maxf(demand, 0.1)
+			var stock_factor: float = clampf(1.22 - 0.09 * minf(coverage, 4.0), 0.86, 1.22)
+			target = base * clampf(pow(ratio, 0.55), 0.45, 3.2) * stock_factor
+		elif demand > 0.05 and supply <= 0.05:
+			target = base * 3.6
+		elif supply > 0.05 and demand <= 0.05:
+			target = base * 0.72
+		var current: float = float(world.prices.get(rid, base))
+		var updated: float = current + (target - current) * 0.2
+		# Reversion keeps prices anchored around base values.
+		updated += (base - updated) * 0.012
+		world.prices[rid] = clampf(updated, base * 0.4, base * 4.0)
+
+
+# ------------------------------ ACCOUNTS ----------------------------------
+
+
+static func _settle_accounts(world: WorldState, civ: CivilizationState, s: SettlementState) -> void:
+	var maintenance: float = float(s.services.get("maintenance", 0.0))
+	var commerce: float = clampf(float(s.services.get("commerce", 1.0)), 0.5, 2.4)
+	var gross: float = s.production_value * (0.58 + 0.1 * commerce)
+	var net: float = maxf(0.0, gross - maintenance)
+	var admin_eff: float = clampf(float(s.services.get("admin_efficiency", 1.0)), 0.55, 1.2)
+	var tax_eff: float = (1.0 + float(civ.modifiers.get("tax_efficiency", 0.0))) * admin_eff
+	var law_upkeep: float = Effects.law_upkeep_pct(civ)
+	var effective_rate: float = clampf(civ.tax_rate * tax_eff, 0.0, 0.55)
+	var taxes: float = net * effective_rate * (1.0 - law_upkeep)
+	var kept: float = net - net * effective_rate
+	s.income = net
+	s.taxes = taxes
+	s.wealth += kept
+	civ.treasury += taxes
+	civ.last_tax_income += taxes
+	# Poor relief and food security.
+	if s.last_food_ratio < 0.99:
+		s.unrest = clampf(s.unrest + (0.99 - s.last_food_ratio) * 0.12, 0.0, 1.0)
+	civ.avg_satisfaction += s.satisfaction
+	civ.food_security += clampf(s.last_food_ratio, 0.0, 1.0)
+	s.last_production["_value"] = s.production_value
+
+
+static func _settle_government_costs(world: WorldState, civ: CivilizationState, settlement_count: int) -> void:
+	var total_pop: float = 0.0
+	for sid: int in civ.settlement_ids:
+		var s: SettlementState = world.settlement(sid)
+		if s != null and s.civ_id == civ.id:
+			total_pop += s.population
+	var admin_cost: float = 0.7 * float(settlement_count) + total_pop * 0.004 + float(settlement_count) * 0.35
+	var army_cost: float = civ.military * 0.034
+	var total_cost: float = admin_cost + army_cost
+	civ.last_expenses = total_cost
+	civ.treasury -= total_cost
+	if civ.treasury < 0.0:
+		var shortfall: float = -civ.treasury
+		civ.treasury = 0.0
+		civ.military = maxf(0.0, civ.military * 0.94)
+		civ.stability = clampf(civ.stability - clampf(shortfall * 0.004, 0.0, 0.03), 0.0, 1.0)
+
+
+static func price_index(world: WorldState) -> float:
+	var total: float = 0.0
+	var base_total: float = 0.0
+	for rid: String in ["grain", "vegetables", "livestock", "timber", "stone", "tools", "clothing"]:
+		total += float(world.prices.get(rid, 1.0))
+		base_total += float(GameData.resources[rid].get("base_price", 1.0))
+	return total / maxf(base_total, 0.001)

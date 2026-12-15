@@ -1,2 +1,183 @@
-# World-Sim
-A world simulation project with core systems for agents, environment, time, and events.
+# WORLDSEED
+
+**A living world that writes its own history.**
+
+WORLDSEED is a 2D civilization simulation built with **Godot 4.8 Stable** and **GDScript**.
+Nothing is scripted: every person, field, price, treaty, and feud comes from a deterministic
+seeded simulation. Watch civilizations rise and fall as an **Observer**, nudge a troubled world
+as a **Steward**, or govern a single realm as its ruler in **Manage** mode.
+
+![WORLDSEED main menu](docs/screenshots/main-menu.png)
+
+## Highlights
+
+- **Real systems, not fake counters.** 20 resources with physical stocks; 30 buildings across
+  production chains; food, clothing, and comfort consumed from real inventories; supply-and-demand
+  prices; trade routes with cargo; taxes, treasuries, upkeep, and settlement wealth.
+- **People with lives.** Population by age cohort, class structure, needs, satisfaction,
+  migration, epidemics, named rulers, governors, and notables with traits, skills, and histories.
+- **Politics that reacts.** 6 governments, 13 laws, legitimacy, stability, factions, reforms,
+  secessions, taxes, and administration capacity.
+- **Diplomacy with reasons.** Relations are explained line by line (borders, trade, culture,
+  rulers, grudges). Gifts, non-aggression pacts, trade agreements, alliances, embargoes, unions,
+  wars, truces, and absorption.
+- **Knowledge grows and spreads.** 37 technologies across 4 eras, research focus, and diffusion
+  through treaties and contact.
+- **A causal chronicle.** Every event states what happened, where, when, who was involved, why
+  it happened (with clickable earlier entries), what happened at once, and what followed.
+- **Ten map layers:** Terrain, Political, Population, Climate, Resources, Economy, Infrastructure,
+  Trade, Culture, and Environment.
+- **Three roles:** Observer, Steward (four world powers with cooldowns), and Manage (rule one realm).
+- **Reliable saves:** six slots plus autosave, atomic writes, automatic backup recovery,
+  exact-precision binary world copy, version rejection, and deterministic continuation.
+- **Accessibility:** high contrast, colorblind-safe realm palette, reduced motion, and text scaling.
+- **Data-driven content:** resources, buildings, technologies, governments, laws, cultures,
+  leader traits, disasters, and epidemic settings live in readable JSON under `data/`.
+
+| New World | Chronicle |
+| --- | --- |
+| ![New World dialog](docs/screenshots/new-world.png) | ![Chronicle](docs/screenshots/chronicle.png) |
+
+| Realm inspector (Manage) | World Atlas |
+| --- | --- |
+| ![Realm inspector](docs/screenshots/realm-inspector.png) | ![World Atlas](docs/screenshots/world-atlas.png) |
+
+| Settlement management | Settings |
+| --- | --- |
+| ![Settlement management](docs/screenshots/settlement-actions.png) | ![Settings](docs/screenshots/settings.png) |
+
+## Quick start
+
+### Play in a browser (web export)
+
+```bash
+# 1. Export the web build (needs Godot 4.8 with export templates)
+godot --headless --path . --export-release "Web" build/web/index.html
+
+# 2. Serve it locally on http://localhost:3000
+python3 dev_server.py --port 3000 --dir build/web
+```
+
+Open `http://localhost:3000/` in a modern browser. The export uses Godot's no-threads web
+template, so no special cross-origin isolation setup is required (the dev server sends the headers
+anyway).
+
+### Run from source
+
+Open the folder in **Godot 4.8** and press **F5**, or run:
+
+```bash
+godot --path . --editor   # then press F5
+```
+
+The main scene is `res://scenes/main/Main.tscn`.
+
+### Controls
+
+| Input | Action |
+| --- | --- |
+| Click settlement marker / district | Inspect that settlement or district |
+| Drag / mouse wheel | Pan / zoom the map |
+| `Space` | Pause or resume time |
+| `0`, `1`, `2`, `3` | Pause, slow, normal, fast speed |
+| `F` | Fit the map to the screen |
+| `T` | Open the chronicle |
+| `Esc` | Close a window, return to the world overview, or open the pause menu |
+| Top bar | Pause/speeds, + Month, + Year, Powers, Atlas, Save, Settings, Help, Menu |
+| Left rail | Switch between the ten map layers |
+
+Full instructions are in the [User Guide](docs/USER_GUIDE.md) and inside the game's **How to Play**
+window.
+
+## Testing
+
+The repository ships two headless Godot test entry points:
+
+```bash
+# 392 data, simulation, causality, economy, diplomacy, war, save/load checks
+godot --headless --path . --script res://tests/run_tests.gd
+
+# Boots the real Main scene, opens every dialog, switches roles, steps time, saves and loads
+godot --headless --path . --script res://tests/ui_smoke.gd
+```
+
+Current result on Godot 4.8 Stable (Linux): **392 passed, 0 failed**, UI smoke exits with **0
+errors**. The suite covers:
+
+- data pack integrity and cross-references;
+- world generation validity (4 seeds: sizes, neighbours, biomes, deposits, capitals, rulers);
+- determinism of generation and of simulation over 5 years;
+- multi-seed long-run invariants and the event causal contract;
+- production, real inventories, and supply/demand price response;
+- drought → empty granaries → lower food coverage and satisfaction → migration;
+- technology research, prerequisites, discovery events, and knowledge diffusion;
+- laws, cooldowns, tax clamping, reforms, costs, and cooldowns;
+- gifts, cooldowns, treaties, refusals, embargoes, and invalid kinds;
+- war declaration, battles, invariants during war, negotiated peace and truces;
+- building, infrastructure upgrade, and founding a new settlement;
+- save/load round-trip equality, backup recovery, corruption/newer-version/truncated rejection,
+  settings persistence, and deterministic continuation after loading.
+
+`tests/balance_probe.gd` and `tests/perf_probe.gd` are developer diagnostics for long campaigns
+and performance profiling; they are not part of CI. `tests/smoke_check.gd` is a small early
+generation/simulation probe.
+
+GitHub Actions runs both test entry points and validates every JSON data pack on push and pull
+request (`.github/workflows/ci.yml`).
+
+## Project layout
+
+```
+data/                  Data packs (resources, buildings, technologies, governments, laws,
+                       cultures, leaders, disasters/epidemics)
+assets/                Fonts (OFL) and icon
+scenes/main/Main.tscn  Entry scene
+scripts/
+  core/                GameData loader/validator, RNG streams
+  world/               State models and WorldGen (deterministic generation)
+  history/             Chronicle (event records, causal links, compaction) and Explain
+  civilizations/       Notable person factory
+  simulation/          Simulation orchestrator + development, economy, population,
+                       environment, technology, politics, diplomacy, conflict,
+                       construction, civilization AI, effects
+  saving/              SaveManager (atomic JSON + exact binary blob, slots, settings)
+  map/                 WorldMap custom-drawn hex map with ten layers
+  ui/                  App shell, HUD, inspector, overlays, theme, kit, charts
+tests/                 Headless test suite, UI smoke test, developer probes
+docs/                  Design, technical, inspiration, decisions, playtesting, roadmap, guide
+dev_server.py          Local static server for the web export (port 3000)
+export_presets.cfg     Web (no-threads) export preset
+```
+
+## Documentation
+
+- [User Guide](docs/USER_GUIDE.md) — how to play, read, and govern a world.
+- [Game Design](docs/GAME_DESIGN.md) — pillars, roles, systems, content, balance, UI, limits.
+- [Technical Design](docs/TECHNICAL_DESIGN.md) — architecture, tick order, determinism, saves,
+  event model, rendering, testing, and builds.
+- [Game Inspiration](docs/GAME_INSPIRATION.md) — WorldBox and the eleven reference repositories,
+  and what WORLDSEED borrowed (and did not).
+- [Decisions](docs/DECISIONS.md) — architecture decision records and balance changes.
+- [Playtesting](docs/PLAYTESTING.md) — automated results, browser verification notes, findings,
+  balance probes, and a manual checklist.
+- [Roadmap](docs/ROADMAP.md) — near- and long-term plans.
+- [Changelog](CHANGELOG.md) — what is in 0.9.0 and what was fixed along the way.
+
+## Design principles
+
+1. **Nothing is scripted.** Events are generated by systems from state, not by a story timeline.
+2. **Every number is real.** If the UI shows food months, prices, trade, or satisfaction, it is
+   computed from the simulation state and used by it.
+3. **History explains itself.** A player should always be able to ask "why?" and get an answer with
+   evidence, or an honest "no deeper cause was recorded".
+4. **Determinism.** The same seed and the same choices produce the same world. Saves preserve the
+   timeline exactly.
+5. **Data over code.** Content lives in JSON packs with validation at load.
+6. **Calm, readable strategy.** Information density without clutter; dark, warm, legible visual
+   language with accessibility options.
+
+## License
+
+Code and documentation are released under the [MIT License](LICENSE). Bundled fonts are under the
+SIL Open Font License 1.1 (`assets/fonts/OFL-*.txt`). Built with the
+[Godot Engine](https://godotengine.org) (MIT).

@@ -1,0 +1,426 @@
+class_name WorldState
+extends RefCounted
+## The complete simulation state. Contains no visual nodes, so it runs just as
+## well headless as it does behind the map.
+
+const SAVE_VERSION: int = 1
+const SIM_VERSION: int = 1
+const DEFAULT_SETTINGS: Dictionary = {
+	"width": 40, "height": 25, "land_fraction": 0.44, "civ_count": 6,
+	"size": "standard", "mode": "steward", "player_civ_id": -1, "volatility": 1.0
+}
+
+var save_version: int = SAVE_VERSION
+var sim_version: int = SIM_VERSION
+var seed_value: int = 1
+var world_name: String = "Eldoria"
+var width: int = 40
+var height: int = 25
+var settings: Dictionary = {}
+var regions: Array[RegionState] = []
+var settlements: Array[SettlementState] = []
+var civs: Array[CivilizationState] = []
+var trade_routes: Array[TradeRouteState] = []
+var wars: Array[WarState] = []
+var events: Array[Dictionary] = []
+var year: int = 1
+var month: int = 0
+var tick_count: int = 0
+var next_settlement_id: int = 0
+var next_route_id: int = 1
+var next_war_id: int = 1
+var next_notable_id: int = 1
+var prices: Dictionary = {}
+var market_supply: Dictionary = {}
+var market_demand: Dictionary = {}
+var world_history: Array[Dictionary] = []
+var era_index: int = 0
+var era_name: String = "Age of First Hearths"
+var power_cooldowns: Dictionary = {}
+var first_buildings: Dictionary = {}
+var rng_states: Dictionary = {}
+var _rngs: Dictionary = {}
+var _trade_partners: Dictionary = {}
+var _trade_partners_sig: String = ""
+var _reach_cache: Dictionary = {}
+
+const MONTH_NAMES: Array[String] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+const SEASON_NAMES: Array[String] = ["Winter", "Winter", "Spring", "Spring", "Spring", "Summer", "Summer", "Summer", "Autumn", "Autumn", "Autumn", "Winter"]
+
+
+func rng(stream_name: String) -> RandomNumberGenerator:
+	if _rngs.has(stream_name):
+		return _rngs[stream_name]
+	var r: RandomNumberGenerator = RandomNumberGenerator.new()
+	if rng_states.has(stream_name):
+		r.state = int(str(rng_states[stream_name]))
+	else:
+		r.seed = RngStreams.seed_for(seed_value, stream_name)
+	_rngs[stream_name] = r
+	return r
+
+
+func capture_rng_states() -> void:
+	for name: String in _rngs:
+		var r: RandomNumberGenerator = _rngs[name]
+		rng_states[name] = str(r.state)
+
+
+func region(rid: int) -> RegionState:
+	if rid < 0 or rid >= regions.size():
+		return null
+	return regions[rid]
+
+
+func region_at(x: int, y: int) -> RegionState:
+	if x < 0 or y < 0 or x >= width or y >= height:
+		return null
+	return regions[y * width + x]
+
+
+func settlement(sid: int) -> SettlementState:
+	for s: SettlementState in settlements:
+		if s.id == sid:
+			return s
+	return null
+
+
+func civ(cid: int) -> CivilizationState:
+	if cid < 0 or cid >= civs.size():
+		return null
+	return civs[cid]
+
+
+func alive_civs() -> Array[CivilizationState]:
+	var out: Array[CivilizationState] = []
+	for c: CivilizationState in civs:
+		if c.alive:
+			out.append(c)
+	return out
+
+
+func civ_settlements(cid: int) -> Array[SettlementState]:
+	var out: Array[SettlementState] = []
+	for s: SettlementState in settlements:
+		if s.civ_id == cid:
+			out.append(s)
+	return out
+
+
+func region_count(cid: int) -> int:
+	var n: int = 0
+	for r: RegionState in regions:
+		if r.owner == cid:
+			n += 1
+	return n
+
+
+func land_neighbors(rid: int) -> Array[int]:
+	var out: Array[int] = []
+	var r: RegionState = region(rid)
+	if r == null:
+		return out
+	for nid: int in r.neighbors:
+		var n: RegionState = region(nid)
+		if n != null and n.land:
+			out.append(nid)
+	return out
+
+
+func is_coastal(rid: int) -> bool:
+	var r: RegionState = region(rid)
+	if r == null or not r.land:
+		return false
+	for nid: int in r.neighbors:
+		var n: RegionState = region(nid)
+		if n != null and not n.land and not n.lake:
+			return true
+	return false
+
+
+func is_lake_adjacent(rid: int) -> bool:
+	var r: RegionState = region(rid)
+	if r == null:
+		return false
+	for nid: int in r.neighbors:
+		var n: RegionState = region(nid)
+		if n != null and n.lake:
+			return true
+	return false
+
+
+func hex_distance(a_rid: int, b_rid: int) -> float:
+	var a: RegionState = region(a_rid)
+	var b: RegionState = region(b_rid)
+	if a == null or b == null:
+		return 9999.0
+	var ax: float = float(a.x) + 0.5 * float(a.y & 1)
+	var bx: float = float(b.x) + 0.5 * float(b.y & 1)
+	var dx: float = ax - bx
+	var dy: float = (float(a.y) - float(b.y)) * 0.8660254
+	return sqrt(dx * dx + dy * dy)
+
+
+func land_distance(from_rid: int, to_rid: int, max_depth: int = 99) -> int:
+	if from_rid == to_rid:
+		return 0
+	var a: RegionState = region(from_rid)
+	if a == null or not a.land:
+		return -1
+	var seen: Dictionary = {from_rid: true}
+	var frontier: Array[int] = [from_rid]
+	var depth: int = 0
+	while not frontier.is_empty() and depth < max_depth:
+		depth += 1
+		var next: Array[int] = []
+		for rid: int in frontier:
+			for nid: int in land_neighbors(rid):
+				if nid == to_rid:
+					return depth
+				if not seen.has(nid):
+					seen[nid] = true
+					next.append(nid)
+		frontier = next
+	return -1
+
+
+func war_between(a: int, b: int) -> WarState:
+	for w: WarState in wars:
+		if not w.active:
+			continue
+		if (w.attacker == a and w.defender == b) or (w.attacker == b and w.defender == a):
+			return w
+	return null
+
+
+func at_war(a: int, b: int) -> bool:
+	return war_between(a, b) != null
+
+
+func active_wars() -> Array[WarState]:
+	var out: Array[WarState] = []
+	for w: WarState in wars:
+		if w.active:
+			out.append(w)
+	return out
+
+
+func border_contact(a: int, b: int) -> bool:
+	for r: RegionState in regions:
+		if r.owner != a:
+			continue
+		for nid: int in r.neighbors:
+			var n: RegionState = region(nid)
+			if n != null and n.owner == b:
+				return true
+	return false
+
+
+func shared_border_regions(a: int, b: int) -> Array[int]:
+	var out: Array[int] = []
+	for r: RegionState in regions:
+		if r.owner != a:
+			continue
+		for nid: int in r.neighbors:
+			var n: RegionState = region(nid)
+			if n != null and n.owner == b:
+				out.append(r.id)
+				break
+	return out
+
+
+func date_string() -> String:
+	return "%s %d, Year %d" % [MONTH_NAMES[clampi(month, 0, 11)], day_anchor(), year]
+
+
+func day_anchor() -> int:
+	# A readable mid-month date for chronicle entries.
+	return 15
+
+
+func short_date() -> String:
+	return "%s %d" % [MONTH_NAMES[clampi(month, 0, 11)].substr(0, 3), year]
+
+
+func season_name() -> String:
+	return SEASON_NAMES[clampi(month, 0, 11)]
+
+
+func set_region_owner(rid: int, new_owner: int, record: bool = true) -> void:
+	var r: RegionState = region(rid)
+	if r == null or r.owner == new_owner:
+		return
+	r.owner = new_owner
+	if record:
+		r.owner_history.append({"year": year, "civ": new_owner})
+		if r.owner_history.size() > 24:
+			r.owner_history.pop_front()
+
+
+func rebuild_civ_settlement_lists() -> void:
+	for c: CivilizationState in civs:
+		c.settlement_ids.clear()
+	for s: SettlementState in settlements:
+		var c: CivilizationState = civ(s.civ_id)
+		if c != null:
+			c.settlement_ids.append(s.id)
+
+
+func to_dict() -> Dictionary:
+	capture_rng_states()
+	var region_list: Array = []
+	for r: RegionState in regions:
+		region_list.append(r.to_dict())
+	var settlement_list: Array = []
+	for s: SettlementState in settlements:
+		settlement_list.append(s.to_dict())
+	var civ_list: Array = []
+	for c: CivilizationState in civs:
+		civ_list.append(c.to_dict())
+	var route_list: Array = []
+	for rt: TradeRouteState in trade_routes:
+		route_list.append(rt.to_dict())
+	var war_list: Array = []
+	for w: WarState in wars:
+		war_list.append(w.to_dict())
+	return {
+		"save_version": save_version, "sim_version": sim_version, "seed_value": seed_value,
+		"world_name": world_name, "width": width, "height": height,
+		"settings": settings.duplicate(true), "regions": region_list,
+		"settlements": settlement_list, "civs": civ_list, "trade_routes": route_list,
+		"wars": war_list, "events": events.duplicate(true), "year": year, "month": month,
+		"tick_count": tick_count, "next_settlement_id": next_settlement_id,
+		"next_route_id": next_route_id, "next_war_id": next_war_id,
+		"next_notable_id": next_notable_id, "prices": prices.duplicate(true),
+		"market_supply": market_supply.duplicate(true),
+		"market_demand": market_demand.duplicate(true),
+		"world_history": world_history.duplicate(true), "era_index": era_index,
+		"era_name": era_name, "power_cooldowns": power_cooldowns.duplicate(true),
+		"first_buildings": first_buildings.duplicate(true),
+		"rng_states": rng_states.duplicate(true)
+	}
+
+
+static func from_dict(d: Dictionary) -> WorldState:
+	var w: WorldState = WorldState.new()
+	w.save_version = int(d.get("save_version", SAVE_VERSION))
+	w.sim_version = int(d.get("sim_version", SIM_VERSION))
+	w.seed_value = int(d.get("seed_value", 1))
+	w.world_name = str(d.get("world_name", "World"))
+	w.width = int(d.get("width", 40))
+	w.height = int(d.get("height", 25))
+	w.settings = {}
+	var raw_settings: Variant = d.get("settings", {})
+	if typeof(raw_settings) == TYPE_DICTIONARY:
+		for k: Variant in raw_settings:
+			var v: Variant = raw_settings[k]
+			if typeof(v) == TYPE_BOOL:
+				w.settings[str(k)] = v
+			elif typeof(v) == TYPE_STRING:
+				w.settings[str(k)] = str(v)
+			else:
+				w.settings[str(k)] = float(v)
+	w.regions.clear()
+	for rd: Variant in d.get("regions", []):
+		if typeof(rd) == TYPE_DICTIONARY:
+			w.regions.append(RegionState.from_dict(rd))
+	w.settlements.clear()
+	for sd: Variant in d.get("settlements", []):
+		if typeof(sd) == TYPE_DICTIONARY:
+			w.settlements.append(SettlementState.from_dict(sd))
+	w.civs.clear()
+	for cd: Variant in d.get("civs", []):
+		if typeof(cd) == TYPE_DICTIONARY:
+			w.civs.append(CivilizationState.from_dict(cd))
+	w.trade_routes.clear()
+	for rtd: Variant in d.get("trade_routes", []):
+		if typeof(rtd) == TYPE_DICTIONARY:
+			w.trade_routes.append(TradeRouteState.from_dict(rtd))
+	w.wars.clear()
+	for wd: Variant in d.get("wars", []):
+		if typeof(wd) == TYPE_DICTIONARY:
+			w.wars.append(WarState.from_dict(wd))
+	w.events.clear()
+	for ed: Variant in d.get("events", []):
+		if typeof(ed) == TYPE_DICTIONARY:
+			w.events.append(_normalize_event(ed))
+	w.year = int(d.get("year", 1))
+	w.month = int(d.get("month", 0))
+	w.tick_count = int(d.get("tick_count", 0))
+	w.next_settlement_id = int(d.get("next_settlement_id", w.settlements.size()))
+	w.next_route_id = int(d.get("next_route_id", 1))
+	w.next_war_id = int(d.get("next_war_id", 1))
+	w.next_notable_id = int(d.get("next_notable_id", 1))
+	w.prices = _float_dict(d.get("prices", {}))
+	w.market_supply = _float_dict(d.get("market_supply", {}))
+	w.market_demand = _float_dict(d.get("market_demand", {}))
+	w.world_history.clear()
+	for h: Variant in d.get("world_history", []):
+		if typeof(h) == TYPE_DICTIONARY:
+			w.world_history.append(_normalize_history(h))
+	w.era_index = int(d.get("era_index", 0))
+	w.era_name = str(d.get("era_name", "Age of First Hearths"))
+	w.power_cooldowns = _float_dict(d.get("power_cooldowns", {}))
+	w.first_buildings = {}
+	for k: Variant in d.get("first_buildings", {}):
+		w.first_buildings[str(k)] = bool(d["first_buildings"][k])
+	w.rng_states = {}
+	for k: Variant in d.get("rng_states", {}):
+		w.rng_states[str(k)] = str(d["rng_states"][k])
+	w._rngs.clear()
+	return w
+
+
+static func _float_dict(src: Variant) -> Dictionary:
+	var out: Dictionary = {}
+	if typeof(src) != TYPE_DICTIONARY:
+		return out
+	for k: Variant in src:
+		out[str(k)] = float(src[k])
+	return out
+
+
+static func _normalize_event(d: Dictionary) -> Dictionary:
+	var e: Dictionary = {}
+	e["id"] = int(d.get("id", 0))
+	e["year"] = int(d.get("year", 1))
+	e["month"] = int(d.get("month", 0))
+	e["type"] = str(d.get("type", "misc"))
+	e["title"] = str(d.get("title", ""))
+	e["text"] = str(d.get("text", ""))
+	e["importance"] = int(d.get("importance", 1))
+	e["region_id"] = int(d.get("region_id", -1))
+	e["settlement_id"] = int(d.get("settlement_id", -1))
+	e["civ_ids"] = []
+	for cid: Variant in d.get("civ_ids", []):
+		e["civ_ids"].append(int(cid))
+	e["causes"] = []
+	for c: Variant in d.get("causes", []):
+		e["causes"].append(str(c))
+	e["cause_ids"] = []
+	for c: Variant in d.get("cause_ids", []):
+		e["cause_ids"].append(int(c))
+	e["followed_by"] = []
+	for c: Variant in d.get("followed_by", []):
+		e["followed_by"].append(int(c))
+	e["immediate"] = str(d.get("immediate", ""))
+	e["location"] = str(d.get("location", ""))
+	e["icon"] = str(d.get("icon", "dot"))
+	return e
+
+
+static func _normalize_history(h: Dictionary) -> Dictionary:
+	var e: Dictionary = {}
+	for k: Variant in h:
+		var v: Variant = h[k]
+		if typeof(v) == TYPE_BOOL:
+			e[str(k)] = v
+		elif typeof(v) == TYPE_STRING:
+			e[str(k)] = str(v)
+		else:
+			e[str(k)] = float(v)
+	return e
+
+
+func record_event(ev_type: String, title: String, text: String, importance: int = 2, opts: Dictionary = {}) -> int:
+	return Chronicle.add_event(self, ev_type, title, text, importance, opts)

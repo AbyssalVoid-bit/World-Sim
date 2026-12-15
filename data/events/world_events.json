@@ -1,0 +1,17 @@
+{
+  "disasters": {
+    "drought": {"name": "Drought", "plural": "Droughts", "description": "Weeks without rain leave wells low and fields brittle.", "min_duration": 6, "max_duration": 24, "min_severity": 0.35, "max_severity": 0.9, "biomes": ["grassland", "savanna", "mediterranean", "desert", "temperate_forest", "tropical_rainforest", "wetland"], "base_chance": 0.012},
+    "flood": {"name": "Flood", "plural": "Floods", "description": "Rivers break their banks and spread silt through streets and fields.", "min_duration": 1, "max_duration": 3, "min_severity": 0.3, "max_severity": 0.8, "biomes": ["wetland", "grassland", "temperate_forest", "tropical_rainforest", "savanna"], "base_chance": 0.008},
+    "storm": {"name": "Great Storm", "plural": "Great Storms", "description": "Coastal gales tear roofs from houses and scatter fishing boats.", "min_duration": 1, "max_duration": 2, "min_severity": 0.3, "max_severity": 0.85, "biomes": [], "base_chance": 0.01},
+    "wildfire": {"name": "Wildfire", "plural": "Wildfires", "description": "Dry woods catch and burn for days, leaving black scars.", "min_duration": 1, "max_duration": 1, "min_severity": 0.4, "max_severity": 0.9, "biomes": ["temperate_forest", "taiga", "tropical_rainforest", "savanna", "mediterranean"], "base_chance": 0.006},
+    "earthquake": {"name": "Earthquake", "plural": "Earthquakes", "description": "The ground shudders, cracking walls and toppling chimneys.", "min_duration": 1, "max_duration": 1, "min_severity": 0.3, "max_severity": 0.8, "biomes": ["mountains"], "base_chance": 0.002}
+  },
+  "epidemic": {
+    "name": "Epidemic",
+    "description": "Crowded, unsanitary streets let fever spread from house to house.",
+    "min_duration": 4,
+    "max_duration": 12,
+    "base_chance": 0.0012,
+    "crowding_threshold": 260
+  }
+}

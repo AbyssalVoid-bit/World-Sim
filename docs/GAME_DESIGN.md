@@ -1,0 +1,254 @@
+# WORLDSEED — Game Design
+
+## 1. Vision and pillars
+
+WORLDSEED is a single-player, real-time-with-pause world simulation in the spirit of classic
+god-sandbox games, built around one question: **what would a world look like if it actually kept
+track of why things happened?**
+
+Design pillars:
+
+1. **Emergence over scripting.** No victory conditions, no scripted ages, no fixed story beats.
+   Every realm, war, discovery, and migration is produced by the simulation from initial
+   conditions and player interventions.
+2. **Material realism.** Food is grown, stored, eaten, and spoiled. Buildings need real timber,
+   stone, tools, and gold. Trade carries real cargo between real settlements. Taxes come from
+   production and commerce, and treasuries pay for armies and administration. Prices respond to
+   supply, demand, and stock coverage.
+3. **People and institutions.** People are counted in cohorts and classes, have needs, move when
+   life is better elsewhere, and follow named rulers and notables whose traits and skills influence
+   decisions. Governments, laws, legitimacy, and factions shape what a realm can do.
+4. **Explainable history.** Every event answer the questions *what, where, when, who, why, and
+   what next*. Causes are stored as text and as links to earlier entries. Later entries link back
+   through `followed_by`. Nothing is left as an unexplained number.
+5. **A calm, legible strategy surface.** A hand-drawn-feeling dark interface, serif display type,
+   one map with ten ways of looking at it, and inspectors that reveal depth on demand.
+
+## 2. Player roles
+
+| Role | Who you are | What you can do | What the AI does |
+| --- | --- | --- | --- |
+| **Observer** | A witness | Read everything; no actions | All realms autonomous |
+| **Steward** | A guardian spirit | Four world powers with cooldowns on valid targets; otherwise read-only | All realms autonomous |
+| **Manage** | Ruler of one realm | Direct buildings, roads, pioneers, taxes, laws, research focus, government reform, and diplomacy for your realm | Your realm is skipped by AI decision loops; other realms stay autonomous |
+
+World powers (Steward): Gentle Rains (land district, 24 months), Bountiful Harvest (settlement,
+48 months), Spark of Insight (realm, 36 months), Aid Caravan (settlement, 18 months). Powers are
+recorded as chronicle events, respect role restrictions, refuse invalid targets, and cool down in
+proportion to their strength. In Manage mode, realm-level actions are available only on your own
+realm's panels; other realms' panels are informational.
+
+There is no "game over". Realms can be eliminated, and your managed realm can be conquered, but
+the world continues and the chronicle remains.
+
+## 3. World
+
+- **Map:** odd-r offset hex grid, 40×25 districts by default (Small 32×20, Large 50×30).
+  Land share 32%–58%, world volatility 0.5×–1.5×, and 2–9 starting realms.
+- **Generation (seeded):** value-noise elevation shaped into continents, sculpting for coasts and
+  mountains, lakes and rivers carved downhill, climate classification (temperature by latitude,
+  elevation, and noise; rainfall by latitude, moisture noise, rain shadows, and coastal boosts),
+  biome assignment with fertility and forest cover, resource deposits (stone, clay, iron ore,
+  copper ore, coal) and water, and starting-site scoring for realms by fertility, water, river,
+  coast, and elevation. Every realm starts with one settlement, a ruler, a culture, a government,
+  a legal code, a capital building set (houses, cropland, market garden, pasture, lumber camp,
+  market, council hall, well), and stores.
+- **Cultures (8):** each has naming style, values, and starting dispositions that colour names,
+  rulers, and AI personality.
+- **Governments (6):** monarchy, republic, city-state, theocracy, oligarchy, and a tribal
+  confederation-style order, each with succession rules, legitimacy/stability/tax/admin modifiers,
+  and AI weights.
+- **Laws (13):** toggleable policies (for example open borders, land reform, public schooling,
+  grain dole, and others) with requirements, costs, and effects on classes, economy, research,
+  stability, and diplomacy.
+
+## 4. Simulation systems
+
+The detailed monthly, quarterly, and annual order is in `TECHNICAL_DESIGN.md`. This section
+describes what each system means to the player.
+
+### 4.1 Environment and climate
+
+Regions have soil health, forest cover, fertility, water, pollution, elevation, temperature, and
+rainfall. Seasons modulate growing conditions. Soil health changes with farming and fallow
+recovery; forest changes with logging and growth; pollution accumulates with industry and
+population and decays over time. Climate cycles and anomalies (drought, flood, storm, and others)
+affect productivity, infrastructure, and health. Five disasters can strike regions and settlements;
+epidemics spread and fade using data-driven parameters. Volatility scales these shocks.
+
+### 4.2 Population, needs, and migration
+
+Settlements track population in children, adults, and elders, split into seven social classes
+(farmers, laborers, artisans, merchants, scholars, officials, landowners). Every month needs are
+updated: food, clothing, comfort, employment, prosperity, and more; class satisfaction responds
+differently to each need. Satisfaction drives natural growth, health, and unrest. When food
+coverage or satisfaction falls too low, people migrate to more attractive connected settlements
+(same-realm land or sea corridors, or foreign realms under open-border conditions). The dead are
+recorded; epidemics and hunger kill. Housing caps from buildings set crowding penalties.
+
+### 4.3 Economy
+
+- **Resources (20):** food (grain, vegetables, fish, meat, livestock, and preserved/other foods),
+  raw materials (timber, stone, clay, iron ore, copper ore, coal, tools, building materials),
+  manufactured goods (metal goods, clothing, pottery, luxury goods, and similar), and abstract
+  services. Each has a base price, category, and spoilage properties.
+- **Buildings (30):** each has a category, levels (up to 3), level scaling, costs in gold and goods,
+  workers, terrain requirements, optional technology requirements, inputs/outputs (recipes), and
+  effects (housing, storage, health, water, education, research, commerce, order, legitimacy,
+  admin, plague resistance). Starting buildings are cheap; advanced ones require materials and
+  technologies. Public works include wells, waterworks, schools, libraries, hospices, markets,
+  roads (infrastructure), council halls, and more.
+- **Production:** each month every building with staff produces outputs from inputs, scaled by
+  its level, staffing, weather and fertility (for farming, herding, forestry, fishing), technology
+  and law modifiers, and season. Real stocks are added to the settlement inventory.
+- **Consumption and spoilage:** people eat from local stocks (or imported supplies); clothing and
+  comfort goods are consumed. Durable goods spoil very slowly; food spoils at a modest base rate
+  plus overflow above storage capacity.
+- **Trade:** settlements have target stocks for each good and trade surpluses and deficits with
+  reachable partners — first within their own realm along connected land or coastal lanes, then
+  with other realms holding a trade agreement or open borders, up to land range improved by trade
+  capacity. Trades move real goods and gold between settlements; grouped flows become visible
+  **trade routes** with cargo, volume, and value. Embargoes and wars block exchange.
+- **Prices:** twenty global markets track monthly supply and demand flows plus stock coverage.
+  Prices adjust gradually toward a target that reflects demand/supply ratio and stock coverage,
+  and gently revert toward base value; a floor and ceiling keep prices bounded.
+- **Finance:** settlements earn income from production and trade, pay taxes to their realm, and
+  keep wealth. Realm treasuries collect taxes (tax rate × economic activity, modified by laws,
+  government, and administrative efficiency), pay building upkeep and administration costs scaled
+  by settlement count, and fund construction, gifts, pioneers, and reform. AI realms budget with
+  the same rules.
+
+### 4.4 Technology
+
+- **37 technologies across 4 eras**, each with a cost, era, category, prerequisites, unlocks
+  (buildings or laws), and effects (farm output, research rate, commerce, military, health,
+  stability, admin, trade, building discounts, and more).
+- Realms generate research points from population, education services, and modifiers. A research
+  focus is chosen by AI weighting or set by a managing player; points accumulate until a
+  technology completes.
+- Completed technologies unlock content and are recorded as events with causes. Knowledge also
+  diffuses: realms in contact (treaties, cultural proximity) can learn technologies others already
+  hold. World eras advance when enough realms hold era-defining knowledge.
+
+### 4.5 Politics and society
+
+- Each realm has a ruler, government, stability, legitimacy, admin capacity, prestige, treasury,
+  military, war exhaustion, classes, class satisfaction, factions (power, loyalty, interest),
+  unrest, laws, law cooldowns, reform cooldown, and decision log.
+- Faction power derives from class shares, influence weights, and government/law bonuses; faction
+  loyalty follows class satisfaction. Low food security, high taxes, war exhaustion, and class
+  grievances push unrest; unrest and low stability can trigger crises, riots, reforms,
+  secessions, or a change of government.
+- Managing players can change taxes (5%–40%), toggle available laws (subject to prerequisites and
+  a cooldown), and reform the government (30 gold, stability ≥ 0.28, no active cooldown). Reform
+  lowers legitimacy and stability slightly, can change the ruler under non-hereditary systems,
+  and starts a long cooldown.
+- Rulers and notables age, gain history entries, and die; succession rules differ by government.
+  Governors provide admin efficiency; officials and scholars contribute to services.
+
+### 4.6 Diplomacy
+
+- Each pair of realms has mutual relations and an explicit list of **reasons** (borders, distance,
+  trade value, treaties, culture, ruler traits, gifts, past wars, truces, and more).
+- Actions: send a gift (20 gold, cooldown), propose non-aggression pact, trade agreement (needs
+  reachability), or alliance (needs high trust; softened by shared enemies); impose or lift an
+  embargo; propose a union when one realm is much weaker and trust is high; declare war; sue for
+  peace. AI realms use the same actions quarterly based on personality, needs, and relations.
+- Treaties are stored by both sides. Breaking a treaty or embargo harms relations and goodwill.
+
+### 4.7 War and peace
+
+- War declaration requires a living attacker, no existing war, no active truce, and sufficient
+  military. Declaring tears up treaties and records a war event with its causes (relations,
+  border friction, ambition, old grudges).
+- Each month battles are resolved from military strength, quality, morale, exhaustion, luck, and
+  ruler martial skill. Results shift war score, casualties, exhaustion, and turning points.
+  Logistics, occupation, and exhaustion shape outcomes; regions can be seized and settlements
+  occupied or transferred. A realm whose settlements are all lost is eliminated and its remaining
+  regions are released.
+- Peace can be negotiated by AI or by the player (suing for peace), or forced by exhaustion. Peace
+  records a truce year and a linked event.
+
+### 4.8 History and causality
+
+Every recorded event contains: unique sequential `id`, `year`, `month`, `type` (settlement, civ,
+tech, environment, disaster, diplomacy, war, politics, economy, culture, migration, misc),
+`title`, `text`, `importance` (1–3), `location`, `region_id`, `settlement_id`, `civ_ids`,
+`causes` (text list), `cause_ids` (earlier event ids), `immediate`, `followed_by` (later event
+ids), and `icon`. Adding an event automatically appends its id to each referenced parent's
+`followed_by`, so causal chains are bidirectional. When the archive grows beyond 9,000 entries,
+the oldest quarter of routine (importance 1) entries is condensed and all remaining ids and links
+are remapped while preserving chains. The UI explains missing links honestly.
+
+### 4.9 World powers
+
+Steward powers modify state directly with bounds: Gentle Rains ends drought and restores soil/water;
+Harvest adds real food stocks to a settlement; Inspiration adds research points to the realm's
+current focus; Aid adds food, clothing, tools, and building materials. Each use validates role,
+target type, and cooldown, records a linked event, and starts its cooldown. Powers are refused in
+Observer and Manage worlds.
+
+## 5. Map layers and interface
+
+- **Layers:** Terrain, Political, Population, Climate, Resources, Economy, Infrastructure, Trade,
+  Culture, Environment. Each has its own colour logic, overlays, markers, and tooltip text.
+  The Political layer tints owned districts by realm colour, draws realm borders, and labels
+  settlements; the Trade layer draws active route arcs weighted by value.
+- **Top bar:** identity and date, time controls, and modal shortcuts.
+- **Left rail:** layer selector and fit-map button; control hints.
+- **Inspector:** world, district, settlement, realm, notable, war, and route panels, with
+  charts, lists, and role-appropriate action controls.
+- **Ticker:** latest important event and a Timeline shortcut.
+- **Overlays:** title screen over a live generated showcase world; New World dialog with a real
+  preview; Save/Load; Settings; How to Play; Powers; Chronicle; World Atlas; pause menu.
+- **Theme:** deep blue-slate surfaces, warm gold accent, Cormorant Garamond display type, Manrope
+  body type, realm colour palette (plus a colorblind-safe alternative), high-contrast option,
+  text scaling, and reduced motion. No audio is included in 0.9.0.
+
+## 6. Content summary (0.9.0)
+
+| Content | Count |
+| --- | --- |
+| Resources | 20 (4 categories) |
+| Buildings | 30 (6 categories, up to 3 levels each) |
+| Technologies | 37 across 4 eras |
+| Governments | 6 |
+| Laws | 13 |
+| Social classes | 7 |
+| Cultures | 8 |
+| Leader traits | 12 (with 47 given names, 20 epithets, 8 backgrounds) |
+| Disasters | 5 plus configurable epidemics |
+| Map layers | 10 |
+| World powers | 4 |
+| Save slots | 6 + autosave |
+
+## 7. Balance intent
+
+- **Early game:** every realm can feed itself; food coverage near 100% with several months stored
+  once farms mature. Early buildings cost mostly gold plus small amounts of timber and stone so
+  settlements can bootstrap.
+- **Expansion:** founding costs 58 gold plus timber, tools, grain, and vegetables from the origin
+  settlement; sites must be within three land steps and not crowd neighbours. AI weighs food,
+  housing, materials, and growth when choosing buildings.
+- **Trade and diplomacy:** relations start neutral with a courtesy baseline; friction comes from
+  borders and distance; trade pacts need around 14 trust once routes can physically reach, then
+  trade and gifts build toward non-aggression (≈36), alliance (≈60), and union (≈82). AI gifts are
+  quiet and only happen when relations are cool and no trade pact exists, to avoid event spam.
+- **War:** AI war declarations require a meaningful score advantage, are gated by truces and
+  war cooldowns, and have a modest monthly chance once conditions are met (roughly 2%–22%).
+  War score is driven by ruler traits, relative strength, exhaustion, and luck; peace follows
+  exhaustion or negotiated settlement.
+- **Volatility:** scales shock frequency and severity without changing core economic rules.
+
+Balance is checked with `tests/balance_probe.gd` and the headless test suite; see
+`docs/PLAYTESTING.md` for measured outcomes and known rough edges.
+
+## 8. Out of scope for 0.9.0
+
+- Religion as a separate system (cultures and governments carry some cultural flavour, but there
+  is no independent faith simulation).
+- Navies and naval warfare (sea lanes affect trade and migration only).
+- Multiple planets or maps in one world, mod browser, multiplayer, cloud saves, localisation, and
+  audio.
+- Tactical unit control: war is resolved by monthly campaign/battle abstraction, not unit
+  micromanagement.

@@ -1,0 +1,277 @@
+class_name CivilizationState
+extends RefCounted
+## A political community with its own government, ruler, economy, technology,
+## culture, factions and diplomatic ties.
+
+var id: int = 0
+var name: String = ""
+var adjective: String = ""
+var color_hex: String = "#C9A45C"
+var culture_id: String = ""
+var culture_name: String = ""
+var culture_traditions: Array[String] = []
+var culture_architecture: String = ""
+var language_family: String = ""
+var culture_influence: float = 10.0
+var government: String = "monarchy"
+var alive: bool = true
+var capital_id: int = -1
+var founded_year: int = 1
+var settlement_ids: Array[int] = []
+var treasury: float = 180.0
+var tax_rate: float = 0.18
+var stability: float = 0.6
+var legitimacy: float = 0.62
+var admin_capacity: float = 2.0
+var military: float = 16.0
+var war_exhaustion: float = 0.0
+var prestige: float = 5.0
+var avg_satisfaction: float = 0.55
+var ruler: NotablePerson = null
+var notables: Array[NotablePerson] = []
+var techs: Dictionary = {}
+var research: Dictionary = {}
+var research_focus: String = ""
+var laws: Dictionary = {}
+var law_cooldowns: Dictionary = {}
+var modifiers: Dictionary = {}
+var relations: Dictionary = {}
+var relation_reasons: Dictionary = {}
+var goodwill: Dictionary = {}
+var treaties: Dictionary = {}
+var embargoes: Array[int] = []
+var truces: Dictionary = {}
+var classes: Dictionary = {}
+var class_satisfaction: Dictionary = {}
+var factions: Dictionary = {}
+var unrest: float = 0.0
+var crisis_months: int = 0
+var personality: Dictionary = {"expansive": 0.5, "martial": 0.5, "industrious": 0.5, "scholarly": 0.5, "diplomatic": 0.5, "piety": 0.5, "risk": 0.5}
+var history: Array[Dictionary] = []
+var decision_log: Array[String] = []
+var last_decision: String = ""
+var goals: Array[String] = []
+var last_tax_income: float = 0.0
+var last_expenses: float = 0.0
+var food_security: float = 1.0
+var last_building_year: int = -99
+var last_found_year: int = -99
+var reform_cooldown: int = 0
+var war_cooldown: int = 0
+var generated_names: Dictionary = {}
+
+
+func has_tech(tid: String) -> bool:
+	return bool(techs.get(tid, false))
+
+
+func has_law(lid: String) -> bool:
+	return bool(laws.get(lid, false))
+
+
+func government_def() -> Dictionary:
+	return GameData.governments.get(government, {})
+
+
+func ruler_title() -> String:
+	return str(government_def().get("ruler_title", "Ruler"))
+
+
+func color() -> Color:
+	return Color(color_hex)
+
+
+func modifier(key: String, default_value: float = 0.0) -> float:
+	return float(modifiers.get(key, default_value))
+
+
+func treaty_with(other_id: int, kind: String) -> bool:
+	var key: String = str(other_id)
+	if not treaties.has(key):
+		return false
+	return bool(treaties[key].get(kind, false))
+
+
+func relation_with(other_id: int) -> float:
+	return float(relations.get(str(other_id), 0.0))
+
+
+func add_history(entry: Dictionary) -> void:
+	history.append(entry)
+	if history.size() > 400:
+		# Keep every year early on, then thin oldest half gently.
+		var kept: Array[Dictionary] = []
+		for i: int in range(history.size()):
+			if i % 2 == 0 or i >= history.size() - 120:
+				kept.append(history[i])
+		history = kept
+
+
+func log_decision(text: String, year: int) -> void:
+	last_decision = text
+	decision_log.append("Year %d — %s" % [year, text])
+	if decision_log.size() > 8:
+		decision_log.pop_front()
+
+
+func to_dict() -> Dictionary:
+	var notable_list: Array = []
+	for n: NotablePerson in notables:
+		notable_list.append(n.to_dict())
+	return {
+		"id": id, "name": name, "adjective": adjective, "color_hex": color_hex,
+		"culture_id": culture_id, "culture_name": culture_name,
+		"culture_traditions": culture_traditions.duplicate(),
+		"culture_architecture": culture_architecture, "language_family": language_family,
+		"culture_influence": culture_influence, "government": government, "alive": alive,
+		"capital_id": capital_id, "founded_year": founded_year,
+		"settlement_ids": settlement_ids.duplicate(), "treasury": treasury,
+		"tax_rate": tax_rate, "stability": stability, "legitimacy": legitimacy,
+		"admin_capacity": admin_capacity, "military": military,
+		"war_exhaustion": war_exhaustion, "prestige": prestige,
+		"avg_satisfaction": avg_satisfaction,
+		"ruler": ruler.to_dict() if ruler != null else null, "notables": notable_list,
+		"techs": techs.duplicate(true), "research": research.duplicate(true),
+		"research_focus": research_focus, "laws": laws.duplicate(true),
+		"law_cooldowns": law_cooldowns.duplicate(true), "modifiers": modifiers.duplicate(true),
+		"relations": relations.duplicate(true), "relation_reasons": relation_reasons.duplicate(true),
+		"goodwill": goodwill.duplicate(true),
+		"treaties": treaties.duplicate(true), "embargoes": embargoes.duplicate(),
+		"truces": truces.duplicate(true), "classes": classes.duplicate(true),
+		"class_satisfaction": class_satisfaction.duplicate(true),
+		"factions": factions.duplicate(true), "unrest": unrest,
+		"crisis_months": crisis_months, "personality": personality.duplicate(true),
+		"history": history.duplicate(true), "decision_log": decision_log.duplicate(),
+		"last_decision": last_decision, "goals": goals.duplicate(),
+		"last_tax_income": last_tax_income, "last_expenses": last_expenses,
+		"food_security": food_security, "last_building_year": last_building_year,
+		"last_found_year": last_found_year,
+		"reform_cooldown": reform_cooldown, "war_cooldown": war_cooldown,
+		"generated_names": generated_names.duplicate(true)
+	}
+
+
+static func from_dict(d: Dictionary, notable_lookup: Dictionary = {}) -> CivilizationState:
+	var c: CivilizationState = CivilizationState.new()
+	c.id = int(d.get("id", 0))
+	c.name = str(d.get("name", "Unnamed"))
+	c.adjective = str(d.get("adjective", ""))
+	c.color_hex = str(d.get("color_hex", "#C9A45C"))
+	c.culture_id = str(d.get("culture_id", ""))
+	c.culture_name = str(d.get("culture_name", ""))
+	c.culture_traditions.clear()
+	for t: Variant in d.get("culture_traditions", []):
+		c.culture_traditions.append(str(t))
+	c.culture_architecture = str(d.get("culture_architecture", ""))
+	c.language_family = str(d.get("language_family", ""))
+	c.culture_influence = float(d.get("culture_influence", 10.0))
+	c.government = str(d.get("government", "monarchy"))
+	c.alive = bool(d.get("alive", true))
+	c.capital_id = int(d.get("capital_id", -1))
+	c.founded_year = int(d.get("founded_year", 1))
+	c.settlement_ids.clear()
+	for sid: Variant in d.get("settlement_ids", []):
+		c.settlement_ids.append(int(sid))
+	c.treasury = float(d.get("treasury", 0.0))
+	c.tax_rate = float(d.get("tax_rate", 0.18))
+	c.stability = float(d.get("stability", 0.5))
+	c.legitimacy = float(d.get("legitimacy", 0.5))
+	c.admin_capacity = float(d.get("admin_capacity", 2.0))
+	c.military = float(d.get("military", 0.0))
+	c.war_exhaustion = float(d.get("war_exhaustion", 0.0))
+	c.prestige = float(d.get("prestige", 0.0))
+	c.avg_satisfaction = float(d.get("avg_satisfaction", 0.5))
+	if typeof(d.get("ruler")) == TYPE_DICTIONARY:
+		c.ruler = NotablePerson.from_dict(d["ruler"])
+	else:
+		c.ruler = null
+	c.notables.clear()
+	for n: Variant in d.get("notables", []):
+		if typeof(n) == TYPE_DICTIONARY:
+			c.notables.append(NotablePerson.from_dict(n))
+	c.techs = {}
+	for k: Variant in d.get("techs", {}):
+		c.techs[str(k)] = bool(d["techs"][k])
+	c.research = _float_dict(d.get("research", {}))
+	c.research_focus = str(d.get("research_focus", ""))
+	c.laws = {}
+	for k: Variant in d.get("laws", {}):
+		c.laws[str(k)] = bool(d["laws"][k])
+	c.law_cooldowns = _float_dict(d.get("law_cooldowns", {}))
+	c.modifiers = _float_dict(d.get("modifiers", {}))
+	c.relations = _float_dict(d.get("relations", {}))
+	c.goodwill = _float_dict(d.get("goodwill", {}))
+	c.relation_reasons = {}
+	for k: Variant in d.get("relation_reasons", {}):
+		var arr: Array[String] = []
+		for s: Variant in d["relation_reasons"][k]:
+			arr.append(str(s))
+		c.relation_reasons[str(k)] = arr
+	c.treaties = {}
+	for k: Variant in d.get("treaties", {}):
+		var t: Dictionary = {}
+		var src: Dictionary = d["treaties"][k]
+		for kind: Variant in src:
+			t[str(kind)] = bool(src[kind])
+		c.treaties[str(k)] = t
+	c.embargoes.clear()
+	for e: Variant in d.get("embargoes", []):
+		c.embargoes.append(int(e))
+	c.truces = _float_dict(d.get("truces", {}))
+	c.classes = _float_dict(d.get("classes", {}))
+	c.class_satisfaction = _float_dict(d.get("class_satisfaction", {}))
+	c.factions = {}
+	for k: Variant in d.get("factions", {}):
+		var raw_f: Variant = d["factions"][k]
+		if typeof(raw_f) != TYPE_DICTIONARY:
+			continue
+		# Faction entries mix numbers (power, loyalty) with text (interest).
+		c.factions[str(k)] = {
+			"power": float(raw_f.get("power", 0.0)),
+			"loyalty": float(raw_f.get("loyalty", 0.5)),
+			"interest": str(raw_f.get("interest", ""))
+		}
+	c.unrest = float(d.get("unrest", 0.0))
+	c.crisis_months = int(d.get("crisis_months", 0))
+	c.personality = _float_dict(d.get("personality", {}))
+	for key: String in ["expansive", "martial", "industrious", "scholarly", "diplomatic", "piety", "risk"]:
+		if not c.personality.has(key):
+			c.personality[key] = 0.5
+	c.history.clear()
+	for h: Variant in d.get("history", []):
+		if typeof(h) == TYPE_DICTIONARY:
+			var e: Dictionary = {}
+			for hk: Variant in h:
+				var hv: Variant = h[hk]
+				if typeof(hv) == TYPE_STRING:
+					e[str(hk)] = str(hv)
+				else:
+					e[str(hk)] = float(hv)
+			c.history.append(e)
+	c.decision_log.clear()
+	for s: Variant in d.get("decision_log", []):
+		c.decision_log.append(str(s))
+	c.last_decision = str(d.get("last_decision", ""))
+	c.goals.clear()
+	for g: Variant in d.get("goals", []):
+		c.goals.append(str(g))
+	c.last_tax_income = float(d.get("last_tax_income", 0.0))
+	c.last_expenses = float(d.get("last_expenses", 0.0))
+	c.food_security = float(d.get("food_security", 1.0))
+	c.last_building_year = int(d.get("last_building_year", -99))
+	c.last_found_year = int(d.get("last_found_year", -99))
+	c.reform_cooldown = int(d.get("reform_cooldown", 0))
+	c.war_cooldown = int(d.get("war_cooldown", 0))
+	c.generated_names = {}
+	for k: Variant in d.get("generated_names", {}):
+		c.generated_names[str(k)] = str(d["generated_names"][k])
+	return c
+
+
+static func _float_dict(src: Variant) -> Dictionary:
+	var out: Dictionary = {}
+	if typeof(src) != TYPE_DICTIONARY:
+		return out
+	for k: Variant in src:
+		out[str(k)] = float(src[k])
+	return out
