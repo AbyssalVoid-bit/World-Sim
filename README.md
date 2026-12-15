@@ -94,11 +94,11 @@ window.
 The repository ships two headless Godot test entry points:
 
 ```bash
-# 428 data, simulation, causality, economy, diplomacy, war, save/load and 400-year soak checks
-# (the soak runs three seeded 400-year worlds in parallel and takes about 3 minutes)
+# 438 data, simulation, causality, economy, diplomacy, war, save/load and 400-year soak checks
+# (the soak runs three seeded 400-year worlds in parallel and takes about 3.5–4 minutes)
 godot --headless --path . --script res://tests/run_tests.gd
 
-# Quick run without the soak during development
+# Quick run without the soak during development (about 5 seconds)
 godot --headless --path . --script res://tests/run_tests.gd -- --no-soak
 
 # Boots the real Main scene in an isolated test save folder, opens every dialog, switches roles,
@@ -106,7 +106,7 @@ godot --headless --path . --script res://tests/run_tests.gd -- --no-soak
 godot --headless --path . --script res://tests/ui_smoke.gd
 ```
 
-Current result on Godot 4.8 Stable (Linux): **428 passed, 0 failed** (soak included, about 3
+Current result on Godot 4.8 Stable (Linux): **438 passed, 0 failed** (soak included, about 3.5–4
 minutes), UI smoke exits with **0 errors**. The suite covers:
 
 - data pack integrity and cross-references;
@@ -125,12 +125,14 @@ minutes), UI smoke exits with **0 errors**. The suite covers:
 - a deterministic historical soak: three seeded 400-year worlds (small harsh, small gentle, and
   large harsh; four realms each) checked for finite and non-negative stocks, prices, treasuries,
   populations and needs; price bands around base values; population growth from founding bands to
-  cities and metropolises, decline and abandonment, and survival of realms; gradual growth with
-  no teleport booms; technology progress without an early full tree; wars declared and concluded
-  and treaties signed in every half and final century without permanent war or peace; every
-  settlement fed and connected to a working market chain; a growing chronicle with multi-step
-  causal links and reference-safe compaction; and a mid-campaign save that round-trips to the
-  same state and matches the original timeline 20 years after loading.
+  cities and metropolises, decline or abandonment, and survival of realms; gradual growth with
+  no teleport booms; migration events; technology progress without an early full tree; wars
+  declared and concluded and treaties signed in every half and final century without permanent
+  war or peace; every settlement fed and connected to a working market chain (active routes for
+  multi-settlement realms, market access for every settlement, local markets for
+  single-settlement realms); a growing chronicle with multi-step causal links and reference-safe
+  compaction; and a mid-campaign save that round-trips to the same state and matches the original
+  timeline 20 years after loading.
 
 `tests/balance_probe.gd` and `tests/perf_probe.gd` are developer diagnostics for long campaigns
 and performance profiling; `tests/smoke_check.gd` is a small early generation/simulation probe.

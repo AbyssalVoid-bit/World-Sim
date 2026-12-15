@@ -604,6 +604,17 @@ func _test_economy() -> void:
 	_ok(ps > pa * 2.0, "scarcity price exceeds abundance price")
 	# Prices stay inside bounds when flows are extreme.
 	_ok(ps <= base_grain * 4.05 and pa >= base_grain * 0.38, "price bounds hold under extreme flows")
+	# Trade partner cache key includes infrastructure and sea-trade modifiers.
+	var cw: WorldState = WorldGen.generate(2468, {"size": "small"})
+	var cs: SettlementState = cw.settlements[0]
+	var cc: CivilizationState = cw.civ(cs.civ_id)
+	var sig0: String = EconomySim._trade_signature(cw)
+	cs.infrastructure += 12.0
+	var sig1: String = EconomySim._trade_signature(cw)
+	cc.modifiers["sea_trade"] = 1.0
+	var sig2: String = EconomySim._trade_signature(cw)
+	_ok(sig1 != sig0, "trade partner cache key tracks settlement infrastructure")
+	_ok(sig2 != sig1, "trade partner cache key tracks sea-trade modifiers")
 
 
 func _test_drought_migration() -> void:
@@ -631,33 +642,19 @@ func _test_drought_migration() -> void:
 	_ok(s.satisfaction < sat_before - 0.005, "scarcity lowers settlement satisfaction (%.2f -> %.2f)" % [sat_before, s.satisfaction])
 	_ok(s.last_food_ratio < 1.0 and s.food_months < 1.0, "food months stored collapse under scarcity")
 	# Migration: hungry people leave for an attractive, connected settlement of the same realm.
-	# Uses the grown 12-year world, which has multi-settlement realms and real corridors.
+	# Grow a copy of the short-run world until a realm has a connected multi-settlement corridor.
 	var mw: WorldState = _world_a if _world_a != null else w
+	if mw != null and _world_a != null:
+		mw = WorldState.from_dict(_world_a.to_dict())
 	var pair: Array = []
-	for c: CivilizationState in mw.alive_civs():
-		var ss: Array[SettlementState] = []
-		for sid: int in c.settlement_ids:
-			var x: SettlementState = mw.settlement(sid)
-			if x != null and x.population >= 50.0:
-				ss.append(x)
-		for a: SettlementState in ss:
-			for b: SettlementState in ss:
-				if a.id == b.id:
-					continue
-				var connected: bool = mw.land_distance(a.region_id, b.region_id, 12) >= 0
-				if not connected and mw.is_coastal(a.region_id) and mw.is_coastal(b.region_id):
-					connected = true
-				if connected:
-					pair = [a, b]
-					break
+	if mw != null:
+		for _extra: int in range(0, 16):
+			pair = _find_connected_settlement_pair(mw)
 			if not pair.is_empty():
 				break
-		if not pair.is_empty():
-			break
-	if pair.is_empty():
-		print("   NOTE: no connected settlement pair available for migration probe")
-		_ok(true, "migration probe skipped (no connected pair)")
-	else:
+			Simulation.simulate_years(mw, 1)
+	_ok(not pair.is_empty(), "migration probe world has a connected settlement pair")
+	if not pair.is_empty():
 		var src: SettlementState = pair[0]
 		var dst: SettlementState = pair[1]
 		dst.satisfaction = 0.98
@@ -686,6 +683,25 @@ func _test_drought_migration() -> void:
 		print("   migration probe: %s (hungry) moved_out=%.1f, destinations grew: %s" % [src.name, src.migration_out, ", ".join(grew)])
 		_ok(src.migration_out > 0.0 and in_after > in_before, "hardship pushes migrants toward more attractive connected settlements")
 		_ok(src.population < src_pop and grew.size() >= 1, "migration moves real people between settlements")
+
+
+func _find_connected_settlement_pair(world: WorldState) -> Array:
+	for c: CivilizationState in world.alive_civs():
+		var ss: Array[SettlementState] = []
+		for sid: int in c.settlement_ids:
+			var x: SettlementState = world.settlement(sid)
+			if x != null and x.population >= 50.0:
+				ss.append(x)
+		for a: SettlementState in ss:
+			for b: SettlementState in ss:
+				if a.id == b.id:
+					continue
+				var connected: bool = world.land_distance(a.region_id, b.region_id, 12) >= 0
+				if not connected and world.is_coastal(a.region_id) and world.is_coastal(b.region_id):
+					connected = true
+				if connected:
+					return [a, b]
+	return []
 
 
 func _test_technology() -> void:
@@ -1118,6 +1134,38 @@ func _test_save_load() -> void:
 	SaveManager.save_settings(SaveManager.DEFAULT_SETTINGS)
 	var st2: Dictionary = SaveManager.load_settings()
 	_ok(not bool(st2.get("high_contrast", true)) and absf(float(st2.get("font_scale", 0.0)) - 1.0) < 0.001, "default settings restore cleanly")
+	# Saved modifiers are trusted; legacy saves without them are refreshed, and blob-less JSON fallback loads.
+	var mw: WorldState = WorldGen.generate(24680, {"size": "small", "mode": "steward"})
+	Simulation.simulate_years(mw, 2)
+	var mc: CivilizationState = mw.alive_civs()[0]
+	mc.modifiers["research_rate"] = 9.87
+	var msave: Dictionary = SaveManager.save_game(mw, "3")
+	_ok(bool(msave.get("ok", false)), "save with custom civilization modifiers succeeds")
+	var mhash: String = _world_hash(mw)
+	var mload: Dictionary = SaveManager.load_slot("3")
+	_ok(bool(mload.get("ok", false)), "save with custom civilization modifiers loads")
+	if bool(mload.get("ok", false)):
+		var mlw: WorldState = mload["world"]
+		var mlc: CivilizationState = mlw.civ(int(mc.id))
+		_ok(mlc != null and absf(float(mlc.modifiers.get("research_rate", 0.0)) - 9.87) < 0.0001, "loaded save preserves saved civilization modifiers")
+		_ok(_world_hash(mlw) == mhash, "loaded save with preserved modifiers matches the saved state")
+	var legacy_world: Dictionary = mw.to_dict()
+	for cl: Variant in legacy_world.get("civs", []):
+		if typeof(cl) == TYPE_DICTIONARY:
+			(cl as Dictionary)["modifiers"] = {}
+	var legacy_payload: Dictionary = {"format": SaveManager.FORMAT_NAME, "save_version": 1, "meta": {"year": 3}, "world": legacy_world}
+	var f_leg: FileAccess = FileAccess.open(dir_g.path_join("save_6.json"), FileAccess.WRITE)
+	f_leg.store_string(JSON.stringify(legacy_payload))
+	f_leg.close()
+	var leg_load: Dictionary = SaveManager.load_slot("6", false)
+	_ok(bool(leg_load.get("ok", false)), "legacy save without blob or saved modifiers loads")
+	if bool(leg_load.get("ok", false)):
+		var llw: WorldState = leg_load["world"]
+		var rebuilt: bool = true
+		for cl2: CivilizationState in llw.civs:
+			if cl2.alive and cl2.modifiers.is_empty():
+				rebuilt = false
+		_ok(rebuilt and llw.settlements.size() == mw.settlements.size(), "legacy save rebuilds modifiers and restores settlements")
 
 
 func _test_soak() -> void:

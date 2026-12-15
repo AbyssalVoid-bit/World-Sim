@@ -280,6 +280,7 @@ func set_region_owner(rid: int, new_owner: int, record: bool = true) -> void:
 		return
 	r.owner = new_owner
 	_border_cache.clear()
+	_trade_partners_sig = ""
 	if record:
 		r.owner_history.append({"year": year, "civ": new_owner})
 		if r.owner_history.size() > 24:

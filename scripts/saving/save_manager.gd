@@ -144,7 +144,11 @@ static func _read_world_dict(root: Dictionary) -> Dictionary:
 				var decoded: Variant = bytes_to_var(bytes)
 				if typeof(decoded) == TYPE_DICTIONARY and (decoded as Dictionary).has("regions"):
 					return decoded
-	return root
+	# Readable JSON fallback when the exact blob is missing or damaged.
+	var world_v: Variant = root.get("world", {})
+	if typeof(world_v) == TYPE_DICTIONARY:
+		return world_v
+	return {}
 
 
 static func _migrate(root: Dictionary) -> Dictionary:

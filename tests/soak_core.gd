@@ -423,7 +423,6 @@ static func run_profile(profile_index: int) -> Dictionary:
 	var years: int = int(prof["years"])
 	var checks: Array = []
 	var metrics: Dictionary = {}
-	var problems_numeric: Array[String] = []
 	var numeric_fail_years: int = 0
 	var numeric_fail_count: int = 0
 	var numeric_samples: Array[String] = []
@@ -455,18 +454,14 @@ static func run_profile(profile_index: int) -> Dictionary:
 	var war_peace_events: int = 0
 	var abandoned_events: int = 0
 	var hunger_events: int = 0
-	var tech_events: int = 0
 	var wars_declared_second_half_events: int = 0
 	var treaties_signed_second_half_events: int = 0
 	var wars_declared_last_century_events: int = 0
 	var treaties_signed_last_century_events: int = 0
 	var max_events_seen: int = world.events.size()
-	var final_events_seen: int = world.events.size()
 	var event_count_at_100: int = 0
 
-	var tier_counts: Dictionary = {}
 	var ever_city_sids: Dictionary = {}
-	var ever_town_sids: Dictionary = {}
 	var max_founded_pop: float = 0.0
 	var max_yoy_growth: float = 1.0
 	var max_yoy_decline: float = 1.0
@@ -499,15 +494,19 @@ static func run_profile(profile_index: int) -> Dictionary:
 	var realm_food_security_min: float = 1.0
 	var realm_low_security_streak: Dictionary = {}
 	var max_realm_low_security_streak: int = 0
-	var realm_low_security_years: int = 0
-	var realm_years_total: int = 0
 	var realm_no_route_years: int = 0
 	var realm_no_route_streak: Dictionary = {}
 	var max_realm_no_route_streak: int = 0
 	var realm_route_warmup_years: int = 0
 	var settlement_years_total: int = 0
 	var settlement_route_years: int = 0
-	var settlement_unrouted_years: int = 0
+	var local_market_years: int = 0
+	var no_partner_years: int = 0
+	var no_partner_streak: Dictionary = {}
+	var max_no_partner_streak: int = 0
+	var no_partner_worst_detail: String = ""
+	var no_partner_final: int = 0
+	var realm_no_route_worst_detail: String = ""
 	var unrouted_hungry_years: int = 0
 	var unrouted_hungry_streak: Dictionary = {}
 	var max_unrouted_hungry_streak: int = 0
@@ -529,12 +528,10 @@ static func run_profile(profile_index: int) -> Dictionary:
 	var max_peace_streak: int = 0
 	var max_active_wars: int = 0
 	var max_active_treaties: int = 0
-	var years_with_treaty: int = 0
 	var wars_declared_end: int = 0
 	var wars_concluded_end: int = 0
 	var active_wars_end: int = 0
 	var active_treaties_end: int = 0
-	var treaty_kinds_end: Dictionary = {}
 
 	var save_ctx: Dictionary = {}
 
@@ -614,11 +611,8 @@ static func run_profile(profile_index: int) -> Dictionary:
 					abandoned_events += 1
 				elif etype == "economy" and tl.contains("hunger stalks"):
 					hunger_events += 1
-				elif etype == "tech":
-					tech_events += 1
 			last_event_id = int(world.events[world.events.size() - 1].get("id", last_event_id))
 		max_events_seen = maxi(max_events_seen, world.events.size())
-		final_events_seen = world.events.size()
 		# 4. Trade connectivity sets for this year.
 		var routed_sids: Dictionary = {}
 		var routed_civs: Dictionary = {}
@@ -662,8 +656,6 @@ static func run_profile(profile_index: int) -> Dictionary:
 				peak_pop[s.id] = s.population
 			if float(peak_pop[s.id]) >= 80.0 and s.population < float(peak_pop[s.id]) * 0.85:
 				declined_sids[s.id] = true
-			if s.tier == "Town" or s.tier == "City" or s.tier == "Metropolis":
-				ever_town_sids[s.id] = true
 			if s.tier == "City" or s.tier == "Metropolis":
 				ever_city_sids[s.id] = true
 			if s.tier == "Town":
@@ -672,9 +664,6 @@ static func run_profile(profile_index: int) -> Dictionary:
 				alive_cities += 1
 		towns_at_end = alive_towns
 		cities_at_end = alive_cities
-		for sid_old: int in seen_sids:
-			if not current_pop.has(sid_old):
-				pass
 		# Detect settlements that disappeared from the map since last year.
 		for sid_prev: int in prev_pop:
 			if not current_pop.has(sid_prev):
@@ -706,6 +695,9 @@ static func run_profile(profile_index: int) -> Dictionary:
 		# 6. Food security, market connectivity, and prices-in-use.
 		var food_sum: float = 0.0
 		var pop_sum: float = 0.0
+		var civ_settle_counts: Dictionary = {}
+		for s_cnt: SettlementState in alive_settlements:
+			civ_settle_counts[s_cnt.civ_id] = int(civ_settle_counts.get(s_cnt.civ_id, 0)) + 1
 		for s3: SettlementState in alive_settlements:
 			food_sum += s3.last_food_ratio * s3.population
 			pop_sum += s3.population
@@ -721,7 +713,6 @@ static func run_profile(profile_index: int) -> Dictionary:
 			if has_route:
 				settlement_route_years += 1
 			else:
-				settlement_unrouted_years += 1
 				if s3.population >= 50.0 and s3.last_food_ratio < 0.85:
 					unrouted_hungry_years += 1
 					unrouted_hungry_streak[s3.id] = int(unrouted_hungry_streak.get(s3.id, 0)) + 1
@@ -740,26 +731,48 @@ static func run_profile(profile_index: int) -> Dictionary:
 						food_producer_cache[s3.id] = has_prod
 					if not bool(food_producer_cache[s3.id]):
 						isolated_unfed_years += 1
+			# A settlement has market access when it has at least one currently
+			# trade-eligible partner (set by EconomySim._run_trade). A realm with a
+			# single settlement is its own local market chain until it expands.
+			var partner_list: Variant = world._trade_partners.get(s3.id, [])
+			var has_partner: bool = typeof(partner_list) == TYPE_ARRAY and not (partner_list as Array).is_empty()
+			var local_market: bool = int(civ_settle_counts.get(s3.civ_id, 0)) <= 1
+			if local_market and not has_partner:
+				local_market_years += 1
+			var has_market_access: bool = has_partner or local_market
+			if y > 3:
+				if has_market_access:
+					no_partner_streak[s3.id] = 0
+				else:
+					no_partner_years += 1
+					no_partner_streak[s3.id] = int(no_partner_streak.get(s3.id, 0)) + 1
+					if int(no_partner_streak[s3.id]) > max_no_partner_streak:
+						max_no_partner_streak = int(no_partner_streak[s3.id])
+						var c_np: CivilizationState = world.civ(s3.civ_id)
+						no_partner_worst_detail = "%s/%s Y%d-Y%d" % [s3.name, c_np.name if c_np != null else "?", y - max_no_partner_streak + 1, y]
+			if y == years and not has_market_access:
+				no_partner_final += 1
 		var cov: float = food_sum / maxf(pop_sum, 1.0)
 		food_cov_sum += cov
 		food_cov_min = minf(food_cov_min, cov)
 		food_cov_final = cov
-		realm_years_total += alive.size()
 		for c2: CivilizationState in alive:
 			var fs: float = clampf(c2.food_security, 0.0, 1.0)
 			realm_food_security_min = minf(realm_food_security_min, fs)
 			if fs < 0.6:
-				realm_low_security_years += 1
 				realm_low_security_streak[c2.id] = int(realm_low_security_streak.get(c2.id, 0)) + 1
 				max_realm_low_security_streak = maxi(max_realm_low_security_streak, int(realm_low_security_streak[c2.id]))
 			else:
 				realm_low_security_streak[c2.id] = 0
-			if y >= 5:
+			# A realm with only one settlement cannot have an inter-settlement route yet.
+			if y >= 5 and int(civ_settle_counts.get(c2.id, 0)) >= 2:
 				realm_route_warmup_years += 1
 				if not routed_civs.has(c2.id):
 					realm_no_route_years += 1
 					realm_no_route_streak[c2.id] = int(realm_no_route_streak.get(c2.id, 0)) + 1
-					max_realm_no_route_streak = maxi(max_realm_no_route_streak, int(realm_no_route_streak[c2.id]))
+					if int(realm_no_route_streak[c2.id]) > max_realm_no_route_streak:
+						max_realm_no_route_streak = int(realm_no_route_streak[c2.id])
+						realm_no_route_worst_detail = "%s Y%d-Y%d" % [c2.name, y - max_realm_no_route_streak + 1, y]
 				else:
 					realm_no_route_streak[c2.id] = 0
 		# 7. Technology checkpoints.
@@ -811,12 +824,6 @@ static func run_profile(profile_index: int) -> Dictionary:
 						active_kind_set["%d:%d:%s" % [a_id, b_id, kind]] = true
 		active_treaties_end = active_kind_set.size()
 		max_active_treaties = maxi(max_active_treaties, active_treaties_end)
-		if active_treaties_end > 0:
-			years_with_treaty += 1
-		treaty_kinds_end.clear()
-		for tk: Variant in active_kind_set:
-			var kind2: String = str(tk).split(":")[2]
-			treaty_kinds_end[kind2] = int(treaty_kinds_end.get(kind2, 0)) + 1
 		# 9. Mid-campaign save/determinism probe at the fixed checkpoint.
 		if profile_index == 0 and y == SAVE_CHECKPOINT_YEAR:
 			save_ctx = _save_probe_begin(world, profile_index)
@@ -865,10 +872,10 @@ static func run_profile(profile_index: int) -> Dictionary:
 			price_bad.append("%s at extremes %.0f%% of years" % [rid2, share * 100.0])
 		if final_mean < 0.5 or final_mean > 2.5:
 			final_mean_bad.append("%s final mean %.2fx" % [rid2, final_mean])
-	_add_check(checks, "prices stay in sane bands around base values", price_bad.is_empty() and price_oob_count == 0,
+	_add_check(checks, "prices stay in sane bands around base values", price_bad.is_empty() and price_oob_count == 0 and final_mean_bad.is_empty(),
 		"ratio %.2fx..%.2fx (low %s, high %s), max extreme streak %dy, max extreme share %.0f%%%s" % [
 			price_min_global, price_max_global, price_worst_low, price_worst_high, max_extreme_streak, extreme_share_max * 100.0,
-			"" if price_bad.is_empty() and price_oob_count == 0 else "; " + _join_limited(price_bad + final_mean_bad, 5)])
+			"" if price_bad.is_empty() and price_oob_count == 0 and final_mean_bad.is_empty() else "; " + _join_limited(price_bad + final_mean_bad, 5)])
 
 	# 3. Population viability.
 	_add_check(checks, "population survives in every sample and at the end", final_total_pop > 0.0 and final_alive >= 1 and min_alive >= 1,
@@ -893,8 +900,11 @@ static func run_profile(profile_index: int) -> Dictionary:
 		growth_bad.append("settlement boom %s" % worst_growth_detail)
 	if max_total_growth > 1.6:
 		growth_bad.append("total population jumped %.2fx in one year" % max_total_growth)
+	var migration_events_count: int = int(event_type_counts.get("migration", 0))
+	if migration_events_count < 1:
+		growth_bad.append("no migration events")
 	_add_check(checks, "population growth stays gradual (no teleport booms)", growth_bad.is_empty(),
-		"max settlement yoy %.2fx (%s), max total yoy %.2fx, max decline %.2fx, declined/abandoned=%d" % [max_yoy_growth, worst_growth_detail, max_total_growth, max_yoy_decline, decline_total])
+		"max settlement yoy %.2fx (%s), max total yoy %.2fx, max decline %.2fx, declined/abandoned=%d, migration events=%d" % [max_yoy_growth, worst_growth_detail, max_total_growth, max_yoy_decline, decline_total, migration_events_count])
 
 	# 6. Technology progression.
 	var tech_bad: Array[String] = []
@@ -952,14 +962,21 @@ static func run_profile(profile_index: int) -> Dictionary:
 	if realm_route_miss_share > 0.1:
 		market_bad.append("active trade missing for %.0f%% of realm-years" % (realm_route_miss_share * 100.0))
 	var settlement_route_share: float = float(settlement_route_years) / maxf(float(settlement_years_total), 1.0)
+	if max_realm_no_route_streak > 5:
+		market_bad.append("multi-settlement realm had no active trade route for %dy (%s)" % [max_realm_no_route_streak, realm_no_route_worst_detail])
+	if max_no_partner_streak > 2:
+		market_bad.append("settlement had no market access for %dy (%s)" % [max_no_partner_streak, no_partner_worst_detail])
+	if no_partner_final > 0:
+		market_bad.append("%d settlements had no market partner at the end" % no_partner_final)
 	if unrouted_hungry_years > 0 and max_unrouted_hungry_streak > 2:
 		market_bad.append("unrouted hungry settlement for %dy" % max_unrouted_hungry_streak)
 	if isolated_unfed_years > 0:
 		market_bad.append("%d isolated unfed settlement-years" % isolated_unfed_years)
-	_add_check(checks, "every settlement stays fed and connected to trade", market_bad.is_empty(),
-		"avg food=%.3f min=%.2f final=%.2f min settlement=%.2f, low-food streak=%dy, realm low-security streak=%dy, realm route-miss=%.1f%%, settlement route coverage=%.0f%%, unrouted hungry=%d (max %dy), isolated unfed=%d%s" % [
+	_add_check(checks, "every settlement stays fed and connected to a working market chain", market_bad.is_empty(),
+		"avg food=%.3f min=%.2f final=%.2f min settlement=%.2f, low-food streak=%dy, realm low-security streak=%dy, multi-settlement realm route-miss=%.1f%% (max gap %dy), active route coverage=%.0f%%, single-settlement local-market years=%d, no-market-access settlement-years=%d (max %dy, final %d), unrouted hungry=%d (max %dy), isolated unfed=%d%s" % [
 			avg_food_cov, food_cov_min, food_cov_final, min_settlement_food, max_low_food_streak, max_realm_low_security_streak,
-			realm_route_miss_share * 100.0, settlement_route_share * 100.0, unrouted_hungry_years, max_unrouted_hungry_streak, isolated_unfed_years,
+			realm_route_miss_share * 100.0, max_realm_no_route_streak, settlement_route_share * 100.0,
+			local_market_years, no_partner_years, max_no_partner_streak, no_partner_final, unrouted_hungry_years, max_unrouted_hungry_streak, isolated_unfed_years,
 			"" if market_bad.is_empty() else "; " + _join_limited(market_bad)])
 
 	# 9. Chronicle growth and causal integrity.
@@ -1025,7 +1042,12 @@ static func run_profile(profile_index: int) -> Dictionary:
 		"avg_food_coverage": avg_food_cov, "min_food_coverage": food_cov_min, "final_food_coverage": food_cov_final,
 		"min_settlement_food": min_settlement_food, "max_low_food_streak": max_low_food_streak,
 		"realm_food_security_min": realm_food_security_min, "max_realm_low_security_streak": max_realm_low_security_streak,
-		"realm_route_miss_share": realm_route_miss_share, "settlement_route_share": settlement_route_share,
+		"realm_route_miss_share": realm_route_miss_share, "max_realm_no_route_streak": max_realm_no_route_streak,
+		"settlement_route_share": settlement_route_share,
+		"local_market_years": local_market_years,
+		"no_partner_years": no_partner_years, "max_no_partner_streak": max_no_partner_streak,
+		"no_partner_worst_detail": no_partner_worst_detail, "realm_no_route_worst_detail": realm_no_route_worst_detail,
+		"no_partner_final": no_partner_final,
 		"unrouted_hungry_years": unrouted_hungry_years, "isolated_unfed_years": isolated_unfed_years,
 		"events": world.events.size(), "events_initial": event_count_initial, "events_at_100": event_count_at_100, "max_events_seen": max_events_seen,
 		"min_50y_block_events": min_block_added,

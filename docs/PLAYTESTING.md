@@ -31,12 +31,11 @@ godot --headless --path . --export-release "Web" build/web/index.html
 
 Results:
 
-- **Simulation/data suite (with soak):** `TOTAL: 428 passed, 0 failed in 199.6s` on the test
-  machine (396 fast checks plus 32 soak checks; the soak wall time was 195.6 s with three worker
-  processes on two cores and concurrent export/browser work). The fast subset alone is
-  `TOTAL: 396 passed, 0 failed in 4.1s`.
-- **Historical soak:** `32 passed, 0 failed`; worker times were 142.9 s (Small harsh), 184.2 s
-  (Small gentle), and 194.2 s (Large harsh).
+- **Simulation/data suite (with soak):** `TOTAL: 438 passed, 0 failed in 234.6s` on the test
+  machine (406 fast checks plus 32 soak checks; the soak wall time was 229.3 s with three worker
+  processes on two cores). The fast subset alone is `TOTAL: 406 passed, 0 failed in 5.4s`.
+- **Historical soak:** `32 passed, 0 failed`; worker times were 150.5 s (Small harsh), 208.8 s
+  (Small gentle), and 227.8 s (Large harsh).
 - **UI smoke:** exit 0, `UI SMOKE DONE errors=0`; isolated test saves; Manage action handlers
   checked: `tax, focus, build, infra, law:grain_dole, reform:monarchy, gift, found` (8 actions).
 - **Web export:** exit 0; `index.html`, `index.js`, `index.wasm` (about 32 MB), `index.pck`
@@ -55,32 +54,32 @@ Results:
 | world generation | 154 | Sizes, neighbours, land share, biomes, coastline, rivers, deposits, capitals, rulers, invariants, determinism, divergence |
 | determinism | 6 | Same seed 5 years identical; calendar; settings overrides |
 | long-run invariants and events | 28 | 12 years seed 12345 and 10 years seed 777: invariants, event causal contract, techs, routes, treaties, snapshots, speed, powers, roles, manage mode |
-| production and prices | 8 | Production occurs; food produced; supply/demand price movement; bounds |
-| drought, scarcity, migration | 5 | Drought + empty granaries → lower coverage, food need, satisfaction, stored months; hungry settlement sends migrants to more attractive connected settlements (skipped with a note if the short-run world has no connected pair; the soak exercises real migration events) |
+| production and prices | 10 | Production occurs; food produced; supply/demand price movement; bounds; trade-partner cache key tracks settlement infrastructure and sea-trade modifiers |
+| drought, scarcity, migration | 7 | Drought + empty granaries → lower coverage, food need, satisfaction, stored months; grows a copy of the short-run world until a connected same-realm settlement pair exists, then proves hungry migrants leave for more attractive connected settlements and move real people |
 | technology and diffusion | 75 | Tech availability/prerequisites, research accumulation, events, 2+ realms sharing a tech |
 | politics, laws, reform | 18 | Law toggles/cooldowns/rejection, tax clamping, reform cost/cooldown/event cause |
 | diplomacy | 18 | Gifts/cooldowns, reasons, treaty acceptance/duplication/events, embargo block, trade reach rule, invalid kind |
 | war and peace | 15 | Declaration, causes, 6 months of battles, invariants, event contract, negotiated peace and truce |
 | construction and founding | 21 | Building cost/level/event, infrastructure upgrade, founding site validity, new settlement, ownership, cost, invariants |
-| save/load/recovery/rejection | 34 | Exact round-trip, deterministic continuation, metadata, backup recovery, double corruption, newer version, wrong format, truncated, no temp leftovers, autosave, delete, settings round-trip |
-| historical soak (multi-seed 400y) | 32 | Three 400-year seeded worlds (Small harsh, Small gentle, Large harsh; four realms each): finite/non-negative economy, population and needs; price bands around base values; founding bands → towns/cities/metropolises, decline/abandonment, realm survival; gradual growth; technology progress without first-century completion; wars declared/concluded and treaties signed in both halves and final century without permanent war or peace; fed settlements with working market chains; growing chronicle with multi-step causal links and reference-safe compaction; year-200 save canonical round-trip and identical 20-year continuation |
+| save/load/recovery/rejection | 40 | Exact round-trip, deterministic continuation, metadata, backup recovery, double corruption, newer version, wrong format, truncated, no temp leftovers, autosave, delete, settings round-trip, saved-modifier preservation, and legacy blob-less save loading with rebuilt modifiers |
+| historical soak (multi-seed 400y) | 32 | Three 400-year seeded worlds (Small harsh, Small gentle, Large harsh; four realms each): finite/non-negative economy, population and needs; price bands around base values including final-year means; founding bands → towns/cities/metropolises, decline or abandonment, realm survival; gradual growth and migration events; technology progress without first-century completion; wars declared/concluded and treaties signed in both halves and final century without permanent war or peace; fed settlements with working market chains (multi-settlement realms keep active routes; every settlement keeps trade-eligible market access, with single-settlement realms operating local markets); growing chronicle with multi-step causal links and reference-safe compaction; year-200 save canonical round-trip and identical 20-year continuation |
 | UI smoke (separate script) | 0 errors | Main.tscn boots; every menu and in-game modal opens; Steward and Manage worlds start; selection panels render; save/load/delete flow; layers; 8 Manage inspector handlers (tax, research focus, build, infrastructure, law toggle, reform, gift, founding) act on the live world; isolated `user://test_ui_saves` |
 
 Recorded diagnostic lines from the final run (the UI smoke run additionally printed
 `manage actions checked (8): tax, focus, build, infra, law:grain_dole, reform:monarchy, gift, found`):
 
 ```
-seed 12345 small 12y: alive=4 settlements=4 pop=1168 events=52 techs=9 routes=2 wars=0 years_ms=518
-seed 777 small 10y: alive=4 settlements=4 pop=1093 events=48 techs=4 routes=2 wars=0 years_ms=397
+seed 12345 small 12y: alive=4 settlements=4 pop=1168 events=52 techs=9 routes=2 wars=0 years_ms=622
+seed 777 small 10y: alive=4 settlements=4 pop=1093 events=48 techs=4 routes=2 wars=0 years_ms=497
 drought probe: food_ratio=0.54 food_need=0.54 sat 0.80 -> 0.78
-NOTE: no connected settlement pair available for migration probe
+migration probe: Zahar (hungry) moved_out=1.9, destinations grew: Rauora
 tech diffusion: 3 technologies known by 2+ realms
 war probe: Qezitu vs Zanuzanai battles=2 dead=4 score=-0.46 active=true
-     [small_harsh] seed=4242 years=400 time=142.9s pop=47772 cities=5 techY100=21/37 wars=13/13 treaties=20 events=4097
-     [small_gentle] seed=777 years=400 time=184.2s pop=47526 cities=5 techY100=21/37 wars=47/46 treaties=48 events=3649
-     [large_harsh] seed=2027 years=400 time=194.2s pop=47532 cities=8 techY100=23/37 wars=60/60 treaties=50 events=4855
-     checks: 32 total, 0 failed, wall=195.6s
-TOTAL: 428 passed, 0 failed in 199.6s
+     [small_harsh] seed=4242 years=400 time=150.5s pop=47772 cities=5 techY100=21/37 wars=13/13 treaties=20 events=4097
+     [small_gentle] seed=777 years=400 time=208.8s pop=47526 cities=5 techY100=21/37 wars=47/46 treaties=48 events=3649
+     [large_harsh] seed=2027 years=400 time=227.8s pop=47532 cities=8 techY100=23/37 wars=60/60 treaties=50 events=4855
+     checks: 32 total, 0 failed, wall=229.3s
+TOTAL: 438 passed, 0 failed in 234.6s
 ```
 
 ### Historical soak results (400 years per profile)
@@ -94,12 +93,19 @@ TOTAL: 428 passed, 0 failed in 199.6s
 All three profiles kept four realms alive through year 400, stayed within price ratios of 0.42×–3.45× of
 base values, had no NaN/infinite/negative stocks, treasury, population or satisfied needs, and ended
 with settlements fed (minimum settlement food coverage 0.74–1.00, no low-food or low-security streaks,
-no unrouted hungry settlements). Each had decline/abandonment events (9, 13, and 9 respectively),
-gradual growth (maximum settlement year-over-year growth 1.03×), and at least one war and one treaty
-in the second half and in the final century; the longest peace streak was 131 years. The profile-0
-year-200 save round-tripped to the same canonical state and its 20-year continuation matched state,
-world history, events, last event ID and settlement count exactly; compaction kept valid references
-(`before=9000 after=6751 new_id=9001`).
+no unrouted hungry settlements). Each had settlements decline from their peak (9, 13, and 9 settlements fell to 85% or less of peak;
+no full abandonment occurred in these three seeds and no abandonment events were recorded), gradual
+growth (maximum settlement year-over-year growth 1.03×), migration events (23, 39 and 33), and at
+least one war and one treaty in the second half and in the final century; the longest peace streak
+was 131 years. On market chains, multi-settlement realms had active trade routes in 99.2%, 99.9%
+and 99.5% of eligible post-warmup realm-years (longest gap 4, 1 and 5 years); every settlement kept
+trade-eligible market access except 9, 9 and 10 single settlement-years (longest gap 1 year each,
+none at the end), while single-settlement realms operated as local markets for 77, 5 and 30
+settlement-years. Active route coverage was 78%, 70% and 73% of settlement-years (a route exists
+when cargo actually flows that year); there were no unrouted hungry or isolated unfed
+settlement-years. The profile-0 year-200 save round-tripped to the same canonical state and its
+20-year continuation matched state, world history, events, last event ID and settlement count
+exactly; compaction kept valid references (`before=9000 after=6751 new_id=9001`).
 
 Earlier development probes on Standard size before the final preset fix:
 
@@ -146,6 +152,18 @@ were explicit Standard worlds.
    civilization modifiers with `Effects.refresh` on load. It now trusts saved modifiers and only
    refreshes empty ones (older saves), so a year-200 save round-trips and continues identically for
    20 years.
+7. **Blob-less save fallback returned the wrong object.** When `world_blob` was missing or damaged,
+   `_read_world_dict` returned the whole save envelope instead of its `world` dictionary, so the
+   readable JSON fallback could not restore a world. It now returns `root["world"]`; the test suite
+   writes a legacy-style save with no blob and no modifiers and verifies that it loads with
+   settlements restored and modifiers rebuilt.
+8. **Trade partner cache could go stale.** `EconomySim._trade_signature` omitted settlement
+   infrastructure, sea-trade modifiers and region ownership changes, so upgraded or damaged
+   infrastructure, newly researched Sailing/Navigation, or captured regions could keep old partner
+   lists. The key now includes the floored same-civ overland reach (derived from infrastructure and
+   trade capacity), trade capacity, sea-trade modifiers and treaties/wars/embargoes, and
+   `set_region_owner` invalidates it; regression checks cover the infrastructure and sea-trade
+   inputs.
 
 ### Simulation and data
 
@@ -217,8 +235,9 @@ were explicit Standard worlds.
 
 ### Final export verification (soak pass)
 
-The final Web export was rebuilt after the soak work and served by `dev_server.py` on port 3000 in
-the preview browser (1008×659, clean browser storage). Results:
+The Web export was rebuilt twice in this pass (after the soak work and again after the final
+trade-cache and save-fallback fixes) and served by `dev_server.py` on port 3000 in the preview
+browser (1008×659, clean browser storage). Results on the first build unless noted:
 
 - **Fresh load:** canvas appeared with no JavaScript errors; console only carried WebGL "GPU stall
   due to ReadPixels" performance warnings from screenshots; `index.wasm` and `index.pck` served
@@ -245,6 +264,14 @@ the preview browser (1008×659, clean browser storage). Results:
   chips, cause, immediate effects and followed-by section. Console remained free of errors after
   these interactions. The two verification fixtures and temporary screenshots were removed
   afterwards; the exported build contains only the normal game files.
+- **Final rebuild re-check:** the export was rebuilt again (exit 0; `index.pck` 1,120,360 bytes)
+  and reloaded in the same browser profile. The pre-pass old save (Thaloria, Year 13) loaded through
+  the Load modal; the year-241 world (Yssvale, 12,262 people at load) loaded paused with Resume
+  highlighted, and one + Year click advanced it to Year 242 (12,255 people) in about 0.9 s of
+  main-thread work; the World Atlas opened in about 0.8 s and showed four realms, rankings, no
+  active wars, treaties and 100% technology. The console was empty of errors after the reload,
+  both loads, + Year and the Atlas. The Chronicle observation above was made on the first build of
+  this pass; its code did not change in the rebuild.
 - **Method note:** the two fixture saves were inserted into the browser's IndexedDB `FILE_DATA`
   store under `/userfs/godot/app_userdata/WORLDSEED/saves/` only to get pre-existing long-running
   data into the sandboxed browser filesystem; loading used the unmodified game UI. This does not
@@ -299,7 +326,7 @@ unless noted):
   war / peace / power-use button and confirming the resulting toasts and state changes on screen.
   The underlying inspector handlers for tax, research focus, build, infrastructure, law toggle,
   reform, gift, and founding are now invoked in the headless UI smoke against the live world (8
-  actions, all passing), and simulation logic for the rest is covered by the 428-check suite. The
+  actions, all passing), and simulation logic for the rest is covered by the 438-check suite. The
   auditor also upgraded a marketplace and founded a settlement with real browser clicks. Treaty
   proposals, embargo, war/peace buttons, and power-use buttons were not clicked in the browser.
 - Load modal layout and Load in the browser were verified on the final export (old save and
@@ -329,23 +356,31 @@ unless noted):
   reflecting how its realms and borders are distributed; monitor whether players find 60 wars in
   400 years too turbulent.
 - **Cities and technology in the long run:** settlements grew from founding bands of 237–255 people
-  to 2,404–7,258 people; 5, 5 and 8 settlements reached City and Metropolis; every profile had
-  decline or abandonment events (9, 13 and 9). The first realm finished all 37 technologies in year
-  204–214, so nobody finishes in the first century, but after about year 215 research has no new
-  technologies to unlock; future eras or repeatable research would give the late game more depth.
-  Politics, environment and disaster events dominate the chronicle; culture events are rare (5 per
-  profile).
-- **Food and prices are stable but rarely strained:** price ratios stayed between 0.42× and 3.45×
-  of base values with no permanent zero or hyperinflation (longest extreme streak 2–4 years, max
-  extreme share 1%). Average food coverage was 100% with occasional dips (worst settlement sample
-  0.74 in Small harsh); droughts and empty granaries still force scarcity in the dedicated test
-  (0.54 coverage).
+  to 2,404–7,258 people; 5, 5 and 8 settlements reached City and Metropolis. Every profile had
+  settlements decline (9, 13 and 9 settlements fell to 85% or less of peak; no full abandonment
+  occurred in these three seeds, though the abandonment path and its chronicle/compaction handling
+  are covered by the construction and compaction checks). The City tier threshold was lowered from
+  2,500 to 2,000 during this rebalance; the Large harsh profile's largest settlement peaked at
+  2,404, so that boundary is load-bearing for that seed. The first realm finished all 37
+  technologies in year 204–214, so nobody finishes in the first century, but after about year 215
+  research has no new technologies to unlock; future eras or repeatable research would give the
+  late game more depth. Politics, environment and disaster events dominate the chronicle; culture
+  events are rare (5 per profile).
+- **Food, prices and market chains are stable but rarely strained:** price ratios stayed between
+  0.42× and 3.45× of base values with no permanent zero or hyperinflation (longest extreme streak
+  2–4 years, max extreme share 1%; final-year mean prices are also checked). Average food coverage
+  was 100% with occasional dips (worst settlement sample 0.74 in Small harsh); droughts and empty
+  granaries still force scarcity in the dedicated test (0.54 coverage). Trade-eligible market access
+  was nearly continuous (longest partnerless gap 1 year, none at the end), though active route
+  coverage is 70–78% of settlement-years because routes exist only when cargo flows that year; an
+  isolated single-settlement island realm (Zahaun in Small harsh) operated as a local market for its
+  first 35 years until it founded a second settlement.
 - **AI expansion and construction** were tuned to be active: bootstrap building costs were
   reduced, founding requirements made achievable, and local-vs-global material availability is
   considered. Continued playtesting should confirm that small realms do not stall after the first
   decade.
 - **War outcomes** in the forced test were indecisive after six months (battles=2, dead=4,
-  score −0.44, still active), which is realistic for a short war but means the test does not
+  score −0.46, still active), which is realistic for a short war but means the test does not
   prove territorial transfer or elimination; those paths are exercised indirectly by long
   standard-size probes and should get a dedicated scenario test.
 - **Determinism vs. balance changes:** any change to generation, data, or simulation changes what

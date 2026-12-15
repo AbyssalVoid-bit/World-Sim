@@ -12,15 +12,21 @@ All notable changes to WORLDSEED are recorded here. The format follows
   simulate three seeded 400-year worlds in parallel (Small harsh at volatility 1.4, Small gentle
   at volatility 0.6, and Large harsh at volatility 1.15, four realms each). They check finite and
   non-negative stocks, prices, treasuries, population and needs; price bands against base values;
-  population survival, growth from founding bands into cities, decline and abandonment, and
+  population survival, growth from founding bands into cities, decline or abandonment, and
   gradual growth without teleport booms; meaningful technology progress without finishing the
   tree in the first century; wars declared and concluded and treaties signed in both halves and
   the final century without permanent war or universal peace; every settlement fed and connected
-  to a working market chain; chronicle growth, multi-step causal links, and reference-safe
-  compaction; and a year-200 save that round-trips to the same state and continues identically
-  for 20 years. The soak is part of `tests/run_tests.gd` (428 checks total, about 3 minutes) and
-  CI; `-- --no-soak` skips it for quick development runs. Standalone reports are written under
-  `user://test_soak_results/`.
+  to a working market chain (multi-settlement realms keep active routes, every settlement keeps
+  trade-eligible market access after the three-year warmup except short single-year gaps, and
+  single-settlement realms operate their local market); chronicle growth, multi-step causal links,
+  and reference-safe compaction; and a year-200 save that round-trips to the same state and
+  continues identically for 20 years. The soak is part of `tests/run_tests.gd` (438 checks total,
+  about 3.5–4 minutes) and CI; `-- --no-soak` skips it for quick development runs. Standalone
+  reports are written under `user://test_soak_results/`.
+- **Regression checks:** trade partner cache keys are tested against infrastructure and sea-trade
+  changes; the migration probe now grows a copy of the short-run world until a connected
+  same-realm settlement pair exists and proves real movement; save tests cover custom-modifier
+  round-trips and legacy blob-less saves without saved modifiers.
 
 ### Changed
 
@@ -35,13 +41,21 @@ All notable changes to WORLDSEED are recorded here. The format follows
   goodwill and cite recent shared events; peace truces last 10 years and war cooldowns are longer,
   so wars end and realms recover instead of deadlocking into permanent global war.
 - **Performance:** lazy settlement indexes, cached neighbours/borders/trade reach, reused context
-  objects, staggered annual AI construction, stock caps, and reduced economy hot-loop work. A
-  400-year Small world now completes in roughly 130–180 seconds of worker time on a two-core VM.
+  objects, staggered annual AI construction, stock caps, and reduced economy hot-loop work. The
+  400-year soak profiles complete in roughly 148–225 seconds of worker time on a two-core VM
+  (about 3.5–4 minutes wall time for the three parallel workers).
 
 ### Fixed
 
 - **Save loading preserved modifiers:** `SaveManager.load_slot` trusts saved civilization
   modifiers and only refreshes empty ones, so loaded worlds continue on the exact saved timeline.
+- **Save JSON fallback works:** when the exact binary blob is missing or damaged, the loader now
+  returns the readable `world` dictionary instead of the whole save envelope, so blob-less saves
+  (including older or repaired files) load and empty modifiers are refreshed.
+- **Trade partner cache stays current:** the partner-list cache key now includes settlement
+  infrastructure (as the floored same-civ overland reach), trade capacity and sea-trade modifiers,
+  and region ownership changes invalidate it, so infrastructure upgrades, disasters, sailing and
+  captures cannot leave stale market partners.
 - **Chronicle compaction kept IDs stable:** event IDs increase monotonically, dropped entries are
   never renumbered, and references to removed events (causes, followed-by, wars, anomalies,
   settlements) are cleaned so compaction cannot break links or duplicate IDs.

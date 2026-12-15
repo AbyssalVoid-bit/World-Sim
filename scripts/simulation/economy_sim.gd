@@ -453,7 +453,14 @@ static func _owned_connected(world: WorldState, civ_id: int, from_rid: int, to_r
 static func _trade_signature(world: WorldState) -> String:
 	var parts: PackedStringArray = []
 	for s: SettlementState in world.settlements:
-		parts.append("%d/%d/%d" % [s.id, s.civ_id, s.region_id])
+		# Same-civ overland reach is checked against an integer land distance, so the
+		# floored reach captures infrastructure changes exactly without recomputing
+		# partner lists every month during slow drought/flood upkeep.
+		var cs: CivilizationState = world.civ(s.civ_id)
+		var reach_floor: int = 0
+		if cs != null:
+			reach_floor = int(floor(13.0 + float(cs.modifier("trade_capacity")) * 8.0 + s.infrastructure * 0.035))
+		parts.append("%d/%d/%d/%d" % [s.id, s.civ_id, s.region_id, reach_floor])
 	for c: CivilizationState in world.civs:
 		if not c.alive:
 			continue
@@ -466,7 +473,7 @@ static func _trade_signature(world: WorldState) -> String:
 				if bool(td.get(kind, false)):
 					tp.append("%s:%s" % [k, kind])
 		tp.sort()
-		parts.append("c%d tc%.2f e%s t%s" % [c.id, float(c.modifier("trade_capacity")), str(emb), ",".join(tp)])
+		parts.append("c%d tc%.3f st%.3f e%s t%s" % [c.id, float(c.modifier("trade_capacity")), float(c.modifier("sea_trade")), str(emb), ",".join(tp)])
 	for w: WarState in world.wars:
 		if w.active:
 			parts.append("w%d-%d" % [w.attacker, w.defender])
