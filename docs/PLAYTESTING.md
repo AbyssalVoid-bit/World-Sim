@@ -7,16 +7,17 @@ those checks found, and what still needs human playtesting.
 
 - Godot 4.8 Stable (`Godot_v4.8-stable_linux.x86_64`), headless for tests and export.
 - Web export with the no-threads release template, served by `dev_server.py` on port 3000.
-- Browser verification in the cloud preview browser (Chromium-based, 1008×659 CSS pixels, device
-  pixel ratio 1), using screenshots, console/network inspection, synthetic mouse/wheel/keyboard
-  input, and direct evaluation. No native desktop window and no mobile/touch devices were tested.
+- Browser verification in the cloud preview browser (Chromium-based, device pixel ratio 1), using
+  screenshots, console/network inspection, synthetic mouse/wheel/keyboard input, and direct
+  evaluation. Earlier passes used 1008×659 CSS pixels; the current pass ran at 500×659 CSS pixels
+  (narrow layout). No native desktop window and no mobile/touch devices were tested.
 
 ## 2. Automated results (final run)
 
 Commands:
 
 ```bash
-# Full suite, including the 400-year historical soak (~3–3.5 minutes)
+# Full suite, including the 400-year historical soak (~3 minutes)
 godot --headless --path . --script res://tests/run_tests.gd
 
 # Fast subset without the soak (~4 seconds)
@@ -31,81 +32,99 @@ godot --headless --path . --export-release "Web" build/web/index.html
 
 Results:
 
-- **Simulation/data suite (with soak):** `TOTAL: 438 passed, 0 failed in 234.6s` on the test
-  machine (406 fast checks plus 32 soak checks; the soak wall time was 229.3 s with three worker
-  processes on two cores). The fast subset alone is `TOTAL: 406 passed, 0 failed in 5.4s`.
-- **Historical soak:** `32 passed, 0 failed`; worker times were 150.5 s (Small harsh), 208.8 s
-  (Small gentle), and 227.8 s (Large harsh).
+- **Simulation/data suite (with soak):** `TOTAL: 509 passed, 0 failed in 175.2s` on the test
+  machine (474 fast checks plus 35 soak checks; the soak wall time was 170.0 s with three worker
+  processes on two cores). The fast subset alone is `TOTAL: 474 passed, 0 failed in 4.3s`.
+- **Historical soak:** `35 passed, 0 failed`; worker times were 107.5 s (Small harsh), 138.1 s
+  (Small gentle), and 168.5 s (Large harsh).
 - **UI smoke:** exit 0, `UI SMOKE DONE errors=0`; isolated test saves; Manage action handlers
-  checked: `tax, focus, build, infra, law:grain_dole, reform:monarchy, gift, found` (8 actions).
-- **Web export:** exit 0; `index.html`, `index.js`, `index.wasm` (about 32 MB), `index.pck`
+  checked: `tax, focus, build, infra, law:grain_dole, reform:monarchy, gift, found, great_work`
+  (9 actions).
+- **Web export:** exit 0; `index.html`, `index.js` (277 KB), `index.wasm` (about 31 MB), `index.pck`
   (about 1.1 MB) written.
-- **Data packs:** all 8 JSON files parse and pass cross-reference validation.
-- **Old-save compatibility:** a save created from the pre-pass 0.9.0 commit (`7c4e202`) loaded and
-  continued on the final code: `OLD_LOAD_OK year=13 settlements=10 civs=4 events=67` and
-  `OLD_CONTINUE_OK year=18 settlements=14 alive=4 events=108 bad=0`. The same old save was also
-  loaded through the browser Load modal (see section 4).
+- **Data packs:** all 9 JSON files parse and pass cross-reference validation (including the new
+  Great Works pack).
+- **Old-save compatibility (final code):** the pre-pass 0.9.0 save (`7c4e202`) loaded and
+  continued: `OLD_LOAD_OK year=13 settlements=10 civs=4 events=67` and `OLD_CONTINUE_OK year=18
+  settlements=14 alive=4 events=108`. The earlier Year-241 Small world also loaded and continued
+  three years (`LONG_LOAD_OK year=241 ... events=2283`, `LONG_CONTINUE_OK year=244 ... events=2325`):
+  its two legacy full-tree realms (Zatamba and Zanaek) had no saved Great Works fields, gained a
+  mastery event on the first monthly step, and started `grand_trunk_rail` automatically. Both old
+  saves remain covered by the browser Load modal and unit-test legacy path.
 
 ### Checks in the suite
 
 | Group | Checks | What it proves |
 | --- | --- | --- |
-| data packs | 14 | Counts, required fields, resource/building/tech/law references |
+| data packs | 15 | Counts, required fields, resource/building/tech/Great Work/law references, effect keys |
 | world generation | 154 | Sizes, neighbours, land share, biomes, coastline, rivers, deposits, capitals, rulers, invariants, determinism, divergence |
 | determinism | 6 | Same seed 5 years identical; calendar; settings overrides |
 | long-run invariants and events | 28 | 12 years seed 12345 and 10 years seed 777: invariants, event causal contract, techs, routes, treaties, snapshots, speed, powers, roles, manage mode |
 | production and prices | 10 | Production occurs; food produced; supply/demand price movement; bounds; trade-partner cache key tracks settlement infrastructure and sea-trade modifiers |
 | drought, scarcity, migration | 7 | Drought + empty granaries → lower coverage, food need, satisfaction, stored months; grows a copy of the short-run world until a connected same-realm settlement pair exists, then proves hungry migrants leave for more attractive connected settlements and move real people |
 | technology and diffusion | 75 | Tech availability/prerequisites, research accumulation, events, 2+ realms sharing a tech |
+| late-game Great Works | 67 | Mastery event once, lock before mastery, scaled cost and pooled goods, single active project, goals, monthly progress from research/admin, permanent effects and prestige, causal event chains, min-work gates at 2/5/6, Spark of Insight with and without an active work, JSON/save round-trip of active and completed works, and legacy full-tree save opening works lazily |
 | politics, laws, reform | 18 | Law toggles/cooldowns/rejection, tax clamping, reform cost/cooldown/event cause |
 | diplomacy | 18 | Gifts/cooldowns, reasons, treaty acceptance/duplication/events, embargo block, trade reach rule, invalid kind |
 | war and peace | 15 | Declaration, causes, 6 months of battles, invariants, event contract, negotiated peace and truce |
 | construction and founding | 21 | Building cost/level/event, infrastructure upgrade, founding site validity, new settlement, ownership, cost, invariants |
 | save/load/recovery/rejection | 40 | Exact round-trip, deterministic continuation, metadata, backup recovery, double corruption, newer version, wrong format, truncated, no temp leftovers, autosave, delete, settings round-trip, saved-modifier preservation, and legacy blob-less save loading with rebuilt modifiers |
-| historical soak (multi-seed 400y) | 32 | Three 400-year seeded worlds (Small harsh, Small gentle, Large harsh; four realms each): finite/non-negative economy, population and needs; price bands around base values including final-year means; founding bands → towns/cities/metropolises, decline or abandonment, realm survival; gradual growth and migration events; technology progress without first-century completion; wars declared/concluded and treaties signed in both halves and final century without permanent war or peace; fed settlements with working market chains (multi-settlement realms keep active routes; every settlement keeps trade-eligible market access, with single-settlement realms operating local markets); growing chronicle with multi-step causal links and reference-safe compaction; year-200 save canonical round-trip and identical 20-year continuation |
-| UI smoke (separate script) | 0 errors | Main.tscn boots; every menu and in-game modal opens; Steward and Manage worlds start; selection panels render; save/load/delete flow; layers; 8 Manage inspector handlers (tax, research focus, build, infrastructure, law toggle, reform, gift, founding) act on the live world; isolated `user://test_ui_saves` |
+| historical soak (multi-seed 400y) | 35 | Three 400-year seeded worlds (Small harsh, Small gentle, Large harsh; four realms each): finite/non-negative economy, population and needs; price bands around base values including final-year means; founding bands → towns/cities/metropolises, decline or abandonment, realm survival; gradual growth and migration events; technology progress without first-century completion; Great Works start after mastery, progress, complete across the late game, apply effects/prestige, and reach Age of Great Works with sane saved state; wars declared/concluded with a cap per pair and total, and treaties signed in both halves and final century without permanent war or peace; fed settlements with working market chains; growing chronicle with multi-step causal links and reference-safe compaction; year-240 save canonical round-trip and identical 20-year continuation |
+| UI smoke (separate script) | 0 errors | Main.tscn boots; every menu and in-game modal opens; Steward and Manage worlds start; selection panels render; save/load/delete flow; layers; 9 Manage inspector handlers (tax, research focus, build, infrastructure, law toggle, reform, gift, founding, Great Work start) act on the live world; isolated `user://test_ui_saves` |
 
 Recorded diagnostic lines from the final run (the UI smoke run additionally printed
-`manage actions checked (8): tax, focus, build, infra, law:grain_dole, reform:monarchy, gift, found`):
+`manage actions checked (9): tax, focus, build, infra, law:grain_dole, reform:monarchy, gift, found, great_work`):
 
 ```
-seed 12345 small 12y: alive=4 settlements=4 pop=1168 events=52 techs=9 routes=2 wars=0 years_ms=622
-seed 777 small 10y: alive=4 settlements=4 pop=1093 events=48 techs=4 routes=2 wars=0 years_ms=497
+seed 12345 small 12y: alive=4 settlements=4 pop=1168 events=52 techs=9 routes=2 wars=0 years_ms=506
+seed 777 small 10y: alive=4 settlements=4 pop=1093 events=48 techs=4 routes=2 wars=0 years_ms=430
 drought probe: food_ratio=0.54 food_need=0.54 sat 0.80 -> 0.78
 migration probe: Zahar (hungry) moved_out=1.9, destinations grew: Rauora
 tech diffusion: 3 technologies known by 2+ realms
 war probe: Qezitu vs Zanuzanai battles=2 dead=4 score=-0.46 active=true
-     [small_harsh] seed=4242 years=400 time=150.5s pop=47772 cities=5 techY100=21/37 wars=13/13 treaties=20 events=4097
-     [small_gentle] seed=777 years=400 time=208.8s pop=47526 cities=5 techY100=21/37 wars=47/46 treaties=48 events=3649
-     [large_harsh] seed=2027 years=400 time=227.8s pop=47532 cities=8 techY100=23/37 wars=60/60 treaties=50 events=4855
-     checks: 32 total, 0 failed, wall=229.3s
-TOTAL: 438 passed, 0 failed in 234.6s
+     [small_harsh] seed=4242 years=400 time=107.5s pop=53570 cities=8 techY100=21/37 wars=7/7(maxpair=7) works=27/27 treaties=19 events=4161
+     [small_gentle] seed=777 years=400 time=138.1s pop=56300 cities=10 techY100=21/37 wars=24/24(maxpair=11) works=40/40 treaties=38 events=3523
+     [large_harsh] seed=2027 years=400 time=168.5s pop=55475 cities=7 techY100=23/37 wars=23/23(maxpair=8) works=40/40 treaties=32 events=4761
+     checks: 35 total, 0 failed, wall=170.0s
+TOTAL: 509 passed, 0 failed in 175.2s
 ```
 
 ### Historical soak results (400 years per profile)
 
 | Profile | Seed / size / rules | Final pop | Largest settlement | Cities (ever) | Tech at Y100 / full tree | Wars declared / concluded | Treaties signed | Events / cause links / chains |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| small_harsh | 4242, Small, land 0.36, volatility 1.4 | 47,772 | 7,258 | 5 | 21/37, first full tree Y205 | 13 / 13 | 20 (9 in force at peak) | 4,097 / 1,442 / 30 two-step, 19 three-step |
-| small_gentle | 777, Small, land 0.42, volatility 0.6 | 47,526 | 2,539 | 5 | 21/37, first full tree Y214 | 47 / 46 | 48 (8 in force at peak) | 3,649 / 1,135 / 199 two-step, 156 three-step |
-| large_harsh | 2027, Large (50×30), land 0.34, volatility 1.15 | 47,532 | 2,404 | 8 | 23/37, first full tree Y204 | 60 / 60 | 50 (8 in force at peak) | 4,855 / 1,821 / 330 two-step, 269 three-step |
+| small_harsh | 4242, Small, land 0.36, volatility 1.4 | 53,570 | 7,301 | 8 | 21/37, first full tree Y206 | 7 / 7 | 19 (8 in force at peak) | 4,161 / 1,513 / 74 two-step, 63 three-step |
+| small_gentle | 777, Small, land 0.42, volatility 0.6 | 56,300 | 3,068 | 10 | 21/37, first full tree Y239 | 24 / 24 | 38 (9 in force at peak) | 3,523 / 1,086 / 161 two-step, 133 three-step |
+| large_harsh | 2027, Large (50×30), land 0.34, volatility 1.15 | 55,475 | 2,710 | 7 | 23/37, first full tree Y204 | 23 / 23 | 32 (8 in force at peak) | 4,761 / 1,672 / 171 two-step, 144 three-step |
 
 All three profiles kept four realms alive through year 400, stayed within price ratios of 0.42×–3.45× of
 base values, had no NaN/infinite/negative stocks, treasury, population or satisfied needs, and ended
-with settlements fed (minimum settlement food coverage 0.74–1.00, no low-food or low-security streaks,
-no unrouted hungry settlements). Each had settlements decline from their peak (9, 13, and 9 settlements fell to 85% or less of peak;
-no full abandonment occurred in these three seeds and no abandonment events were recorded), gradual
-growth (maximum settlement year-over-year growth 1.03×), migration events (23, 39 and 33), and at
-least one war and one treaty in the second half and in the final century; the longest peace streak
-was 131 years. On market chains, multi-settlement realms had active trade routes in 99.2%, 99.9%
-and 99.5% of eligible post-warmup realm-years (longest gap 4, 1 and 5 years); every settlement kept
-trade-eligible market access except 9, 9 and 10 single settlement-years (longest gap 1 year each,
-none at the end), while single-settlement realms operated as local markets for 77, 5 and 30
-settlement-years. Active route coverage was 78%, 70% and 73% of settlement-years (a route exists
-when cargo actually flows that year); there were no unrouted hungry or isolated unfed
-settlement-years. The profile-0 year-200 save round-tripped to the same canonical state and its
-20-year continuation matched state, world history, events, last event ID and settlement count
-exactly; compaction kept valid references (`before=9000 after=6751 new_id=9001`).
+with settlements fed (minimum settlement food coverage 1.00, no low-food or low-security streaks,
+no unrouted hungry settlements). Each had settlements decline from their peak (8, 12, and 13 settlements
+fell to 85% or less of peak; no full abandonment occurred in these three seeds and no abandonment
+events were recorded), gradual growth (maximum settlement year-over-year growth 1.03×), migration
+events (22, 38 and 36), and at least one war and one treaty in the second half and in the final
+century; the longest peace streak was 131 years. On market chains, active route coverage was 75%,
+71% and 72% of settlement-years; every settlement kept trade-eligible market access except 9, 9 and
+10 single settlement-years (longest gaps 1–2 years, none at the end), while single-settlement realms
+operated as local markets for 77, 5 and 30 settlement-years. The profile-0 year-240 save round-tripped
+to the same canonical state and its 20-year continuation matched state, world history, events, last
+event ID and settlement count exactly; compaction kept valid references (`before=9000 after=6751
+new_id=9001`).
+
+Late-game progression after mastery, final values:
+
+| Profile | Tech full Y | Works starts/completions | First start/finish Y | Last finish Y | Completed at end (active) | Realms with works | Final era | Max prestige |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| small_harsh | 206 | 29 / 27 | 206 / 216 | 397 | 27 (2 active) | 3 | Age of Great Works | 87 |
+| small_gentle | 239 | 40 / 40 | 239 / 249 | 375 | 40 (0) | 4 | Age of Great Works | 87 |
+| large_harsh | 204 | 40 / 40 | 204 / 214 | 371 | 40 (0) | 4 | Age of Great Works | 87 |
+
+The 400-year runs therefore have a real late game: in Large harsh, the first Great Work starts the
+same year the last technology falls (204), the first finishes in 214, and completions continue to
+371; in Small harsh, work continues to the final years (last finish 397, two projects still under
+construction at year 400). Every profile reaches the new Age of Great Works and every completed
+work is reflected in prestige (max 87 vs starting 5).
 
 Earlier development probes on Standard size before the final preset fix:
 
@@ -126,10 +145,11 @@ were explicit Standard worlds.
 1. **Diplomacy could settle into permanent war or permanent peace.** Non-aggression pacts and
    alliances never expired and declarations could stall indefinitely. Pacts now have terms (36-year
    NAPs, 60-year alliances) with renewal gaps (8 and 12 years), are renounced when relations fall,
-   and quarterly border/court incidents reduce goodwill and create grievances. Peace truces last 10
-   years and war cooldowns are 10–12 years, so wars conclude and realms recover. War declarations
-   cite a recent diplomacy or politics event; battles, captures, eliminations and peace treaties
-   cite the war's cause chain, producing genuine multi-step causal links.
+   and quarterly border/court incidents reduce goodwill and create grievances. Peace truces now
+   start at 12 years and grow with repeat wars between the same pair (capped at 32), with a 15-year
+   war cooldown, so wars conclude and realms recover. War declarations cite a recent diplomacy or
+   politics event; battles, captures, eliminations and peace treaties cite the war's cause chain,
+   producing genuine multi-step causal links.
 2. **Technology and growth ran away or stalled.** Technology costs are era-scaled (37 technologies,
    40,450 total research), population research scales down, knowledge diffusion is 0.25, and
    demography is food-limited so population settles near what the land can feed. Housing capacity
@@ -150,8 +170,8 @@ were explicit Standard worlds.
    duplicated references.
 6. **Loading a save diverged from the original timeline.** `SaveManager.load_slot` recomputed
    civilization modifiers with `Effects.refresh` on load. It now trusts saved modifiers and only
-   refreshes empty ones (older saves), so a year-200 save round-trips and continues identically for
-   20 years.
+   refreshes empty ones (older saves), so a mid-campaign save (now taken at year 240) round-trips
+   and continues identically for 20 years.
 7. **Blob-less save fallback returned the wrong object.** When `world_blob` was missing or damaged,
    `_read_world_dict` returned the whole save envelope instead of its `world` dictionary, so the
    readable JSON fallback could not restore a world. It now returns `root["world"]`; the test suite
@@ -164,6 +184,38 @@ were explicit Standard worlds.
    trade capacity), trade capacity, sea-trade modifiers and treaties/wars/embargoes, and
    `set_region_owner` invalidates it; regression checks cover the infrastructure and sea-trade
    inputs.
+
+### Late-game progression and war turbulence review (current pass)
+
+1. **Mastery was a dead end.** Baseline Large harsh (seed 2027) and the other soak profiles showed
+   the first realm finishing all 37 technologies in year 204–205 (214 in Small gentle), after which
+   research points had no use, goals read "No research focus is set", prestige stayed at 5, and
+   treasuries piled up to 46k. **Added Great Works:** 10 national projects defined in
+   `data/works/great_works.json`, one active per realm, paid from scaled gold plus pooled realm
+   goods, advanced monthly by research and administrative efficiency, gated by full mastery and
+   earlier completion counts (2, 5, 6), and finished with permanent modifiers, prestige, linked
+   events, AI goals, a Manage Start button, Atlas/Chronicle views, Spark of Insight support, and a
+   new final era (Age of Great Works). Initial work costs were too quick (all 40 works finished by
+   about year 350–360), so effort was raised by roughly 1.55× from the first draft; final soak runs
+   have the first work complete in year 214 (Large harsh) and completions continuing to year 371–397.
+   Legacy full-tree saves without the new fields get a mastery event on the next monthly step and
+   start Great Works normally.
+2. **60 wars in 400 years in Large harsh was too turbulent.** Baseline Large harsh (seed 2027,
+   400 years) declared and concluded 60 wars, spent 66 years at active war, signed 50 treaties, and
+   usually ended wars in 1–2 years after 3–5 battles with war scores of 32–48 and one seized
+   district. The same weakened neighbour (Garangard) was attacked repeatedly: `Thalara→Garangard`
+   18 wars, `Ulfiheim→Garangard` 18, `Soleim→Thalara` 16, `Ulfiheim→Thalara` 7 and
+   `Garangard→Ulfiheim` 1 — 36 of 60 wars hit Garangard, mostly at the 10-year truce expiry. This
+   was judged too turbulent and exploitative. **Tuned war pacing:** truces last 12 years plus 4
+   years per prior war between the same pair in the last 60 years (max 32); war cooldown is 15
+   years; AI war scoring penalizes recent own wars (30 years, −0.10 each) and recent wars against
+   the same target (45 years, −0.24 each), skips war above 0.38 exhaustion, and rolls a 2%–18%
+   monthly chance. **After:** Large harsh fell to 23 declared/23 concluded wars (one per ~17 years),
+   46 active war years (11.5%, max streak 3 years, at most 2 concurrent), max 8 wars for any pair
+   (Ulfiheim–Garangard), and 32 treaties; it still has 12 wars and 14 treaties in the second half
+   and 4 wars and 6 treaties in the last century. Small harsh fell from 13 to 7 wars and Small
+   gentle from 47 to 24, both keeping late wars and treaties. The soak now enforces a total-war
+   ceiling (years/8 + 1) and a per-pair cap of 14, and reports max pair wars.
 
 ### Simulation and data
 
@@ -233,7 +285,45 @@ were explicit Standard worlds.
 
 ## 4. Browser verification log
 
-### Final export verification (soak pass)
+### Current pass: Large world and Great Works in the browser
+
+Final export rebuilt after the Great Works and war tuning (`index.html`, `index.js` 277 KB,
+`index.wasm` about 31 MB, `index.pck` about 1.1 MB; export exit 0) and served by `dev_server.py`
+on port 3000. The cloud preview browser ran at 500×659 CSS pixels with a clean app console (only
+the usual WebGL ReadPixels performance warnings caused by screenshots; every request returned
+200). Results:
+
+- **Fresh Large world:** New World dialog opened with the live preview; selected **Large** (50×30,
+  8 realms) and clicked Create World. The world **Aethreach** started in Steward mode with all
+  eight realm markers, the full HUD, inspector, ticker and layer rail rendered and responsive.
+  Clicking **+ Month** three times advanced the paused world's calendar and refreshed people and
+  ticker values. The World Atlas opened from the top bar and listed eight realms with the new
+  **Works** column and a Great Works section explaining that no realm has mastered all sciences
+  yet. Pressing **T** opened the Chronicle with all type filters including **Great Works**;
+  Escape closed it. No script errors appeared in the console or network log.
+- **Late-game Large save through the normal Load modal:** a Large 50×30 four-realm world
+  (Yssvale, seed 2027, land 0.34, volatility 1.15) was simulated headlessly to Year 240 and
+  switched to Manage for the player realm Soleim, then injected into the browser's IndexedDB
+  `FILE_DATA` store under `/userfs/godot/app_userdata/WORLDSEED/saves/save_1.json`. The Load
+  modal listed Slot 1 as **"Yssvale · Year 240 · Age of Steam & Inquiry · Manage · 4 realms ·
+  11,034 people · 39 settlements"** with label "Large world — Year 240". Loading opened the full
+  Large map and player realm (Soleim). The realm panel's **Great Works** section showed
+  **Completed 3 of 10**, **Building: National Museum 66%** with its progress bar and gains, the
+  completed works, and the available/locked project list with Start buttons (one project at a
+  time, later works showing their min-work reason). Clicking **+ Year** advanced the date from
+  Year 240 to **Year 241** (people 11,034 → 11,614), with the panel and progress still live. The
+  Atlas showed the **Works** column as 3, 2, 2, 0 for Soleim, Ulfiheim, Garangard and Thalara,
+  plus the new **Great Works** section listing each mastered realm and its active project (for
+  example Soleim 3 of 10, Ulfiheim 2 of 10 building Model Ironworks, Garangard 2 of 10 building
+  National Museum). Opening the Chronicle and clicking the **Great Works** filter showed work
+  completion entries (e.g. "Year 240 — Soleim completes the first National Museum in the world") with
+  their description, gains, cause chain and Where chips. The console remained clean of errors.
+- **Method note:** the Large fixture was injected only to get a late-game world into the sandboxed
+  browser filesystem; both worlds were opened through the unmodified game UI. The temporary
+  fixture copy and screenshots were removed from the workspace afterwards; the export contains
+  only normal game files.
+
+### Earlier pass: final export verification (soak pass)
 
 The Web export was rebuilt twice in this pass (after the soak work and again after the final
 trade-cache and save-fallback fixes) and served by `dev_server.py` on port 3000 in the preview
@@ -325,10 +415,12 @@ unless noted):
 - Clicking every Build / Upgrade / Found / law / tax / research / reform / gift / treaty / embargo /
   war / peace / power-use button and confirming the resulting toasts and state changes on screen.
   The underlying inspector handlers for tax, research focus, build, infrastructure, law toggle,
-  reform, gift, and founding are now invoked in the headless UI smoke against the live world (8
-  actions, all passing), and simulation logic for the rest is covered by the 438-check suite. The
-  auditor also upgraded a marketplace and founded a settlement with real browser clicks. Treaty
-  proposals, embargo, war/peace buttons, and power-use buttons were not clicked in the browser.
+  reform, gift, founding, and starting a Great Work are now invoked in the headless UI smoke
+  against the live world (9 actions, all passing), and simulation logic for the rest is covered by
+  the 509-check suite. The auditor also upgraded a marketplace and founded a settlement with real
+  browser clicks. Treaty proposals, embargo, war/peace buttons, power-use buttons, and clicking a
+  Great Work Start button in the browser were not clicked in the browser (headless UI smoke and
+  unit tests cover the handler and costs).
 - Load modal layout and Load in the browser were verified on the final export (old save and
   long-running save). Restore Backup and Delete buttons were not clicked in the browser (covered
   by automated tests and headless UI smoke). Delete has no confirmation dialog; it acts
@@ -342,30 +434,46 @@ unless noted):
   opened had only uncaused later entries).
 - Native desktop window at 1440×900 and above, window resizing, minimum size 1050×680, high-DPI
   displays, touch input, Firefox/Safari, and mobile browsers.
-- Multi-hour browser sessions, Large-size (50×30) worlds running continuously in the browser, and
-  browser storage quota limits. A Year-241 Small world (7.7 MB save) loaded and stayed responsive
-  for paused stepping and all panels.
+- Multi-hour browser sessions, Large-size (50×30) worlds running continuously at speed for long
+  periods, and browser storage quota limits. This pass created a fresh Large 8-realm world and
+  loaded a Year-240 Large 4-realm save (11 MB file, 39 settlements) in the browser, and checked
+  paused + Month / + Year stepping, Atlas, Chronicle, and the Great Works realm panel; it did not
+  leave a Large world running continuously at 3× speed.
 
 ## 5. Balance observations and open concerns
 
-- **400-year worlds are active without deadlock:** every soak profile had wars in both halves and
-  the final century (13, 47 and 60 declared over 400 years) and treaties in the final century (11,
-  14 and 8 signed), with longest peace streaks of 131, 43 and 41 years. Wars are short (longest
-  active streak 3–6 years, at most 2 concurrent) and all concluded or were still active at the
-  end. The Small harsh world has far fewer wars (13) than Small gentle (47) and Large harsh (60),
-  reflecting how its realms and borders are distributed; monitor whether players find 60 wars in
-  400 years too turbulent.
+- **War pacing after tuning:** the 400-year soak now has 7, 24 and 23 wars declared (Small harsh,
+  Small gentle, Large harsh), all concluded, with max pair counts 7, 11 and 8 and treaties signed
+  19, 38 and 32; every profile still has wars in both halves and wars and treaties in the final
+  century (wars 2/6/4, treaties 9/13/6). Active war time is 15, 53 and 46 years (max streaks 3, 6
+  and 3 years; at most 2 concurrent), and longest peace streaks are 131, 43 and 41 years. Large
+  harsh dropped from 60 wars to 23 and from 18 wars for one pair to 8, so the previous "raid the
+  weakened neighbour every decade" pattern is much reduced without freezing diplomacy. Whether
+  Large harsh at 23 wars (about one per 17 years) feels right in manual play, and whether a player
+  can still deliberately start a war through Manage diplomacy, need human playtesting; the
+  soak's cap is total-war ≤ years/8 + 1 and max pair ≤ 14.
 - **Cities and technology in the long run:** settlements grew from founding bands of 237–255 people
-  to 2,404–7,258 people; 5, 5 and 8 settlements reached City and Metropolis. Every profile had
-  settlements decline (9, 13 and 9 settlements fell to 85% or less of peak; no full abandonment
+  to 2,710–7,301 people; 8, 10 and 7 settlements reached City and Metropolis. Every profile had
+  settlements decline (8, 12 and 13 settlements fell to 85% or less of peak; no full abandonment
   occurred in these three seeds, though the abandonment path and its chronicle/compaction handling
   are covered by the construction and compaction checks). The City tier threshold was lowered from
-  2,500 to 2,000 during this rebalance; the Large harsh profile's largest settlement peaked at
-  2,404, so that boundary is load-bearing for that seed. The first realm finished all 37
-  technologies in year 204–214, so nobody finishes in the first century, but after about year 215
-  research has no new technologies to unlock; future eras or repeatable research would give the
-  late game more depth. Politics, environment and disaster events dominate the chronicle; culture
-  events are rare (5 per profile).
+  2,500 to 2,000 during the earlier rebalance. The first realm finishes all 37 technologies in
+  year 204–239; late-game depth now comes from Great Works rather than new technologies.
+  Politics, environment and disaster events still dominate the chronicle; culture events outside
+  Great Works remain rare (6 per profile).
+- **Late-game Great Works:** after the effort increase, Small harsh completes 27 works (3 of 4
+  realms hold completed works and 2 more projects are active at year 400), Small gentle and Large
+  harsh each complete all 40 works with
+  last completions in year 375 and 371, and all profiles reach Age of Great Works with max
+  prestige 87. Great Works effects stack: a realm that completes all ten gains sizable permanent
+  bonuses across infrastructure, food, health, research, commerce, industry, administration and
+  culture. In Small gentle and Large harsh there are no unstarted works left after year 375/371,
+  so the last 25–30 years of a 400-year campaign have no new project to start; more works, higher
+  late-tier effort, or repeatable upkeep projects would extend that tail.
+- **Late-game treasury:** Small harsh ended with one realm holding about 125k gold while the other
+  profiles ended with 36k–38k, even after building most works; treasury has no sink beyond the
+  fixed work costs and the AI reserve. This is a remaining balance rough edge, not a correctness
+  problem (all values are finite and non-negative).
 - **Food, prices and market chains are stable but rarely strained:** price ratios stayed between
   0.42× and 3.45× of base values with no permanent zero or hyperinflation (longest extreme streak
   2–4 years, max extreme share 1%; final-year mean prices are also checked). Average food coverage

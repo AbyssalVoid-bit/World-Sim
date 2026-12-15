@@ -4,7 +4,8 @@ extends RefCounted
 
 const AGE_NAMES: Array[String] = [
 	"Age of First Hearths", "Age of Bronze & Letters", "Age of Iron & Codices",
-	"Age of Sail & Scholars", "Age of Reason & Industry", "Age of Steam & Inquiry"
+	"Age of Sail & Scholars", "Age of Reason & Industry", "Age of Steam & Inquiry",
+	"Age of Great Works"
 ]
 const AGE_THRESHOLDS: Array[float] = [0.10, 0.28, 0.50, 0.72, 0.90]
 const EFFECT_LABELS: Dictionary = {
@@ -22,8 +23,55 @@ const EFFECT_LABELS: Dictionary = {
 	"infrastructure": "infrastructure", "culture_spread": "cultural spread",
 	"migration": "migration", "forest_recovery": "forest recovery",
 	"food_reserve": "food reserves", "water_efficiency": "water efficiency",
-	"workforce": "workforce", "storage": "storage", "order": "public order"
+	"workforce": "workforce", "storage": "storage", "order": "public order",
+	"scholar_satisfaction": "scholar contentment", "merchant_satisfaction": "merchant contentment",
+	"landowner_satisfaction": "landowner contentment"
 }
+
+
+static func known_count(civ: CivilizationState) -> int:
+	var n: int = 0
+	if civ == null:
+		return 0
+	for tid: String in GameData.technologies:
+		if civ.has_tech(tid):
+			n += 1
+	return n
+
+
+static func is_fully_learned(civ: CivilizationState) -> bool:
+	if civ == null or GameData.technologies.is_empty():
+		return false
+	for tid: String in GameData.technologies:
+		if not civ.has_tech(tid):
+			return false
+	return true
+
+
+static func record_mastery_event(world: WorldState, civ: CivilizationState, last_tech_event: int = 0, last_tech_name: String = "") -> int:
+	if civ.mastery_event_id > 0:
+		return civ.mastery_event_id
+	var cap: SettlementState = world.settlement(civ.capital_id)
+	var loc: String = cap.name if cap != null else civ.name
+	var region_id: int = cap.region_id if cap != null else -1
+	var cause_ids: Array[int] = []
+	if last_tech_event > 0:
+		cause_ids.append(last_tech_event)
+	var causes: Array[String] = ["Every known field of study now has a school and a master in %s." % civ.name]
+	if last_tech_event > 0:
+		var final_name: String = last_tech_name if last_tech_name != "" else "its final discovery"
+		causes.append("Mastery of %s completed the realm's grasp of all %d known sciences." % [final_name, GameData.technologies.size()])
+	var eid: int = world.record_event("tech", "Scholars of %s master all known sciences" % civ.name,
+		"With every field of study now taught in %s, the realm enters an age of mastery. Its academies can plan Great Works that will take years to finish and will change the realm for centuries." % civ.name,
+		3, {"civ_ids": [civ.id], "settlement_id": cap.id if cap != null else -1, "region_id": region_id,
+		"causes": causes, "cause_ids": cause_ids,
+		"immediate": "Great Works are now open to %s. Research points will speed work on the realm's active Great Work." % civ.name,
+		"location": loc, "icon": "sun"})
+	civ.mastery_event_id = eid
+	civ.log_decision("Mastered all known sciences — Great Works are now open to the realm.", world.year)
+	if civ.ruler != null:
+		civ.ruler.add_history("Year %d — Scholars mastered every known science." % world.year)
+	return eid
 
 
 static func available_techs(civ: CivilizationState) -> Array[String]:
@@ -60,6 +108,7 @@ static func simulate_month(world: WorldState) -> void:
 			continue
 		var available: Array[String] = available_techs(civ)
 		if available.is_empty():
+			civ.research_focus = ""
 			continue
 		if civ.research_focus == "" or not available.has(civ.research_focus):
 			civ.research_focus = choose_research_focus(world, civ)
@@ -95,8 +144,9 @@ static func _check_completion(world: WorldState, civ: CivilizationState, tid: St
 		for bid: String in unlocks:
 			names.append(GameData.building_name(bid))
 		unlock_text = " New works unlocked: %s." % ", ".join(names)
+	var completion_event: int = 0
 	if source_name != "":
-		world.record_event("tech", "Knowledge of %s reaches %s" % [str(tdef.get("name", tid)), civ.name],
+		completion_event = world.record_event("tech", "Knowledge of %s reaches %s" % [str(tdef.get("name", tid)), civ.name],
 			"Merchants and scholars carried the art of %s from %s to %s." % [str(tdef.get("name", tid)).to_lower(), source_name, civ.name],
 			1, {"region_id": loc_region, "settlement_id": capital.id if capital != null else -1,
 			"civ_ids": [civ.id], "causes": ["Trade and travel carried new techniques across borders."],
@@ -110,21 +160,23 @@ static func _check_completion(world: WorldState, civ: CivilizationState, tid: St
 			var lib: SettlementState = owner_settlements[0]
 			if lib.has_building("library") or lib.has_building("school"):
 				causes.append("Schools and libraries in %s gave the idea a home." % lib.name)
-		world.record_event("tech", "Scholars of %s master %s" % [civ.name, str(tdef.get("name", tid))],
+		completion_event = world.record_event("tech", "Scholars of %s master %s" % [civ.name, str(tdef.get("name", tid))],
 			"%s has discovered %s. %s" % [civ.name, str(tdef.get("name", tid)), str(tdef.get("description", ""))],
 			2, {"region_id": loc_region, "settlement_id": capital.id if capital != null else -1,
 			"civ_ids": [civ.id], "causes": causes, "cause_ids": cause_ids,
 			"immediate": "%s.%s" % [summary, unlock_text], "location": loc_name, "icon": "book"})
 	world.first_buildings["tech_" + tid] = true
-	update_world_era(world, true)
-	if civ.ruler != null:
-		civ.ruler.add_history("Year %d — Scholars mastered %s." % [world.year, str(tdef.get("name", tid))])
 	# Choose the next focus automatically; the player may override it later.
 	var remaining: Array[String] = available_techs(civ)
 	if not remaining.is_empty():
 		civ.research_focus = choose_research_focus(world, civ)
 	else:
 		civ.research_focus = ""
+	if is_fully_learned(civ) and civ.mastery_event_id == 0:
+		record_mastery_event(world, civ, completion_event, GameData.tech_name(tid))
+	update_world_era(world, true)
+	if civ.ruler != null:
+		civ.ruler.add_history("Year %d — Scholars mastered %s." % [world.year, str(tdef.get("name", tid))])
 	return true
 
 
@@ -250,23 +302,41 @@ static func update_world_era(world: WorldState, log_event: bool = true) -> void:
 		return
 	var total_techs: int = maxi(1, GameData.technologies.size())
 	var known: float = 0.0
+	var total_works: int = 0
+	var all_mastered: bool = true
 	for c: CivilizationState in alive:
 		known += float(c.techs.size())
+		var wcount: int = 0
+		for wid: String in c.great_works:
+			if bool(c.great_works[wid]) and GameData.great_works.has(wid):
+				wcount += 1
+		total_works += wcount
+		if not is_fully_learned(c):
+			all_mastered = false
 	var progress: float = known / float(alive.size() * total_techs)
 	var new_idx: int = 0
 	for i: int in range(AGE_THRESHOLDS.size()):
 		if progress >= AGE_THRESHOLDS[i]:
 			new_idx = i + 1
+	# The final age opens when every living realm has mastered all sciences and
+	# the living realms have completed at least two Great Works per realm between them.
+	if all_mastered and total_works >= alive.size() * 2:
+		new_idx = AGE_NAMES.size() - 1
 	new_idx = clampi(new_idx, 0, AGE_NAMES.size() - 1)
 	if new_idx != world.era_index:
 		var old_name: String = world.era_name
 		world.era_index = new_idx
 		world.era_name = AGE_NAMES[new_idx]
 		if log_event and new_idx > 0:
+			var era_cause: String = "Living civilizations have mastered %d of the world's %d known arts and sciences between them." % [int(round(known)), total_techs]
+			var era_next: String = "New tools, ideas, and institutions are spreading across the world."
+			if new_idx == AGE_NAMES.size() - 1:
+				era_cause = "Every living realm has mastered all known sciences and completed %d Great Works between them." % total_works
+				era_next = "Grand public works now reshape trade, health, learning, and the power of the state."
 			world.record_event("culture", "The world enters the %s" % world.era_name,
 				"The shared learning of the world's civilizations has crossed a new threshold. Scholars now speak of the %s, leaving behind the %s." % [world.era_name, old_name],
-				3, {"civ_ids": [], "causes": ["Living civilizations have mastered %d of the world's %d known arts and sciences between them." % [int(round(known)), total_techs]],
-				"immediate": "New tools, ideas, and institutions are spreading across the world.", "location": "Known World", "icon": "sun"})
+				3, {"civ_ids": [], "causes": [era_cause],
+				"immediate": era_next, "location": "Known World", "icon": "sun"})
 	else:
 		world.era_name = AGE_NAMES[new_idx]
 	# Keep it fresh even if only the index was loaded from an older save.

@@ -41,6 +41,11 @@ static func refresh(civ: CivilizationState) -> Dictionary:
 		if bool(civ.laws[lid]):
 			var law: Dictionary = GameData.laws.get(lid, {})
 			_add_effects(mods, law.get("effects", {}))
+	# Completed Great Works leave lasting improvements on the realm.
+	for wid: String in civ.great_works:
+		if bool(civ.great_works[wid]):
+			var work: Dictionary = GameData.great_works.get(wid, {})
+			_add_effects(mods, work.get("effects", {}))
 	# Ruler traits and personal skills
 	if civ.ruler != null:
 		for trait_id: String in civ.ruler.traits:

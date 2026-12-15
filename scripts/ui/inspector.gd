@@ -755,7 +755,10 @@ func _build_civ(world: WorldState, cid: int) -> void:
 	_kv(tcard, "Discoveries", "%d of %d" % [_tech_count(civ), GameData.technologies.size()])
 	var focus: String = civ.research_focus
 	var focus_cost: float = 50.0
-	if focus != "":
+	var mastered: bool = TechnologySim.is_fully_learned(civ)
+	if mastered:
+		tcard.add_child(UIKit.wrapped("All %d known sciences are mastered. Scholars and engineers now speed the realm's Great Works." % GameData.technologies.size(), 11, UITheme.dim()))
+	elif focus != "":
 		var fdef: Dictionary = GameData.technologies.get(focus, {})
 		focus_cost = float(fdef.get("cost", 50.0))
 		var prog: float = clampf(float(civ.research.get(focus, 0.0)) / maxf(focus_cost, 1.0), 0.0, 1.0)
@@ -763,7 +766,7 @@ func _build_civ(world: WorldState, cid: int) -> void:
 		tcard.add_child(UIKit.wrapped(str(fdef.get("description", "")), 11, UITheme.dim()))
 	else:
 		tcard.add_child(UIKit.dim_label("No research focus is set. Scholars will choose one soon."))
-	if can_manage:
+	if can_manage and not mastered:
 		var avail: Array[String] = TechnologySim.available_techs(civ)
 		avail.sort_custom(func(a: String, b: String) -> bool: return float(GameData.technologies[a].get("cost", 50.0)) < float(GameData.technologies[b].get("cost", 50.0)))
 		for tid: String in avail:
@@ -774,6 +777,50 @@ func _build_civ(world: WorldState, cid: int) -> void:
 			var cur: float = float(civ.research.get(tid, 0.0))
 			var tname: String = str(tdef.get("name", tid.capitalize()))
 			_list_button(tcard, tname, "%d research points%s · %s" % [int(tcost), (" · %d already gathered" % int(cur)) if cur > 0.5 else "", str(tdef.get("description", ""))], func() -> void: _do_focus(tid), "Study")
+	# Great Works: late-game national projects that open after full mastery.
+	_section("Great Works")
+	var gcard: VBoxContainer = _card_vbox(12, 10)
+	var done_works: int = ProgressSim.completed_count(civ)
+	if not mastered:
+		gcard.add_child(UIKit.wrapped("Great Works open when the realm has mastered all %d known sciences (%d of %d so far). Each is a long national project with a lasting effect on the realm." % [GameData.technologies.size(), _tech_count(civ), GameData.technologies.size()], 11, UITheme.faint()))
+	else:
+		_kv(gcard, "Completed", "%d of %d" % [done_works, GameData.great_works.size()])
+		if civ.active_great_work != "":
+			var awid: String = civ.active_great_work
+			var adef: Dictionary = GameData.great_works.get(awid, {})
+			var effort: float = maxf(float(adef.get("effort", 1.0)), 1.0)
+			var wprog: float = clampf(civ.great_work_progress / effort, 0.0, 1.0)
+			_bar_stat(gcard, "Building: " + str(adef.get("name", awid)), wprog, "%d%%" % int(round(wprog * 100.0)), UITheme.teal())
+			var again: String = TechnologySim.effects_summary(adef.get("effects", {}))
+			gcard.add_child(UIKit.wrapped("%s%s" % [str(adef.get("description", "")), (" Gains: " + again + ".") if again != "" else ""], 11, UITheme.dim()))
+		else:
+			gcard.add_child(UIKit.dim_label("No Great Work is under construction."))
+		var done_names: Array = []
+		for wid: String in GameData.great_works:
+			if bool(civ.great_works.get(wid, false)):
+				done_names.append(str(GameData.great_works[wid].get("name", wid)))
+		if not done_names.is_empty():
+			gcard.add_child(UIKit.wrapped("Completed: " + ", ".join(done_names), 11, UITheme.dim()))
+		if done_works < GameData.great_works.size():
+			if not can_manage:
+				gcard.add_child(UIKit.wrapped("Autonomous rulers choose a Great Work when the treasury and stores are ready.", 11, UITheme.faint()))
+			for wid2: String in GameData.great_works:
+				if bool(civ.great_works.get(wid2, false)) or wid2 == civ.active_great_work:
+					continue
+				var wdef: Dictionary = GameData.great_works[wid2]
+				var wname: String = str(wdef.get("name", wid2))
+				var wchk: Dictionary = ProgressSim.can_start_work(world, civ, wid2)
+				var wcost: Dictionary = wchk.get("cost", ProgressSim.work_cost(world, civ, wid2))
+				var wsub: String = "Cost: %s · Gains: %s · +%d prestige" % [_cost_text(wcost), TechnologySim.effects_summary(wdef.get("effects", {})), int(round(float(wdef.get("prestige", 0.0))))]
+				if not bool(wchk["ok"]):
+					wsub = str(wchk.get("reason", "")) + " · " + wsub
+				if can_manage:
+					var wid_copy: String = wid2
+					_list_button(gcard, wname, wsub, func() -> void: _do_start_work(wid_copy), "Start", "primary" if bool(wchk["ok"]) else "secondary", not bool(wchk["ok"]), str(wchk.get("reason", "")))
+				else:
+					gcard.add_child(UIKit.wrapped("%s — %s" % [wname, wsub], 11, UITheme.dim()))
+			if can_manage:
+				gcard.add_child(UIKit.wrapped("Only one Great Work can be under construction at a time. Monthly progress rises with research output and the quality of administration.", 11, UITheme.faint()))
 	# Charts.
 	_section("Realm history")
 	var hp: Array = _hist_points(civ.history, "pop")
@@ -1141,6 +1188,14 @@ func _do_reform(gid: String) -> void:
 	var gname: String = GameData.government_name(gid)
 	var res: Dictionary = PoliticsSim.reform_government(app.world, me, gid, "The ruler and council proclaimed a new %s." % gname, true)
 	_after_action(bool(res.get("ok", false)), str(res.get("message", res.get("reason", "The reform failed."))))
+
+
+func _do_start_work(wid: String) -> void:
+	var me: CivilizationState = app.player_civ()
+	if me == null:
+		return
+	var res: Dictionary = ProgressSim.start_work(app.world, me, wid, true)
+	_after_action(bool(res.get("ok", false)), str(res.get("message", "The Great Work could not be started.")))
 
 
 func _do_diplomacy(kind: String, other_id: int) -> void:

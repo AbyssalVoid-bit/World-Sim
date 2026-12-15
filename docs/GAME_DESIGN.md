@@ -141,6 +141,17 @@ goods, workers, terrain requirements where relevant, optional technology require
 - Completed technologies unlock content and are recorded as events with causes. Knowledge also
   diffuses: realms in contact (treaties, cultural proximity) can learn technologies others already
   hold. World eras advance when enough realms hold era-defining knowledge.
+- **Mastery and Great Works:** mastering all 37 known sciences records a milestone event and opens
+  ten Great Works. Research points keep their value after the last discovery: monthly progress on
+  a realm's active Great Work comes from `0.6 + research points × 0.10 + average admin efficiency ×
+  0.7`. Each realm works on one project at a time. Starting costs gold (scaled by settlement count
+  and population) plus pooled goods from the realm's settlements. Larger works unlock after 2, 5,
+  and 6 earlier completions. Completion applies permanent modifiers through `Effects.refresh`,
+  grants prestige, records a linked event, and can chain to the next project. Autonomous rulers
+  choose works by utility (research, health, food, commerce, industry, order, culture, and
+  personality) when treasury and stores allow. A new final world era, **Age of Great Works**, opens
+  when every living realm has mastered all sciences and the living realms have completed at least
+  twice as many Great Works as there are living realms.
 
 ### 4.5 Politics and society
 
@@ -179,12 +190,15 @@ goods, workers, terrain requirements where relevant, optional technology require
   occupied or transferred. A realm whose settlements are all lost is eliminated and its remaining
   regions are released.
 - Peace can be negotiated by AI or by the player (suing for peace), or forced by exhaustion. Peace
-  records a truce year and a linked event.
+  records a truce year and a linked event. Truces last 12 years plus 4 years for each earlier war
+  between the same pair in the last 60 years (capped at 32), and both sides get a 15-year war
+  cooldown. AI war scoring penalizes recent own wars (last 30 years) and recent wars against the
+  same target (last 45 years) and declines to start wars above 0.38 war exhaustion;
 
 ### 4.8 History and causality
 
 Every recorded event contains: unique sequential `id`, `year`, `month`, `type` (settlement, civ,
-tech, environment, disaster, diplomacy, war, politics, economy, culture, migration, misc),
+tech, work, environment, disaster, diplomacy, war, politics, economy, culture, migration, misc),
 `title`, `text`, `importance` (1–3), `location`, `region_id`, `settlement_id`, `civ_ids`,
 `causes` (text list), `cause_ids` (earlier event ids), `immediate`, `followed_by` (later event
 ids), and `icon`. Adding an event automatically appends its id to each referenced parent's
@@ -202,7 +216,9 @@ Steward powers modify state directly with bounds:
 - **Bountiful Harvest** (settlement target, 48 months) adds grain (0.16 per person), vegetables
   (0.07), and livestock (0.025) to stores and raises soil health by 0.04.
 - **Spark of Insight** (realm target, 36 months) adds 28 research points to the realm's current
-  focus, choosing one first if none is set.
+  focus, choosing one first if none is set. After the realm has mastered every science, it adds 50
+  progress to the active Great Work and can complete it; if no Great Work is active, the power is
+  refused with a clear message and keeps its cooldown ready.
 - **Aid Caravan** (settlement target, 18 months) adds grain, vegetables, clothing, tools, timber,
   and stone, plus 12 gold to the realm's treasury.
 
@@ -227,13 +243,14 @@ and Manage worlds.
   body type, realm colour palette (plus a colorblind-safe alternative), high-contrast option,
   text scaling, and reduced motion. No audio is included in 0.9.0.
 
-## 6. Content summary (0.9.0)
+## 6. Content summary (current development)
 
 | Content | Count |
 | --- | --- |
 | Resources | 20 (4 categories) |
 | Buildings | 30 (6 categories, up to 3 levels each) |
 | Technologies | 37 across 4 eras |
+| Great Works | 10 (four open at mastery, others at 2, 5, and 6 completions) |
 | Governments | 6 |
 | Laws | 13 |
 | Social classes | 7 |
@@ -257,9 +274,14 @@ and Manage worlds.
   trade and gifts build toward non-aggression (≈36), alliance (≈60), and union (≈82). AI gifts are
   quiet and only happen when relations are cool and no trade pact exists, to avoid event spam.
 - **War:** AI war declarations require a meaningful score advantage, are gated by truces and
-  war cooldowns, and have a modest monthly chance once conditions are met (roughly 2%–22%).
-  War score is driven by ruler traits, relative strength, exhaustion, and luck; peace follows
-  exhaustion or negotiated settlement.
+  war cooldowns, and have a modest monthly chance once conditions are met (roughly 2%–18%).
+  Recent wars make another campaign less attractive, and truces lengthen for repeat pairs so a
+  victor cannot return every decade to take one more district. War score is driven by ruler
+  traits, relative strength, exhaustion, and luck; peace follows exhaustion or negotiated
+  settlement.
+- **Late game:** after full mastery (usually around years 215–260 across the soak profiles), Great
+  Works turn surplus treasury, stores, and research into national projects that take years and
+  leave permanent effects on the realm.
 - **Volatility:** scales shock frequency and severity without changing core economic rules.
 
 Balance is checked with `tests/balance_probe.gd` and the headless test suite; see

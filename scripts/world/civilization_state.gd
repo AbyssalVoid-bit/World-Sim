@@ -32,6 +32,12 @@ var notables: Array[NotablePerson] = []
 var techs: Dictionary = {}
 var research: Dictionary = {}
 var research_focus: String = ""
+var mastery_event_id: int = 0
+var great_works: Dictionary = {}
+var active_great_work: String = ""
+var great_work_progress: float = 0.0
+var great_work_start_event: int = 0
+var last_great_work_event: int = 0
 var laws: Dictionary = {}
 var law_cooldowns: Dictionary = {}
 var modifiers: Dictionary = {}
@@ -132,7 +138,10 @@ func to_dict() -> Dictionary:
 		"avg_satisfaction": avg_satisfaction,
 		"ruler": ruler.to_dict() if ruler != null else null, "notables": notable_list,
 		"techs": techs.duplicate(true), "research": research.duplicate(true),
-		"research_focus": research_focus, "laws": laws.duplicate(true),
+		"research_focus": research_focus, "mastery_event_id": mastery_event_id,
+		"great_works": great_works.duplicate(true), "active_great_work": active_great_work,
+		"great_work_progress": great_work_progress, "great_work_start_event": great_work_start_event,
+		"last_great_work_event": last_great_work_event, "laws": laws.duplicate(true),
 		"law_cooldowns": law_cooldowns.duplicate(true), "modifiers": modifiers.duplicate(true),
 		"relations": relations.duplicate(true), "relation_reasons": relation_reasons.duplicate(true),
 		"goodwill": goodwill.duplicate(true),
@@ -194,6 +203,17 @@ static func from_dict(d: Dictionary, notable_lookup: Dictionary = {}) -> Civiliz
 		c.techs[str(k)] = bool(d["techs"][k])
 	c.research = _float_dict(d.get("research", {}))
 	c.research_focus = str(d.get("research_focus", ""))
+	c.mastery_event_id = int(d.get("mastery_event_id", 0))
+	c.great_works = {}
+	var raw_works: Variant = d.get("great_works", {})
+	if typeof(raw_works) == TYPE_DICTIONARY:
+		for wk: Variant in raw_works:
+			if bool(raw_works[wk]):
+				c.great_works[str(wk)] = true
+	c.active_great_work = str(d.get("active_great_work", ""))
+	c.great_work_progress = maxf(0.0, float(d.get("great_work_progress", 0.0)))
+	c.great_work_start_event = int(d.get("great_work_start_event", 0))
+	c.last_great_work_event = int(d.get("last_great_work_event", 0))
 	c.laws = {}
 	for k: Variant in d.get("laws", {}):
 		c.laws[str(k)] = bool(d["laws"][k])

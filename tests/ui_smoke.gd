@@ -246,4 +246,24 @@ func _check_manage_actions(app: WorldseedApp, pc: CivilizationState) -> void:
 			actions_done.append("found")
 	else:
 		_fail("no valid founding site was available in the UI smoke test")
-	print("manage actions checked (", actions_done.size(), "): ", ", ".join(actions_done), " | tax=", snappedf(pc.tax_rate, 0.01), " gov=", pc.government, " settlements=", world.settlements.size(), " errors=", errors.size())
+	# Great Works after mastering every science.
+	for tid2: String in GameData.technologies.keys():
+		pc.techs[tid2] = true
+	pc.research_focus = ""
+	pc.active_great_work = ""
+	pc.great_work_progress = 0.0
+	pc.treasury = maxf(pc.treasury, 4000.0)
+	for rid2: String in ["timber", "stone", "lumber", "building_materials", "tools"]:
+		cap.inventory[rid2] = float(cap.inventory.get(rid2, 0.0)) + 400.0
+	app.set_selection({"type": "civ", "id": pc.id})
+	await process_frame
+	await process_frame
+	insp._do_start_work("grand_trunk_rail")
+	if pc.active_great_work != "grand_trunk_rail":
+		_fail("Great Work start handler did not set active work")
+	else:
+		actions_done.append("great_work")
+	app.set_selection({"type": "civ", "id": pc.id})
+	await process_frame
+	await process_frame
+	print("manage actions checked (", actions_done.size(), "): ", ", ".join(actions_done), " | tax=", snappedf(pc.tax_rate, 0.01), " gov=", pc.government, " settlements=", world.settlements.size(), " active_work=", pc.active_great_work, " errors=", errors.size())

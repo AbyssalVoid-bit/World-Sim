@@ -954,9 +954,9 @@ func _build_help() -> void:
 	var v: VBoxContainer = shell["v"]
 	var body: VBoxContainer = _scroll_body(v)
 	_help_block(body, "The idea", "WORLDSEED simulates a living world from the ground up. Every settlement grows food, makes goods, trades real stock, sets prices from supply and demand, collects taxes, and raises buildings. People are born, move, sicken, recover, and die. Rulers age and are replaced. Ideas spread. Treaties, embargoes, and wars grow out of material interests and old grudges. Your world is generated from a seed, and the same seed and options always produce the same world.")
-	_help_block(body, "Your role", "Observer — you watch. No actions are needed; the world runs on its own.\n\nSteward — you cannot edit realms, but you can use four world powers from the Powers window. Select a land district, settlement, realm, or war on the map first, then choose a power. Each power has a cooldown of several months.\n\nManage — you govern one realm. Open one of your settlements to build or upgrade buildings, improve roads, or send pioneers to found a new settlement. In your realm's panel you can set taxes, toggle laws when their requirements and cooldown allow, choose a research focus, and reform the government. In diplomacy you can send gifts, propose treaties, impose embargoes, or declare war. Other realms remain fully autonomous.")
+	_help_block(body, "Your role", "Observer — you watch. No actions are needed; the world runs on its own.\n\nSteward — you cannot edit realms, but you can use four world powers from the Powers window. Select a land district, settlement, realm, or war on the map first, then choose a power. Each power has a cooldown of several months.\n\nManage — you govern one realm. Open one of your settlements to build or upgrade buildings, improve roads, or send pioneers to found a new settlement. In your realm's panel you can set taxes, toggle laws when their requirements and cooldown allow, choose a research focus, and reform the government. In diplomacy you can send gifts, propose treaties, impose embargoes, or declare war. After all known sciences are mastered, the realm can begin Great Works, long national projects with lasting effects. Other realms remain fully autonomous.")
 	_help_block(body, "Map controls", "Click or drag: click a settlement marker to inspect it, or click open land for its district.\nDrag: pan the map.\nScroll wheel: zoom around the pointer.\nKeys: Space pauses or resumes; 0, 1, 2, 3 set the speed; F fits the map; T opens the chronicle; Esc closes a window or returns to the world overview.\n\nThe left rail switches between ten map layers: Terrain, Political, Population, Climate, Resources, Economy, Infrastructure, Trade, Culture, and Environment. Hover any district for a layer-aware tooltip.")
-	_help_block(body, "Reading an inspector", "Settlement panels show real numbers: population, satisfaction, food coverage and months stored, housing use, workforce, trade, services, class contentment, stores, buildings, and local history. Bars are coloured green, amber, or red by how healthy the value is. Charts are built from yearly snapshots, not decorative curves.\n\nRealm panels list the ruler, goals, recent decisions, settlements, notables, active wars, laws, technology, and diplomacy. Each foreign realm shows its relations score and the exact reasons behind it.")
+	_help_block(body, "Reading an inspector", "Settlement panels show real numbers: population, satisfaction, food coverage and months stored, housing use, workforce, trade, services, class contentment, stores, buildings, and local history. Bars are coloured green, amber, or red by how healthy the value is. Charts are built from yearly snapshots, not decorative curves.\n\nRealm panels list the ruler, goals, recent decisions, settlements, notables, active wars, laws, technology, Great Works, and diplomacy. Each foreign realm shows its relations score and the exact reasons behind it. After the last technology is mastered, research points speed the realm's active Great Work, and a new world age opens once the living realms complete enough of them.")
 	_help_block(body, "Why events happen", "The chronicle records what happened, where, when, who was involved, why it happened (causes), what followed at once (immediate effects), and which later entries it led to. Open the Timeline or click a ticker headline. Select any entry to read its causes and jump to linked earlier or later entries. If a cause or consequence was never recorded, the interface says so rather than inventing one.")
 	_help_block(body, "Saving", "The world autosaves once per year. You can also save into any of six slots. Writes are atomic: the previous save becomes a backup, so a damaged file is restored automatically when you load. Display settings are saved separately from worlds.")
 	v.add_child(UIKit.hsep())
@@ -1117,7 +1117,7 @@ func _build_chronicle() -> void:
 	var world: WorldState = app.world
 	var shell: Dictionary = _modal_shell("History", "Chronicle", "Every entry says what happened, where, and why. Select an entry to trace its causes and consequences.", 1020, 760)
 	var v: VBoxContainer = shell["v"]
-	var filters: Array = [["all", "All"], ["war", "Wars"], ["diplomacy", "Diplomacy"], ["politics", "Politics"], ["economy", "Economy"], ["tech", "Technology"], ["settlement", "Settlement"], ["disaster", "Disaster"], ["environment", "Environment"], ["culture", "Culture"], ["migration", "Migration"], ["civ", "Founding"]]
+	var filters: Array = [["all", "All"], ["war", "Wars"], ["diplomacy", "Diplomacy"], ["politics", "Politics"], ["economy", "Economy"], ["tech", "Technology"], ["work", "Great Works"], ["settlement", "Settlement"], ["disaster", "Disaster"], ["environment", "Environment"], ["culture", "Culture"], ["migration", "Migration"], ["civ", "Founding"]]
 	var flow: HFlowContainer = HFlowContainer.new()
 	flow.add_theme_constant_override("h_separation", 5)
 	flow.add_theme_constant_override("v_separation", 5)
@@ -1325,7 +1325,7 @@ func _build_overview() -> void:
 	# Rankings.
 	_section_label(body, "Great realms")
 	var head: HBoxContainer = UIKit.hbox(8)
-	var hcols: Array = [["Realm", 0], ["People", 62], ["Districts", 52], ["Towns", 44], ["Techs", 40], ["Stab.", 44], ["Treasury", 66], ["Army", 44]]
+	var hcols: Array = [["Realm", 0], ["People", 58], ["Districts", 48], ["Towns", 40], ["Techs", 38], ["Works", 40], ["Stab.", 40], ["Treasury", 60], ["Army", 40]]
 	for hc: Array in hcols:
 		var hl: Label = UIKit.label(str(hc[0]), 10, UITheme.faint())
 		if int(hc[1]) == 0:
@@ -1367,10 +1367,10 @@ func _build_overview() -> void:
 			if bool(c2.techs[tk]):
 				tech_n += 1
 		var vals: Array = [
-			UIKit.fmt_int(float(item[0])), str(world.region_count(c2.id)), str(c2.settlement_ids.size()), str(tech_n),
+			UIKit.fmt_int(float(item[0])), str(world.region_count(c2.id)), str(c2.settlement_ids.size()), str(tech_n), str(ProgressSim.completed_count(c2)),
 			"%d%%" % int(round(c2.stability * 100.0)), UIKit.fmt_int(c2.treasury), UIKit.fmt_int(c2.military)
 		]
-		var widths: Array = [62, 52, 44, 40, 44, 66, 44]
+		var widths: Array = [58, 48, 40, 38, 40, 40, 60, 40]
 		for i: int in range(vals.size()):
 			var vl: Label = UIKit.label(str(vals[i]), 11, UITheme.text())
 			vl.custom_minimum_size = Vector2(float(widths[i]), 0)
@@ -1400,6 +1400,21 @@ func _build_overview() -> void:
 		wb.pressed.connect(func() -> void: _goto("war", wid))
 		wh.add_child(wb)
 		body.add_child(wc)
+	# Great Works.
+	_section_label(body, "Great Works")
+	var any_works_line: bool = false
+	for cg: CivilizationState in alive:
+		if not ProgressSim.is_mastered(cg) and ProgressSim.completed_count(cg) == 0:
+			continue
+		any_works_line = true
+		var wline: String = "%s — %d of %d completed" % [cg.name, ProgressSim.completed_count(cg), GameData.great_works.size()]
+		if cg.active_great_work != "":
+			var wdef: Dictionary = GameData.great_works.get(cg.active_great_work, {})
+			var wpct: int = int(clampf(cg.great_work_progress / maxf(float(wdef.get("effort", 1.0)), 1.0), 0.0, 1.0) * 100.0)
+			wline += " · building %s (%d%%)" % [str(wdef.get("name", cg.active_great_work)), wpct]
+		body.add_child(UIKit.wrapped(wline, 12, UITheme.dim()))
+	if not any_works_line:
+		body.add_child(UIKit.wrapped("No realm has mastered all known sciences yet. Great Works open after full mastery.", 12, UITheme.faint()))
 	# Diplomacy matrix.
 	_section_label(body, "Diplomacy between realms")
 	for i2: int in range(alive.size()):

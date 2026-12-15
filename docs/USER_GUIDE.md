@@ -49,7 +49,7 @@ chronicle and have cooldowns measured in months:
 | --- | --- | --- | --- |
 | Gentle Rains | Land district (or a settlement or district with a settlement) | 24 months | Ends a drought if one is active; raises soil health (+0.07) and woodland (+0.015), lifts settlement satisfaction, and gives 4 months of disaster calm. |
 | Bountiful Harvest | Settlement (or a district whose settlement it is) | 48 months | Adds grain, vegetables, and livestock scaled to the population to the granary, and raises soil health (+0.04). |
-| Spark of Insight | Realm (or its settlement, an owned district, a notable, a trade route, or a war it fights) | 36 months | Adds 28 research points to the realm's current focus (choosing a focus first if none is set). |
+| Spark of Insight | Realm (or its settlement, an owned district, a notable, a trade route, or a war it fights) | 36 months | Adds 28 research points to the realm's current focus (choosing a focus first if none is set). After the realm masters every science, adds 50 progress to its active Great Work; refused without an active work. |
 | Aid Caravan | Settlement (or a district whose settlement it is) | 18 months | Adds grain, vegetables, clothing, tools, timber, and stone to the settlement and 12 gold to its realm's treasury. |
 
 The Powers window tells you whether each power is ready, recovering, or needs a different
@@ -69,6 +69,10 @@ You rule **one realm**; all other realms remain autonomous. Select your capital 
   stability and a long cooldown), and conduct **diplomacy** with other realms: send gifts, propose
   non-aggression pacts, trade agreements, or alliances, impose or lift embargoes, propose unions,
   declare war, or sue for peace.
+- After your realm has mastered all 37 known sciences, the **Great Works** section of the realm
+  panel lets you start one long national project at a time. Each costs gold and pooled goods
+  from your settlements, takes years, and gives a permanent bonus and prestige when finished.
+  Larger works unlock after 2, 5, and 6 earlier completions.
 
 ## 3. Reading the screen
 
@@ -118,8 +122,10 @@ to the selection:
 - **Realm** — population, settlements and districts, stability, average satisfaction, food
   security, legitimacy, treasury, income/expenses, tax rate, army, prestige, administration load,
   unrest, ruler card, current goals, settlements list, notables, laws, technology and research,
-  recent decisions, and relations with every other realm (score, bar, reasons, treaty/war status,
-  and buttons for gifts, treaties, embargoes, unions, war, and peace where your role allows).
+  **Great Works** (locked until mastery; then completed count, active project progress and gains,
+  and start buttons in Manage mode), recent decisions, and relations with every other realm
+  (score, bar, reasons, treaty/war status, and buttons for gifts, treaties, embargoes, unions,
+  war, and peace where your role allows).
 - **Notable person** — role, age, traits, skills, background, and life history.
 - **War** — attacker, defender, start year, war score, exhaustion, casualties, battles, cause and
   linked causes, turning points, and peace.
@@ -137,7 +143,7 @@ chronicle, or press **Timeline** to open the chronicle at the latest entry.
 ## 4. The chronicle
 
 Open it from **T** or **Timeline**. Filter entries by type (All, Wars, Diplomacy, Politics, Economy,
-Technology, Settlement, Disaster, Environment, Culture, Migration, Founding). Select any entry on
+Technology, Great Works, Settlement, Disaster, Environment, Culture, Migration, Founding). Select any entry on
 the left to read it on the right:
 
 - **Where** — location text, with buttons for the settlement, district, and involved realms. Dead
@@ -153,8 +159,11 @@ continue exploring. If no cause or consequence was ever recorded, the panel says
 
 The **Atlas** collects the world's state in one scrollable window:
 
-- **Great realms** — ranked by population with districts, towns, techs, stability, treasury, and
-  army. Click a realm name to inspect it.
+- **Great realms** — ranked by population with districts, towns, techs, Great Works completed,
+  stability, treasury, and army. Click a realm name to inspect it.
+- **Great Works** — each realm that has mastered all sciences, its completed count, and its active
+  project with progress. Before any realm reaches mastery, this section explains how Great Works
+  unlock.
 - **Wars** — active wars with start year, war score, battles, dead, and cause. **View** jumps to
   the war panel.
 - **Diplomacy between realms** — every pair with mutual relation, treaty/embargo/war status.
@@ -165,7 +174,23 @@ The **Atlas** collects the world's state in one scrollable window:
 Use the scrollbar or mouse wheel to move through the window; **Open Full Chronicle** is at the
 bottom.
 
-## 6. Saving and loading
+## 6. Late-game progression and war
+
+- **Great Works:** when a realm masters all 37 sciences (usually after year 210), research keeps
+  its value: each month the active Great Work gains `0.6 + research points × 0.10 + average admin
+  efficiency × 0.7` progress. Completion is permanent, grants prestige, applies modifiers to the
+  whole realm, and records linked Great Works events in the Chronicle. Ten works exist; four are
+  open at mastery, then works unlock at 2, 5, and 6 completions. The log of completed works is in
+  the realm panel and the Atlas.
+- **Age of Great Works:** once every living realm has mastered all sciences and the living realms
+  have completed at least twice as many Great Works as there are living realms, the world era
+  advances to **Age of Great Works**.
+- **Truces and war weariness:** peace now brings a truce of 12 years plus 4 years for each earlier
+  war between the same pair in the last 60 years (maximum 32 years), with a 15-year war cooldown.
+  Autonomous rulers also avoid new wars after recent campaigns and against recent targets, so
+  wars are fewer and more decisive.
+
+## 7. Saving and loading
 
 - The game **autosaves once per year**, when you use **Menu → Autosave and Return to Main Menu**, and when you save manually from the game menu.
 - **Save** opens six numbered slots plus the autosave. **Save Here** writes the current world into
@@ -180,7 +205,7 @@ bottom.
 On the web, saves live in the browser's local storage for this site. Clearing site data removes
 them.
 
-## 7. Settings and accessibility
+## 8. Settings and accessibility
 
 - **High contrast** — brighter text and borders, stronger map outlines, darker title backdrop.
 - **Colorblind-safe realm palette** — replaces realm colours with a palette that stays distinct for
@@ -191,7 +216,7 @@ them.
 
 Changes apply immediately and are saved on the device.
 
-## 8. Tips for new players
+## 9. Tips for new players
 
 - Start as **Observer** on Standard size with 6 realms to watch the world develop, then try
   **Steward** powers on a district that is suffering a drought or a settlement that is hungry.
@@ -204,7 +229,7 @@ Changes apply immediately and are saved on the device.
   shock moves prices, migration, and politics.
 - Use **+ Year** while paused to advance a year at a time and compare the Atlas charts.
 
-## 9. Troubleshooting
+## 10. Troubleshooting
 
 - **The web build shows a blank page** — make sure you are serving the exported folder over HTTP
   (for example with `python3 dev_server.py`), not opening `index.html` from disk. Check that
@@ -217,7 +242,7 @@ Changes apply immediately and are saved on the device.
 - **A save will not load** — read the message in the dialog. A damaged primary file automatically
   falls back to its backup; if both are damaged, the slot is refused and can be deleted.
 
-## 10. Credits
+## 11. Credits
 
 Game design, code, data packs, and documentation: WORLDSEED contributors. Fonts: Cormorant Garamond
 by Christian Thalmann and Manrope by Mikhail Sharanda, both under the SIL Open Font License 1.1.

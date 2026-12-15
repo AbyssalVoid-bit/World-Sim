@@ -142,7 +142,12 @@ static func update_goals(world: WorldState, civ: CivilizationState) -> void:
 		goals.append("Prepare defenses")
 	if total_pop > 340.0 and civ.food_security >= 0.9 and civ.treasury >= 80.0 and world.year - civ.last_found_year >= 4:
 		goals.append("Expand to new land")
-	if civ.research_focus != "":
+	if TechnologySim.is_fully_learned(civ):
+		if civ.active_great_work != "":
+			goals.append("Complete the %s" % str(GameData.great_works.get(civ.active_great_work, {}).get("name", "Great Work")))
+		elif not GameData.great_works.is_empty():
+			goals.append("Begin a Great Work")
+	elif civ.research_focus != "":
 		goals.append("Research %s" % GameData.tech_name(civ.research_focus))
 	if goals.is_empty():
 		goals.append("Prosper and grow")

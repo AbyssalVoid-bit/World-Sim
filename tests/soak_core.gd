@@ -24,7 +24,7 @@ const PROFILES: Array[Dictionary] = [
 ]
 
 const SAVE_KEY: String = "1"
-const SAVE_CHECKPOINT_YEAR: int = 200
+const SAVE_CHECKPOINT_YEAR: int = 240
 const SAVE_CONTINUE_YEARS: int = 20
 
 
@@ -173,6 +173,13 @@ static func _numeric_problems(world: WorldState) -> Array[String]:
 		for mod_key: String in c.modifiers:
 			if not _finite(float(c.modifiers[mod_key])):
 				problems.append("modifier %s %s bad" % [c.name, mod_key])
+		if not _finite(c.great_work_progress) or c.great_work_progress < -0.001 or c.great_work_progress > 2000.0:
+			problems.append("great work progress %s=%s" % [c.name, str(c.great_work_progress)])
+		for wid: String in c.great_works:
+			if bool(c.great_works[wid]) and not GameData.great_works.has(wid):
+				problems.append("unknown great work %s on %s" % [wid, c.name])
+		if c.active_great_work != "" and not GameData.great_works.has(c.active_great_work):
+			problems.append("unknown active great work %s on %s" % [c.active_great_work, c.name])
 	for r: RegionState in world.regions:
 		for key3: String in ["soil_health", "forest", "pollution", "fertility", "base_fertility", "water", "temperature"]:
 			var rv: float = float(r.get(key3))
@@ -458,6 +465,12 @@ static func run_profile(profile_index: int) -> Dictionary:
 	var treaties_signed_second_half_events: int = 0
 	var wars_declared_last_century_events: int = 0
 	var treaties_signed_last_century_events: int = 0
+	var work_start_events: int = 0
+	var work_complete_events: int = 0
+	var first_work_start_year: int = -1
+	var first_work_complete_year: int = -1
+	var last_work_start_year: int = -1
+	var last_work_complete_year: int = -1
 	var max_events_seen: int = world.events.size()
 	var event_count_at_100: int = 0
 
@@ -611,6 +624,17 @@ static func run_profile(profile_index: int) -> Dictionary:
 					abandoned_events += 1
 				elif etype == "economy" and tl.contains("hunger stalks"):
 					hunger_events += 1
+				elif etype == "work":
+					if tl.contains(" begins the "):
+						work_start_events += 1
+						if first_work_start_year < 0:
+							first_work_start_year = y
+						last_work_start_year = y
+					elif tl.contains(" completes the "):
+						work_complete_events += 1
+						if first_work_complete_year < 0:
+							first_work_complete_year = y
+						last_work_complete_year = y
 			last_event_id = int(world.events[world.events.size() - 1].get("id", last_event_id))
 		max_events_seen = maxi(max_events_seen, world.events.size())
 		# 4. Trade connectivity sets for this year.
@@ -848,6 +872,42 @@ static func run_profile(profile_index: int) -> Dictionary:
 		min_block_added = 0
 	var final_digest: String = _exact_digest(world)
 	var final_json_digest: String = JSON.stringify(world.to_dict()).sha256_text()
+	var works_completed_end: int = 0
+	var works_active_end: int = 0
+	var realms_with_works: int = 0
+	var work_state_bad: Array[String] = []
+	var prestige_end_max: float = 0.0
+	for cw: CivilizationState in world.alive_civs():
+		var wc: int = ProgressSim.completed_count(cw)
+		works_completed_end += wc
+		if wc > 0:
+			realms_with_works += 1
+		prestige_end_max = maxf(prestige_end_max, cw.prestige)
+		if cw.active_great_work != "":
+			works_active_end += 1
+			if not GameData.great_works.has(cw.active_great_work):
+				work_state_bad.append("%s active unknown %s" % [cw.name, cw.active_great_work])
+			elif bool(cw.great_works.get(cw.active_great_work, false)):
+				work_state_bad.append("%s rebuilding completed %s" % [cw.name, cw.active_great_work])
+			else:
+				var eff: float = float(GameData.great_works[cw.active_great_work].get("effort", 500.0))
+				if cw.great_work_progress < 0.0 or cw.great_work_progress > eff + 0.01:
+					work_state_bad.append("%s progress %.1f/%.1f" % [cw.name, cw.great_work_progress, eff])
+		if not ProgressSim.is_mastered(cw) and (wc > 0 or cw.active_great_work != ""):
+			work_state_bad.append("%s has works without mastery" % cw.name)
+		if ProgressSim.is_mastered(cw) and cw.mastery_event_id <= 0:
+			work_state_bad.append("%s mastered without mastery event" % cw.name)
+	var pair_war_counts: Dictionary = {}
+	var max_pair_wars: int = 0
+	var max_pair_wars_pair: String = ""
+	for w_count: WarState in world.wars:
+		var pk: String = "%d:%d" % [mini(w_count.attacker, w_count.defender), maxi(w_count.attacker, w_count.defender)]
+		pair_war_counts[pk] = int(pair_war_counts.get(pk, 0)) + 1
+		if int(pair_war_counts[pk]) > max_pair_wars:
+			max_pair_wars = int(pair_war_counts[pk])
+			var ca: CivilizationState = world.civ(mini(w_count.attacker, w_count.defender))
+			var cb: CivilizationState = world.civ(maxi(w_count.attacker, w_count.defender))
+			max_pair_wars_pair = "%s–%s" % [ca.name if ca != null else "?", cb.name if cb != null else "?"]
 
 	# 1. Numeric sanity.
 	_add_check(checks, "numeric sanity (stocks, treasury, population, satisfied needs)", numeric_fail_count == 0,
@@ -920,10 +980,36 @@ static func run_profile(profile_index: int) -> Dictionary:
 		"Y100 max=%d/%d (sum=%d), first full tree Y%d, end max=%d (sum=%d)%s" % [tech_max_at_100, tech_total, tech_total_at_100, first_full_tree_year, tech_max_end, tech_total_end,
 			"" if tech_bad.is_empty() else "; " + _join_limited(tech_bad)])
 
+	# 6b. Late-game Great Works after mastery.
+	var work_bad: Array[String] = []
+	if work_start_events < 1 or work_complete_events < 1:
+		work_bad.append("no completed Great Work (%d started, %d completed)" % [work_start_events, work_complete_events])
+	if first_work_start_year <= 0 or first_work_complete_year <= 0:
+		work_bad.append("works never started or finished")
+	if first_full_tree_year > 0 and first_work_start_year > 0 and first_work_start_year < first_full_tree_year:
+		work_bad.append("work began Y%d before first mastery Y%d" % [first_work_start_year, first_full_tree_year])
+	if works_completed_end < 1 or realms_with_works < 1:
+		work_bad.append("no works held at end (%d across %d realms)" % [works_completed_end, realms_with_works])
+	if works_active_end == 0 and last_work_complete_year > 0 and last_work_complete_year <= 300:
+		work_bad.append("all works finished too early (last completion Y%d, none active at end)" % last_work_complete_year)
+	if world.era_index != TechnologySim.AGE_NAMES.size() - 1:
+		work_bad.append("final era is %s, not Age of Great Works" % world.era_name)
+	if not work_state_bad.is_empty():
+		work_bad.append("state: " + _join_limited(work_state_bad, 3))
+	_add_check(checks, "Great Works give meaning to mastery after the tech tree finishes", work_bad.is_empty(),
+		"starts=%d completions=%d (first start Y%d, first finish Y%d, last finish Y%d, first full tree Y%d), held at end=%d across %d realms, active=%d, era=%s, max prestige=%d%s" % [
+			work_start_events, work_complete_events, first_work_start_year, first_work_complete_year, last_work_complete_year, first_full_tree_year,
+			works_completed_end, realms_with_works, works_active_end, world.era_name, int(round(prestige_end_max)),
+			"" if work_bad.is_empty() else "; " + _join_limited(work_bad)])
+
 	# 7. Diplomacy and war.
 	var diplo_bad: Array[String] = []
 	if wars_declared_end < 1 or wars_concluded_end < 1:
 		diplo_bad.append("wars %d declared/%d concluded" % [wars_declared_end, wars_concluded_end])
+	if wars_declared_end > int(years / 8) + 1:
+		diplo_bad.append("too many wars: %d declared in %d years" % [wars_declared_end, years])
+	if max_pair_wars > 14:
+		diplo_bad.append("%s fought %d wars" % [max_pair_wars_pair, max_pair_wars])
 	if active_war_years < 1:
 		diplo_bad.append("no active war in any sampled year")
 	if float(active_war_years) / float(years) > 0.85:
@@ -943,8 +1029,8 @@ static func run_profile(profile_index: int) -> Dictionary:
 	if treaties_signed_last_century_events < 1:
 		diplo_bad.append("no treaty signed in the last century")
 	_add_check(checks, "wars are declared and concluded, with neither permanent war nor permanent peace", diplo_bad.is_empty(),
-		"wars %d declared/%d concluded, active war years=%d (max streak=%dy, max concurrent=%d), peace streak max=%dy, treaties signed=%d max_in_force=%d, 2nd-half wars=%d treaties=%d, last-century wars=%d treaties=%d%s" % [
-			wars_declared_end, wars_concluded_end, active_war_years, max_active_war_streak, max_active_wars, max_peace_streak, treaties_signed_events, max_active_treaties, wars_declared_second_half_events, treaties_signed_second_half_events, wars_declared_last_century_events, treaties_signed_last_century_events,
+		"wars %d declared/%d concluded, active war years=%d (max streak=%dy, max concurrent=%d, max pair=%d %s), peace streak max=%dy, treaties signed=%d max_in_force=%d, 2nd-half wars=%d treaties=%d, last-century wars=%d treaties=%d%s" % [
+			wars_declared_end, wars_concluded_end, active_war_years, max_active_war_streak, max_active_wars, max_pair_wars, max_pair_wars_pair, max_peace_streak, treaties_signed_events, max_active_treaties, wars_declared_second_half_events, treaties_signed_second_half_events, wars_declared_last_century_events, treaties_signed_last_century_events,
 			"" if diplo_bad.is_empty() else "; " + _join_limited(diplo_bad)])
 
 	# 8. Food and market chain.
@@ -1037,6 +1123,12 @@ static func run_profile(profile_index: int) -> Dictionary:
 		"min_alive": min_alive, "final_alive": final_alive,
 		"tech_max_at_100": tech_max_at_100, "tech_total_at_100": tech_total_at_100, "tech_any_full_at_100": any_full_at_100,
 		"first_full_tree_year": first_full_tree_year, "tech_max_end": tech_max_end, "tech_total_end": tech_total_end, "tech_total": tech_total,
+		"work_starts": work_start_events, "work_completions": work_complete_events,
+		"first_work_start_year": first_work_start_year, "first_work_completion_year": first_work_complete_year,
+		"last_work_start_year": last_work_start_year, "last_work_completion_year": last_work_complete_year,
+		"final_era": world.era_name, "final_era_index": world.era_index,
+		"works_completed_end": works_completed_end, "works_active_end": works_active_end, "realms_with_works": realms_with_works,
+		"prestige_end_max": prestige_end_max, "max_pair_wars": max_pair_wars, "max_pair_wars_pair": max_pair_wars_pair,
 		"price_min": price_min_global, "price_max": price_max_global, "price_worst_low": price_worst_low, "price_worst_high": price_worst_high,
 		"max_price_extreme_streak": max_extreme_streak, "max_price_extreme_share": extreme_share_max,
 		"avg_food_coverage": avg_food_cov, "min_food_coverage": food_cov_min, "final_food_coverage": food_cov_final,
@@ -1171,9 +1263,10 @@ static func format_summary(summary: Dictionary) -> String:
 	for rep: Variant in summary.get("reports", []):
 		var r: Dictionary = rep
 		var m: Dictionary = r.get("metrics", {})
-		lines.append("  [%s] seed=%d years=%d time=%.1fs pop=%d cities=%d techY100=%d/%d wars=%d/%d treaties=%d events=%d" % [
+		lines.append("  [%s] seed=%d years=%d time=%.1fs pop=%d cities=%d techY100=%d/%d wars=%d/%d(maxpair=%d) works=%d/%d treaties=%d events=%d" % [
 			str(r.get("id", "?")), int(r.get("seed", 0)), int(r.get("years", 0)), float(r.get("elapsed_ms", 0)) / 1000.0,
 			int(m.get("final_pop", 0)), int(m.get("ever_cities", 0)), int(m.get("tech_max_at_100", 0)), int(m.get("tech_total", 0)),
-			int(m.get("wars_declared", 0)), int(m.get("wars_concluded", 0)), int(m.get("treaties_signed_events", 0)), int(m.get("events", 0))])
+			int(m.get("wars_declared", 0)), int(m.get("wars_concluded", 0)), int(m.get("max_pair_wars", 0)),
+			int(m.get("work_completions", 0)), int(m.get("works_completed_end", 0)), int(m.get("treaties_signed_events", 0)), int(m.get("events", 0))])
 	lines.append("  checks: %d total, %d failed, wall=%.1fs" % [summary.get("checks", []).size(), summary.get("failed", []).size(), float(summary.get("elapsed_ms", 0)) / 1000.0])
 	return "\n".join(lines)

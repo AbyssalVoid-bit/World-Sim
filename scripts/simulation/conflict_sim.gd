@@ -425,11 +425,20 @@ static func make_peace(world: WorldState, war: WarState, reason: String, by_play
 	var defender: CivilizationState = world.civ(war.defender)
 	if attacker == null or defender == null:
 		return 0
-	var truce_until: float = float(world.year + 10)
+	# A hard peace grows longer when the same two realms have fought recently.
+	# This stops a victor from returning every decade to take one more district.
+	var prior_wars: int = 0
+	for w0: WarState in world.wars:
+		if w0.id == war.id or w0.start_year < war.start_year - 60:
+			continue
+		if (w0.attacker == war.attacker and w0.defender == war.defender) or (w0.attacker == war.defender and w0.defender == war.attacker):
+			prior_wars += 1
+	var truce_years: int = clampi(12 + prior_wars * 4, 12, 32)
+	var truce_until: float = float(world.year + truce_years)
 	attacker.truces[str(defender.id)] = truce_until
 	defender.truces[str(attacker.id)] = truce_until
-	attacker.war_cooldown = world.tick_count + 120
-	defender.war_cooldown = world.tick_count + 120
+	attacker.war_cooldown = world.tick_count + 180
+	defender.war_cooldown = world.tick_count + 180
 	attacker.war_exhaustion = clampf(war.exhaustion_att, 0.0, 1.0)
 	defender.war_exhaustion = clampf(war.exhaustion_def, 0.0, 1.0)
 	# Relations warm slightly from the depths of war, though suspicion remains.
@@ -510,7 +519,7 @@ static func ai_quarterly(world: WorldState, civ: CivilizationState) -> void:
 			var other_id: int = w.defender if w.attacker == civ.id else w.attacker
 			sue_for_peace(world, civ.id, other_id, false)
 	# 2. Consider declaring a new war (at most one per quarter, and not while already fighting).
-	if civ_at_war(world, civ.id) or civ.war_exhaustion > 0.48 or civ.stability < 0.36 or civ.treasury < 22.0:
+	if civ_at_war(world, civ.id) or civ.war_exhaustion > 0.38 or civ.stability < 0.36 or civ.treasury < 22.0:
 		return
 	if civ.war_cooldown > world.tick_count:
 		return
@@ -518,6 +527,11 @@ static func ai_quarterly(world: WorldState, civ: CivilizationState) -> void:
 	var my_pop: float = _total_pop(world, civ)
 	if civ.military < my_pop * 0.03 or my_pop < 80.0:
 		return
+	# War weariness lingers: recent campaigns make fresh wars less attractive.
+	var recent_own_wars: int = 0
+	for w_recent: WarState in world.wars:
+		if w_recent.start_year >= world.year - 30 and w_recent.start_year <= world.year and (w_recent.attacker == civ.id or w_recent.defender == civ.id):
+			recent_own_wars += 1
 	var best_target: CivilizationState = null
 	var best_score: float = -999.0
 	var best_reasons: Array[String] = []
@@ -541,6 +555,12 @@ static func ai_quarterly(world: WorldState, civ: CivilizationState) -> void:
 		if other.treaty_with(civ.id, "alliance"):
 			continue
 		var ratio: float = my_str / maxf(their_str, 1.0)
+		var pair_wars_recent: int = 0
+		for w_pair: WarState in world.wars:
+			if w_pair.start_year < world.year - 45 or w_pair.start_year > world.year:
+				continue
+			if (w_pair.attacker == civ.id and w_pair.defender == other.id) or (w_pair.attacker == other.id and w_pair.defender == civ.id):
+				pair_wars_recent += 1
 		var score: float = 0.0
 		score += (float(civ.personality.get("martial", 0.5)) - 0.5) * 0.9
 		score += (float(civ.personality.get("expansive", 0.5)) - 0.5) * 0.7
@@ -549,6 +569,9 @@ static func ai_quarterly(world: WorldState, civ: CivilizationState) -> void:
 		score += (0.25 - clampf(rel / 100.0, -0.4, 0.6)) * 0.9
 		score += clampf((ratio - 1.0) * 0.8, -0.45, 0.45)
 		score += (civ.stability - 0.55) * 0.5
+		# Repeated campaigns against the same neighbour are costly and unpopular.
+		score -= float(pair_wars_recent) * 0.24
+		score -= float(recent_own_wars) * 0.10
 		if civ.ruler != null:
 			if civ.ruler.traits.has("martial"):
 				score += 0.16
@@ -594,12 +617,16 @@ static func ai_quarterly(world: WorldState, civ: CivilizationState) -> void:
 				reasons.append("Food insecurity at home makes %s's granaries and farmland tempting." % other.name)
 			if other.stability < 0.4:
 				reasons.append("Unrest in %s suggests a quick victory." % other.name)
+			if pair_wars_recent > 0:
+				reasons.append("Recent wars with %s make another campaign unpopular at home." % other.name)
+			if recent_own_wars > 0:
+				reasons.append("War weariness from recent campaigns weighs on the realm.")
 			best_reasons = reasons
 	if best_target == null:
 		return
 	if best_score < 0.18:
 		return
-	var chance: float = clampf((best_score - 0.14) * 0.32, 0.02, 0.22) * float(world.settings.get("volatility", 1.0))
+	var chance: float = clampf((best_score - 0.14) * 0.30, 0.02, 0.18) * float(world.settings.get("volatility", 1.0))
 	if rng.randf() > chance:
 		return
 	var cause_ids: Array[int] = []

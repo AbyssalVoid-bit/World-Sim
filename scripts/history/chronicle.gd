@@ -8,13 +8,13 @@ const TYPE_LABELS: Dictionary = {
 	"settlement": "Settlement", "civ": "Civilization", "tech": "Discovery",
 	"environment": "Environment", "disaster": "Disaster", "diplomacy": "Diplomacy",
 	"war": "Conflict", "politics": "Politics", "economy": "Economy",
-	"culture": "Culture", "migration": "Migration", "misc": "World"
+	"culture": "Culture", "migration": "Migration", "work": "Great Works", "misc": "World"
 }
 const TYPE_COLORS: Dictionary = {
 	"settlement": "#E2BC76", "civ": "#D3A25D", "tech": "#7FC8D8",
 	"environment": "#83BF8B", "disaster": "#E08B62", "diplomacy": "#C7A4E0",
 	"war": "#E37979", "politics": "#E3B46A", "economy": "#D6C17D",
-	"culture": "#DD93B6", "migration": "#9AB8DE", "misc": "#9FAAB5"
+	"culture": "#DD93B6", "migration": "#9AB8DE", "work": "#E8B86D", "misc": "#9FAAB5"
 }
 
 

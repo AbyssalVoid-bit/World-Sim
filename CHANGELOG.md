@@ -8,25 +8,44 @@ All notable changes to WORLDSEED are recorded here. The format follows
 
 ### Added
 
+- **Late-game Great Works:** mastering all 37 sciences now records a mastery milestone event and
+  opens ten Great Works (`data/works/great_works.json`): Grand Trunk Railway, Agricultural
+  College, Public Health Institute, National Academy of Sciences, Central Bank, Model Ironworks,
+  Civil Service College, National Museum, Telegraph and Post Service, and Grand Exposition. Each
+  realm builds one at a time from scaled treasury and pooled settlement goods; monthly progress
+  comes from research output and administrative efficiency; completion applies permanent modifiers,
+  grants prestige, and records causally linked `work` events. Larger works unlock at 2, 5, and 6
+  completions. The Manage realm panel gets a Great Works section with Start buttons, the Atlas gets
+  a Works column and Great Works section, the Chronicle gets a Great Works filter, AI goals name
+  the active work, and a new final era (Age of Great Works) opens once every living realm has
+  mastered all sciences and the living realms have completed at least twice as many Great Works
+  as there are living realms. Existing saves without the new fields load
+  normally; legacy full-tree saves gain their mastery event on the next monthly step.
+- **Spark of Insight after mastery:** once a realm has mastered every science, Spark of Insight
+  adds 50 progress to its active Great Work (and can complete it), and refuses cleanly when no
+  work is active instead of reporting that all research is done.
 - **Historical soak test:** `tests/soak_core.gd`, `tests/soak_worker.gd`, and `tests/soak_test.gd`
   simulate three seeded 400-year worlds in parallel (Small harsh at volatility 1.4, Small gentle
   at volatility 0.6, and Large harsh at volatility 1.15, four realms each). They check finite and
   non-negative stocks, prices, treasuries, population and needs; price bands against base values;
   population survival, growth from founding bands into cities, decline or abandonment, and
   gradual growth without teleport booms; meaningful technology progress without finishing the
-  tree in the first century; wars declared and concluded and treaties signed in both halves and
-  the final century without permanent war or universal peace; every settlement fed and connected
-  to a working market chain (multi-settlement realms keep active routes, every settlement keeps
-  trade-eligible market access after the three-year warmup except short single-year gaps, and
-  single-settlement realms operate their local market); chronicle growth, multi-step causal links,
-  and reference-safe compaction; and a year-200 save that round-trips to the same state and
-  continues identically for 20 years. The soak is part of `tests/run_tests.gd` (438 checks total,
-  about 3.5–4 minutes) and CI; `-- --no-soak` skips it for quick development runs. Standalone
-  reports are written under `user://test_soak_results/`.
+  tree in the first century; Great Works starts and completions after mastery with the final Age
+  of Great Works era; wars declared and concluded with a total-war ceiling and per-pair cap and
+  treaties signed in both halves and the final century without permanent war or universal peace;
+  every settlement fed and connected to a working market chain (multi-settlement realms keep
+  active routes, every settlement keeps trade-eligible market access after the three-year warmup
+  except short single-year gaps, and single-settlement realms operate their local market);
+  chronicle growth, multi-step causal links, and reference-safe compaction; and a year-240 save
+  that round-trips to the same state and continues identically for 20 years. The soak is part of
+  `tests/run_tests.gd` (509 checks total, about 3 minutes) and CI; `-- --no-soak` skips it for
+  quick development runs. Standalone reports are written under `user://test_soak_results/`.
 - **Regression checks:** trade partner cache keys are tested against infrastructure and sea-trade
   changes; the migration probe now grows a copy of the short-run world until a connected
   same-realm settlement pair exists and proves real movement; save tests cover custom-modifier
-  round-trips and legacy blob-less saves without saved modifiers.
+  round-trips, legacy blob-less saves without saved modifiers, and legacy full-tree saves without
+  the new Great Works fields; the UI smoke test starts a Great Work through the Manage realm panel
+  handler.
 
 ### Changed
 
@@ -38,12 +57,19 @@ All notable changes to WORLDSEED are recorded here. The format follows
   tier now starts at 2,000 people (Metropolis at 6,000, Town at 900, Large Village at 300).
 - **Diplomacy and war pacing:** non-aggression pacts and alliances have terms and renewal gaps,
   and expire or are renounced when relations fall; quarterly border and court incidents reduce
-  goodwill and cite recent shared events; peace truces last 10 years and war cooldowns are longer,
-  so wars end and realms recover instead of deadlocking into permanent global war.
+  goodwill and cite recent shared events; peace truces start at 12 years, grow by 4 years for each
+  earlier war between the same pair in the last 60 years (capped at 32), and war cooldowns are 15
+  years. AI war scoring penalizes recent own wars (30 years) and recent wars against the same
+  target (45 years), requires war exhaustion at or below 0.38, and rolls at 2%–18% monthly chance,
+  so wars end, realms recover, and one weakened neighbour is no longer raided every decade.
+- **Late-game pacing:** after the technology tree finishes, research points and administrative
+  capacity keep shaping the realm through Great Works; world eras can advance to Age of Great
+  Works.
 - **Performance:** lazy settlement indexes, cached neighbours/borders/trade reach, reused context
   objects, staggered annual AI construction, stock caps, and reduced economy hot-loop work. The
-  400-year soak profiles complete in roughly 148–225 seconds of worker time on a two-core VM
-  (about 3.5–4 minutes wall time for the three parallel workers).
+  400-year soak profiles complete in roughly 108–225 seconds of worker time on a two-core VM
+  (about 170 seconds wall time in the final run, 2–4 minutes depending on machine load, for the
+  three parallel workers).
 
 ### Fixed
 
@@ -109,7 +135,7 @@ and on desktop.
   loading.
 - **Accessibility**: high-contrast mode, colorblind-safe realm palette,
   reduced motion, and three text sizes.
-- **Content packs** under `data/`: 20 resources, 30 buildings, 37 technologies,
+- **Content packs** under `data/`: 20 resources, 30 buildings, 37 technologies, 10 Great Works,
   6 governments, 13 laws, 8 cultures, 12 leader traits, 5 disasters, and
   epidemic parameters.
 - **Automated checks**: 392 simulation/data checks and a headless UI smoke

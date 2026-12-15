@@ -8,7 +8,7 @@ const TICKS_PER_YEAR: int = 12
 const POWERS: Dictionary = {
 	"rain": {"name": "Gentle Rains", "desc": "End a drought and nourish the soil of the selected region.", "target": "region", "cooldown_months": 24, "icon": "cloud"},
 	"harvest": {"name": "Bountiful Harvest", "desc": "Fill granaries in the selected settlement with grain, vegetables, and livestock.", "target": "settlement", "cooldown_months": 48, "icon": "grain"},
-	"inspiration": {"name": "Spark of Insight", "desc": "Grant 28 research points to the selected civilization's current study.", "target": "civ", "cooldown_months": 36, "icon": "book"},
+	"inspiration": {"name": "Spark of Insight", "desc": "Grant 28 research points to the selected civilization's current study, or 50 progress to its active Great Work.", "target": "civ", "cooldown_months": 36, "icon": "book"},
 	"aid": {"name": "Aid Caravan", "desc": "Send food, clothing, tools, and building goods to the selected settlement.", "target": "settlement", "cooldown_months": 18, "icon": "cart"}
 }
 
@@ -36,6 +36,7 @@ static func advance_month(world: WorldState) -> void:
 	EconomySim.simulate_month(world)
 	PopulationSim.simulate_month(world)
 	TechnologySim.simulate_month(world)
+	ProgressSim.simulate_month(world)
 	ConflictSim.simulate_month(world)
 	PoliticsSim.administer_month(world)
 	DiplomacySim.simulate_month(world)
@@ -384,6 +385,22 @@ static func apply_power(world: WorldState, power_id: String, selection: Dictiona
 		"inspiration":
 			if civ == null or not civ.alive:
 				return {"ok": false, "message": "Select a living civilization first."}
+			# After the full tree is mastered, insight serves the realm's active Great Work.
+			if TechnologySim.is_fully_learned(civ):
+				if civ.active_great_work == "":
+					return {"ok": false, "message": "%s has mastered every known science and has no active Great Work to advance." % civ.name}
+				var awid: String = civ.active_great_work
+				var wname: String = str(GameData.great_works.get(awid, {}).get("name", awid))
+				var boost_eid: int = world.record_event("culture", "A spark of insight reaches %s" % civ.name,
+					"An unexpected flash of clarity spreads through the engineers and scholars of %s, advancing work on the %s." % [civ.name, wname],
+					2, {"civ_ids": [civ.id], "settlement_id": civ.capital_id,
+					"causes": ["A steward of the world whispered an idea into careful minds."], "cause_ids": [civ.great_work_start_event] if civ.great_work_start_event > 0 else [],
+					"immediate": "The %s gains 50 progress." % wname, "location": civ.name, "icon": "book"})
+				var pres: Dictionary = ProgressSim.add_progress(world, civ, 50.0, boost_eid)
+				world.power_cooldowns[power_id] = float(world.tick_count + cooldown_ticks)
+				if bool(pres.get("completed", false)):
+					return {"ok": true, "message": "Inspiration completes the %s in %s." % [wname, civ.name], "cooldown_months": int(pdef["cooldown_months"])}
+				return {"ok": true, "message": "Inspiration advances %s's %s by 50 progress." % [civ.name, wname], "cooldown_months": int(pdef["cooldown_months"])}
 			var focus: String = civ.research_focus
 			if focus == "":
 				focus = TechnologySim.choose_research_focus(world, civ)

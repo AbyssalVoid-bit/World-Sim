@@ -9,6 +9,7 @@ static var buildings: Dictionary = {}
 static var building_categories: Array = []
 static var technologies: Dictionary = {}
 static var tech_eras: Array = []
+static var great_works: Dictionary = {}
 static var governments: Dictionary = {}
 static var laws: Dictionary = {}
 static var class_names: Dictionary = {}
@@ -49,6 +50,10 @@ static func load_all(force: bool = false) -> bool:
 		return false
 	technologies = tech_doc.get("technologies", {})
 	tech_eras = tech_doc.get("eras", [])
+	var work_doc: Variant = _read_json("res://data/works/great_works.json")
+	if work_doc == null:
+		return false
+	great_works = work_doc.get("great_works", {})
 	var gov_doc: Variant = _read_json("res://data/governments/governments.json")
 	if gov_doc == null:
 		return false
@@ -148,6 +153,16 @@ static func _validate() -> Array[String]:
 		var req: String = str(l.get("requires_tech", ""))
 		if req != "" and not technologies.has(req):
 			errors.append("Law %s requires unknown tech %s" % [lid, req])
+	# Check Great Works data.
+	if great_works.is_empty():
+		errors.append("No Great Works defined")
+	for wid: String in great_works:
+		var wd: Dictionary = great_works[wid]
+		if str(wd.get("name", "")) == "" or float(wd.get("gold", 0.0)) <= 0.0 or float(wd.get("effort", 0.0)) <= 0.0:
+			errors.append("Great Work %s is malformed" % wid)
+		for gid: String in wd.get("goods", {}):
+			if not resources.has(gid):
+				errors.append("Great Work %s costs unknown resource %s" % [wid, gid])
 	return errors
 
 

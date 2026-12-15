@@ -31,7 +31,8 @@ scripts/
     environment_sim.gd    Seasons, climate, soil, forest, pollution, anomalies, disasters
     economy_sim.gd        Production, consumption, spoilage, trade, routes, prices, finance
     population_sim.gd     Needs, demography, classes, migration, annual structure
-    technology_sim.gd     Research, completion, diffusion, eras, focus choice
+    technology_sim.gd     Research, completion, diffusion, eras, focus choice, mastery event
+    progress_sim.gd       Late-game Great Works: costs, starts, monthly progress, completion
     politics_sim.gd       Administration, unrest, factions, laws, taxes, reforms, secession
     diplomacy_sim.gd      Relations, reasons, gifts, treaties, embargoes, unions, AI
     conflict_sim.gd       War declaration, battles, occupation, peace, elimination, AI
@@ -54,8 +55,8 @@ scripts/
     line_chart.gd         Custom-drawn multi-series chart
 data/
   resources/resources.json, buildings/buildings.json, technologies/technologies.json,
-  governments/governments.json, laws.json, cultures/cultures.json, leaders.json,
-  events/world_events.json
+  works/great_works.json, governments/governments.json, laws.json, cultures/cultures.json,
+  leaders.json, events/world_events.json
 ```
 
 ## 2. State model and conventions
@@ -73,8 +74,8 @@ data/
   `land_neighbors`, `is_coastal`, `hex_distance`, `land_distance`, `border_contact`, …) and caches
   (`_trade_partners`, `_reach_cache`) are rebuilt or invalidated when needed.
 - **Derived modifiers** (`civ.modifiers`) are computed by `Effects.refresh(civ)` from government,
-  laws, technologies, ruler traits, and faction pressure. Costs and outputs read modifiers through
-  Effects so balance changes to content flow through automatically.
+  laws, technologies, completed Great Works, ruler traits, and faction pressure. Costs and outputs
+  read modifiers through Effects so balance changes to content flow through automatically.
 - **Services** (water, health, education, research, commerce, order, admin, legitimacy,
   admin_efficiency, housing_ratio, plague_resistance, market_count, drought_hit) and derived
   settlement fields (housing_cap, storage_cap, workforce, jobs_total, unemployment) are recomputed
@@ -99,9 +100,9 @@ data/
 
 1. Advance calendar (`month`, `year` rollover, `tick_count`).
 2. **Monthly:** `EnvironmentSim.monthly_step` → `EconomySim.simulate_month` →
-   `PopulationSim.simulate_month` → `TechnologySim.simulate_month` → `ConflictSim.monthly_step` →
-   `PoliticsSim.administer_month` → `DiplomacySim.simulate_month` → food crisis response →
-   abandoned-settlement checks.
+   `PopulationSim.simulate_month` → `TechnologySim.simulate_month` →
+   `ProgressSim.simulate_month` → `ConflictSim.monthly_step` → `PoliticsSim.administer_month` →
+   `DiplomacySim.simulate_month` → food crisis response → abandoned-settlement checks.
 3. **Quarterly (every 3rd tick):** `CivilizationAI.quarterly_step` for each living realm;
    `DiplomacySim.quarterly_ai`; `ConflictSim.ai_quarterly`. Player-controlled realms in Manage
    mode are skipped by these AI loops (`Simulation.is_player_controlled`).
@@ -124,7 +125,15 @@ and steps manually via `step_months(n)`, which pauses automatic time.
   demography (births, deaths, cohort aging); migration step; then annual structure update and
   class normalisation once per year.
 - **Technology:** for each living realm, ensures a valid focus, accumulates research points, checks
-  completion (which records a linked event), and diffuses knowledge quarterly.
+  completion (which records a linked event), and diffuses knowledge quarterly. The completion that
+  gives a realm all 37 technologies records a one-time mastery milestone event (high importance,
+  linking to that final discovery) and opens Great Works.
+- **Great Works:** for each living realm that has mastered all sciences, ensures a mastery event
+  exists (including for legacy full-tree saves), lets autonomous rulers start an affordable work
+  on a separate `progress` RNG stream, advances the active project each month from research output
+  and average admin efficiency, and completes it with permanent modifiers, prestige, a linked
+  event, and a start event on the next project. Player-controlled realms start works from the
+  realm panel in Manage mode; Spark of Insight adds 50 progress to an active work after mastery.
 - **Conflict:** resolves battles for active wars, updates occupation and war score, checks for
   peace and elimination, and records linked events.
 - **Politics:** monthly administration and updates of stability, legitimacy, unrest, military,
@@ -189,7 +198,10 @@ directory via `configure_for_tests`).
   and the text `interest`; `rebuild_civ_settlement_lists()` and `Effects.refresh()` run for
   derived indexes/modifiers. Saved service values are trusted as-is (no recalculation), which
   keeps loaded states bit-identical to the saved state and allows deterministic continuation
-  from the restored RNG streams.
+  from the restored RNG streams. Civilization Great Works fields (`mastery_event_id`,
+  `great_works`, `active_great_work`, `great_work_progress`, `great_work_start_event`,
+  `last_great_work_event`) default safely when absent, so older saves load; a legacy full-tree
+  realm gets its mastery event on the next monthly step.
 - **Validation:** format name, integer version (`> SAVE_VERSION` rejected as newer, `< 1`
   rejected as too old), presence of world data, regions and civs arrays; `load_slot` additionally
   checks for non-empty regions/civs/settlements.
@@ -205,7 +217,7 @@ directory via `configure_for_tests`).
 
 Tests cover round-trip equality, deterministic continuation, overwrite backups, primary
 corruption recovery, double corruption, newer version, wrong format, missing world, leftover temp
-files, autosave, deletion, and settings persistence.
+files, autosave, deletion, settings persistence, and legacy saves without Great Works fields.
 
 ## 7. UI architecture
 
@@ -221,8 +233,9 @@ files, autosave, deletion, and settings persistence.
   the menu and rebuilt on theme changes.
 - **`InspectorPanel`** renders live panels per selection type (world, region, settlement, civ,
   notable, war, route) from real state. It includes charts, service bars, lists of buildings,
-  stores, laws, techs, decisions, relations, and role-gated action controls wired to simulation
-  functions (`ConstructionSim`, `PoliticsSim`, `TechnologySim`, `DiplomacySim`, `ConflictSim`).
+  stores, laws, techs, Great Works, decisions, relations, and role-gated action controls wired to
+  simulation functions (`ConstructionSim`, `PoliticsSim`, `TechnologySim`, `ProgressSim`,
+  `DiplomacySim`, `ConflictSim`).
   Action results are shown as toasts and trigger a UI refresh.
 - **`OverlayLayer`** owns the title screen and all modal dialogs. Shared `_modal_shell` provides
   dimming, centering, header, Close button, and Escape/close handling. Helpers `_scroll_body`
@@ -260,8 +273,9 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
   `_trade_partners_sig`, `_reach_cache`) and cleared annually or when settlements/founding change.
   Settlement lookup indexes are built lazily, neighbour/border/reach queries are cached, simulation
   context objects are reused, AI construction is staggered across the year, and stock quantities
-  are capped. The 400-year soak profiles run in about 148–225 seconds of worker time on a two-core
-  CI-class VM (three worker processes in parallel; about 3.5–4 minutes wall time).
+  are capped. In the final run the 400-year soak profiles took 107.5, 138.1 and 168.5 seconds of
+  worker time (170.0 s wall, three workers in parallel) on a two-core VM; earlier passes took
+  150–228 seconds of worker time, so expect roughly 2–4 minutes depending on machine load.
 - Balance-only probes: a development build simulated 12 months at 32 settlements in ~0.9 s
   (quarterly AI and diplomacy dominated; caching reachability reduced diplomacy cost). In the
   automated suite, a 12-year Small (32×20, 4 realms) campaign runs in roughly 1.2–1.7 s including
@@ -272,8 +286,8 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
 
 ## 9. Testing and CI
 
-- `tests/run_tests.gd` (SceneTree script, Godot headless): 13 groups, 438 checks (406 fast checks
-  plus 32 soak checks). Tests use `SaveManager.configure_for_tests("user://test_saves")` and clean
+- `tests/run_tests.gd` (SceneTree script, Godot headless): 14 groups, 509 checks (474 fast checks
+  plus 35 soak checks). Tests use `SaveManager.configure_for_tests("user://test_saves")` and clean
   up files before and after. World-state hashing canonicalises ints/floats and sorts keys so exact
   JSON comparisons ignore numeric type representation.
 - `tests/soak_core.gd`, `tests/soak_worker.gd`, and `tests/soak_test.gd`: the deterministic
@@ -281,16 +295,18 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
   seed 777 land 0.42 volatility 0.6; Large harsh seed 2027 land 0.34 volatility 1.15) each run
   400 simulated years with four realms. The coordinator launches three headless worker processes
   concurrently, collects JSON reports under `user://test_soak_results/`, adds three cross-seed
-  checks, and integrates every check into `run_tests.gd`. Save round-trip and 20-year continuation
-  comparisons use the same canonical int/float and sorted-key digest as the main suite. Run
-  `-- --no-soak` to skip the soak during quick development.
+  checks, and integrates every check into `run_tests.gd`. Each profile checks Great Works starts
+  and completions after mastery, state/prestige/effects, war totals and per-pair caps, and the
+  final Age of Great Works era; the save probe runs at year 240 so it covers active and completed
+  works. Save round-trip and 20-year continuation comparisons use the same canonical int/float and
+  sorted-key digest as the main suite. Run `-- --no-soak` to skip the soak during quick development.
 - `tests/ui_smoke.gd`: instantiates `res://scenes/main/Main.tscn` using an isolated save
   directory (`user://test_ui_saves`, configured with `SaveManager.configure_for_tests` and cleaned
   up afterwards, so player saves are never touched), opens every menu modal, starts Steward and
   Manage worlds, steps time, exercises selection variants, saves/loads/deletes, returns to the
   menu, opens all in-game modals, switches layers, invokes the Manage inspector action handlers
-  (tax, research focus, build, infrastructure, law toggle, reform, gift, founding) against the
-  live world, and reports errors via exit code.
+  (tax, research focus, build, infrastructure, law toggle, reform, gift, founding, Great Work
+  start) against the live world, and reports errors via exit code.
 - Developer probes: `tests/balance_probe.gd` accepts `-- seed1,seed2 years` and prints campaign
   diagnostics and invariants; `tests/perf_probe.gd` profiles systems; `tests/smoke_check.gd`
   performs an early generation/simulation sanity check. Not run in CI.
