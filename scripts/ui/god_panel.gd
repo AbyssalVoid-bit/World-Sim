@@ -207,7 +207,8 @@ func _selection_text(world: WorldState) -> String:
 	if _army_id >= 0:
 		var sa_t: ArmyState = world.army(_army_id)
 		if sa_t != null:
-			txt += "  ·  Army: %s (%d soldiers)" % [sa_t.display_name(), int(round(sa_t.strength))]
+			var pin_prefix: String = "Pinned army" if str(app.selection.get("type", "")) != "army" else "Army"
+			txt += "  ·  %s: %s (%d soldiers)" % [pin_prefix, sa_t.display_name(), int(round(sa_t.strength))]
 	if _battle_id >= 0:
 		var sb_t: BattleState = world.battle(_battle_id)
 		if sb_t != null:
@@ -236,7 +237,29 @@ func _build() -> void:
 	var gsel_id: int = int(app.selection.get("id", -1))
 	if gsel_t == "army":
 		_army_id = gsel_id
-	elif gsel_t == "battle":
+		# A different army must start from its own target, not the destination
+		# picked for the previous army.
+		if str(draft.get("pinned_army_id", "")) != str(gsel_id):
+			draft.erase("army_dest")
+		draft["pinned_army_id"] = str(gsel_id)
+	elif gsel_t in ["region", "settlement", "building", "citizen"]:
+		# Selecting a map destination must not drop the army the player just
+		# picked. Keep it pinned while a district or settlement is selected so
+		# it can be marched, besieged, strengthened or disbanded from here.
+		var pin_id: int = int(str(draft.get("pinned_army_id", "-1")))
+		if pin_id >= 0:
+			var pin_army: ArmyState = world.army(pin_id)
+			if pin_army != null and pin_army.active:
+				_army_id = pin_id
+			else:
+				draft.erase("pinned_army_id")
+				draft.erase("army_dest")
+	else:
+		# Selecting a realm, battle, revolt, war or notable is not a map
+		# destination; release the pin so army actions cannot hit a stale unit.
+		draft.erase("pinned_army_id")
+		draft.erase("army_dest")
+	if gsel_t == "battle":
 		_battle_id = gsel_id
 	elif gsel_t == "revolt":
 		_revolt_id = gsel_id
@@ -379,6 +402,13 @@ func _need_civ() -> Dictionary:
 	return {"ok": true}
 
 
+func _clear_army_pin() -> void:
+	draft.erase("pinned_army_id")
+	draft.erase("army_dest")
+	if overlay != null:
+		overlay.refresh_current()
+
+
 # ----------------------------- CREATION -----------------------------------
 
 func _build_creation(world: WorldState, civ: CivilizationState, region: RegionState) -> void:
@@ -447,18 +477,20 @@ func _section_gap(parent: Control) -> void:
 # ----------------------------- ARMIES AND CIVIL WARS -----------------------
 
 func _build_military(world: WorldState, civ: CivilizationState, region: RegionState) -> void:
-	var v: VBoxContainer = _add_card("Armies and civil wars", "Spawn, strengthen, disband and command armies; trigger a real breakaway revolt, resolve it, or bring an outside realm into a civil war. Select an army, battle, revolt, realm or district on the map first.")
+	var v: VBoxContainer = _add_card("Armies and civil wars", "Spawn, strengthen, disband and command armies; trigger a real breakaway revolt, resolve it, or bring an outside realm into a civil war. Select an army to pin it, then choose a destination in the list or click a district or settlement on the map. Select a realm or district to spawn or trigger a revolt.")
 	# --- selected army / spawn controls ---
+	var gsel_type: String = str(app.selection.get("type", ""))
 	var sel_army: ArmyState = world.army(_army_id) if _army_id >= 0 else null
 	if _army_id >= 0:
 		if sel_army != null and sel_army.active:
 			var aciv: CivilizationState = world.civ(sel_army.civ_id)
 			var acmd: NotablePerson = ArmySim.commander_of(world, sel_army)
-			v.add_child(UIKit.wrapped("Selected army: %s — %s, %d soldiers, morale %d%%, supply %d%%. Commander %s." % [sel_army.display_name(), aciv.name if aciv != null else "?", int(round(sel_army.strength)), int(round(sel_army.morale * 100.0)), int(round(sel_army.supply * 100.0)), acmd.name if acmd != null else "none"], 11, UITheme.accent()))
+			var army_lead: String = "Selected army" if gsel_type == "army" else "Pinned army (map destination selected)"
+			v.add_child(UIKit.wrapped("%s: %s — %s, %d soldiers, morale %d%%, supply %d%%. Commander %s." % [army_lead, sel_army.display_name(), aciv.name if aciv != null else "?", int(round(sel_army.strength)), int(round(sel_army.morale * 100.0)), int(round(sel_army.supply * 100.0)), acmd.name if acmd != null else "none"], 11, UITheme.accent()))
 		else:
 			v.add_child(UIKit.wrapped("The selected army is no longer active. Select a living army on the map.", 11, UITheme.warn()))
 	else:
-		v.add_child(UIKit.wrapped("No army selected. Spawn a new army for the current realm at the selected district (or its capital).", 11, UITheme.faint()))
+		v.add_child(UIKit.wrapped("No army selected. Spawn a new army for the current realm at the selected district (or its capital), or select an army on the map to command it.", 11, UITheme.faint()))
 	_field_row(v, "Soldiers / reinforcement", "army_amount", "120")
 	if civ != null:
 		var rid_a: int = region.id if region != null and region.land else -1
@@ -471,7 +503,7 @@ func _build_military(world: WorldState, civ: CivilizationState, region: RegionSt
 				var next: Dictionary = {}
 				if bool(res.get("ok", false)) and res.has("army_id"):
 					next = {"type": "army", "id": int(res["army_id"])}
-				_run(res, next), "Recruits soldiers from the selected realm's population (with a divine fill if needed) and raises a new army at the selected district or capital."],
+				_run(res, next), "Recruits soldiers from the selected realm's population (with a divine fill if needed) and raises a new army at the selected district or capital. It holds its post until you command it."],
 			["Spawn 3 Armies", "secondary", func() -> void:
 				if _civ_id < 0:
 					_run(_need_civ())
@@ -483,38 +515,88 @@ func _build_military(world: WorldState, civ: CivilizationState, region: RegionSt
 		])
 	else:
 		v.add_child(UIKit.wrapped("Select a realm or district to spawn an army.", 11, UITheme.faint()))
+	# Destination picker for the selected / pinned army. Keeps the army target
+	# usable even when no foreign district is selected on the map.
+	if sel_army != null and sel_army.active:
+		var dest_list: Array = []
+		var dest_seen: Dictionary = {}
+		var selection_is_dest: bool = gsel_type in ["region", "settlement", "building", "citizen"]
+		var preferred: int = -1
+		if selection_is_dest and _rid >= 0:
+			preferred = _rid
+		elif sel_army.target_region_id >= 0:
+			preferred = sel_army.target_region_id
+		elif sel_army.region_id >= 0:
+			preferred = sel_army.region_id
+		if preferred >= 0 and world.region(preferred) != null:
+			var pr: RegionState = world.region(preferred)
+			var pr_s: SettlementState = world.settlement(pr.settlement_id) if pr.settlement_id >= 0 else null
+			var pr_txt: String = ("Selected: " if selection_is_dest else "Current / ordered target: ") + (pr_s.name if pr_s != null else "%s district %d,%d" % [pr.biome_display(), pr.x + 1, pr.y + 1])
+			dest_list.append([str(preferred), pr_txt])
+			dest_seen[preferred] = true
+		for s_opt: SettlementState in world.settlements:
+			if s_opt.region_id < 0 or s_opt.population <= 0.0 or dest_seen.has(s_opt.region_id):
+				continue
+			var ociv: CivilizationState = world.civ(s_opt.civ_id)
+			dest_list.append([str(s_opt.region_id), "%s — %s" % [s_opt.name, ociv.name if ociv != null else "unclaimed"]])
+			dest_seen[s_opt.region_id] = true
+		if not dest_list.is_empty():
+			var default_dest: String = str(preferred) if dest_seen.has(preferred) else str(dest_list[0][0])
+			var cur_dest: String = str(draft.get("army_dest", ""))
+			if selection_is_dest and _rid >= 0:
+				draft["army_dest"] = str(_rid)
+				default_dest = str(_rid)
+			elif not cur_dest.is_valid_int() or not dest_seen.has(int(cur_dest)):
+				draft["army_dest"] = default_dest
+			_option_row(v, "March / siege destination", "army_dest", dest_list, default_dest)
 	_flow(v, [
 		["Strengthen +", "secondary", func() -> void:
 			if _army_id < 0:
 				_run({"ok": false, "message": "Select an army on the map first."})
 				return
 			_run(GodMode.strengthen_army(world, _army_id, _num("army_amount", 60.0))), "Adds reinforcements to the selected army and raises its morale and supply."],
-		["March to Selected District", "primary", func() -> void:
+		["March to Destination", "primary", func() -> void:
 			if _army_id < 0:
 				_run({"ok": false, "message": "Select an army on the map first."})
 				return
-			if _rid < 0:
-				_run({"ok": false, "message": "Select a destination district on the map first."})
+			var dest_id: int = int(str(draft.get("army_dest", "-1"))) if str(draft.get("army_dest", "-1")).is_valid_int() else -1
+			if dest_id < 0:
+				_run({"ok": false, "message": "Select a destination district on the map or pick one in the destination list."})
 				return
-			if sel_army != null and sel_army.besieging_settlement_id >= 0:
-				ArmySim._lift_siege(world, sel_army, false)
-			_run(GodMode.move_army(world, _army_id, _rid)), "Orders the selected army to march to the selected district along a real land path."],
-		["Besiege District", "secondary", func() -> void:
-			if _army_id < 0 or _rid < 0:
-				_run({"ok": false, "message": "Select an army and a destination district first."})
+			var march_army: ArmyState = world.army(_army_id)
+			if march_army != null and march_army.besieging_settlement_id >= 0:
+				ArmySim._lift_siege(world, march_army, false)
+			_run(GodMode.move_army(world, _army_id, dest_id)), "Orders the pinned army to march to the chosen destination along a real land path."],
+		["Besiege Destination", "secondary", func() -> void:
+			if _army_id < 0:
+				_run({"ok": false, "message": "Select an army on the map first."})
 				return
-			_run(GodMode.command_army(world, _army_id, _rid, "siege")), "Orders the selected army to march on the district and besiege its settlement if it is hostile."],
+			var dest_id2: int = int(str(draft.get("army_dest", "-1"))) if str(draft.get("army_dest", "-1")).is_valid_int() else -1
+			var dest_reg: RegionState = world.region(dest_id2) if dest_id2 >= 0 else null
+			if dest_reg == null:
+				_run({"ok": false, "message": "Pick a destination district with a settlement first."})
+				return
+			if dest_reg.settlement_id < 0:
+				_run({"ok": false, "message": "That destination has no settlement to besiege. Pick a settlement or its district."})
+				return
+			_run(GodMode.command_army(world, _army_id, dest_id2, "siege", dest_reg.settlement_id)), "Orders the pinned army to march on the destination and besiege its settlement if it is hostile."],
 		["Hold Position", "ghost", func() -> void:
-			if _army_id < 0 or sel_army == null:
+			if _army_id < 0:
 				_run({"ok": false, "message": "Select a living army first."})
 				return
-			_run(GodMode.command_army(world, _army_id, sel_army.region_id, "hold")), "Cancels the army's current order and keeps it in its district."],
+			var hold_army: ArmyState = world.army(_army_id)
+			if hold_army == null or not hold_army.active:
+				_run({"ok": false, "message": "Select a living army first."})
+				return
+			_run(GodMode.command_army(world, _army_id, hold_army.region_id, "hold")), "Cancels the army's current order and keeps it in its district, including refusing to join a siege there."],
 		["Disband Army", "danger", func() -> void:
 			if _army_id < 0:
 				_run({"ok": false, "message": "Select an army on the map first."})
 				return
 			_run(GodMode.disband_army(world, _army_id), {})]
 	])
+	if sel_army != null and sel_army.active and gsel_type != "army":
+		_flow(v, [["Clear Pinned Army", "ghost", func() -> void: _clear_army_pin(), "Releases the army pinned from the last selection so army buttons need a fresh army selection."]])
 	# --- civil wars ---
 	var causes_opts: Array = [["auto", "Automatic (from society, faith, class, stability)"], ["autonomy", "Autonomy / frontier grievance"], ["class", "Class revolt"], ["religious", "Religious minority uprising"], ["pretender", "Pretender / legitimacy crisis"]]
 	v.add_child(UIKit.spacer(true, Vector2(0, 4)))

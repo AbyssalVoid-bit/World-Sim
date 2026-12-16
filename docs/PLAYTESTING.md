@@ -882,24 +882,40 @@ unless noted):
 
 **Automated results (Godot 4.8 Stable, Linux, headless, 2 CPU cores):**
 
-- `tests/run_tests.gd -- --no-soak`: **650 passed, 0 failed** in 5.5 s on a quiet VM (the
-  military group grows over the pass). The `_test_military_and_revolts` group is **116 checks,
-  0 failed**.
-- `tests/run_tests.gd` (full suite including three parallel 400-year soak workers):
-  **688 passed, 0 failed in 311.2 s**; soak wall `305.7 s`, `38 total, 0 failed`. Worker
-  wall times: small_harsh 155.1 s, small_gentle 204.1 s, large_harsh 304.0 s (420 s worker
-  timeout). Earlier in the pass a stale-worker run hit the large_harsh timeout; after stopping
-  stale processes and reverting the four unstable audit ideas listed below, the final run
-  completed all three workers. The runner also restarted once during the pass; no work was lost.
+- `tests/run_tests.gd` (full suite including three parallel 400-year soak workers, final code
+  after the final review fixes): **693 passed, 0 failed in 350.6 s**; soak
+  `38 total, 0 failed, wall=343.6 s` (420 s worker timeout). The `_test_military_and_revolts`
+  group is **121 checks, 0 failed** (the 154-check figure in an earlier note was the world
+  generation group). `tests/run_tests.gd -- --no-soak` on the final code: **655 passed,
+  0 failed in 5.7 s**. The runner restarted once during the pass; the full suite was rerun on the
+  final code and no work was lost.
 - `tests/deep_sim_tests.gd`: **233 passed, 0 failed**.
 - `tests/ui_smoke.gd`: exit 0, `UI SMOKE DONE errors=0`, nine Manage actions checked.
-- `tests/ui_god_smoke.gd`: exit 0, `UI GOD SMOKE DONE errors=0`. Extended to exercise real
-  army, battle and revolt inspectors, army camera follow, the God Tools military card,
-  resolving a triggered civil war with **Settle Reforms**, and clicking the red rebel-standard
-  map marker to open the revolt panel.
+- `tests/ui_god_smoke.gd`: exit 0, `UI GOD SMOKE DONE errors=0 year=3 civs=6`. Extended to
+  exercise real army, battle and revolt inspectors, army camera follow, zoom cancelling follow,
+  the God Tools military card including pinned-army destination orders, **Hold Position**,
+  **Disband Army**, **Clear Pinned Army**, switching the pinned army (the destination resets to
+  the new army's own target), resolving a triggered civil war with **Settle Reforms**, and
+  clicking the red rebel-standard map marker to open the revolt panel.
 - `python3 dev_server.py --build-only` (with `GODOT_BIN` pointing at the local 4.8 binary):
-  exit 0. Final export files: `index.html` 5,441 B, `index.js` 282,807 B, `index.wasm`
-  32,012,415 B, `index.pck` 1,548,460 B.
+  exit 0, built from a clean tree after removing the temporary `out/` screenshot folder. Final
+  export files: `index.html` 5,441 B, `index.js` 282,807 B, `index.wasm` 32,012,415 B,
+  `index.pck` 1,560,012 B.
+
+**Final review fixes (before the last build):**
+
+- **Battle drawing loop:** `_draw_military` had the `for b: BattleState in world.battles` loop
+  indented inside the siege loop, so battle markers, clashes and outcome pills only drew when an
+  army was actively besieging an on-screen settlement. The loop is back at function level and
+  draws battles in every state, including wars with no siege. This is the one fix made after the
+  browser session below that was not re-viewed in the browser before the preview went offline;
+  the script passes `--check-only`, the fast suite, both UI smokes and the full suite.
+- **Army click area:** `_army_at` now includes the drawn strength plate rectangle and the flag
+  rectangle as well as the body and pole, so clicking the visible strength number or flag selects
+  the army.
+- **Pinned army destination:** selecting a different army now clears the stored
+  `army_dest`, so the destination picker starts from the new army's own target and orders never
+  go to the previous army's district. `tests/ui_god_smoke.gd` covers this switch.
 
 **400-year soak results (final run):**
 
@@ -976,17 +992,57 @@ Age of Great Works with Great Works still active at year 400 and a completion af
   war score rather than a capital-fall check, and battles use commander martial skill, traits
   and ruler martial skill; the six aspirations are displayed in the court and army inspector.
 
-**Browser verification (current Web export in the cloud preview browser):**
+**Browser verification (final Web export in the cloud preview browser):**
 
-- After the runner restart, `dev_server.py` was started again on port 3000 and the preview was
-  opened at the chat preview URL. `index.html`, `index.js`, `index.wasm`, `index.pck`, icons
-  and the engine script returned HTTP 200; the HTML canvas appeared; the console log was empty
-  (no script errors, warnings or failed requests on load). The export was built from the final
-  code and tests.
-- Title screen version `0.11.0` was verified earlier in this pass and unchanged by the final
-  fixes. This pass verified the Web export load only. The new animated armies, battle clashes,
-  siege rings, occupied hatching and rebel borders were not visually inspected in the browser;
-  army, battle and revolt inspectors, follow, the rebel marker hit test and God
-  military/civil-war controls were exercised through the headless UI God smoke. Human visual
-  review is still needed for those map visuals (clicks on moving units, zoom legibility,
-  overlap at low zoom, reduced-motion behavior).
+- **Load and console:** the final export was reloaded in the preview tab. The title screen showed
+  version `0.11.0`, Continue — Drovale, Year 16, and an empty console (no script errors or
+  warnings). Continue opened the autosave; Slot 1 (Drovale, Year 12, 7 realms) loaded from the
+  Load dialog. The map drew the armed world with strength plates, battle outcomes, siege pills
+  and army markers, and the console stayed empty through all interactions below.
+- **Warfare elements seen together on the loaded Saved world (Drovale, Year 12, paused):**
+  - **Moving armies:** army markers with realm and rebel colours, strength plates and numbers
+    (for example `137`, `522`, `1`, `81`) sat on the map; hovering a moving army showed the
+    tooltip "Vetothas Bannerhost II · Vetothas · On the march · strength 522 · morale 60% ·
+    supply 100% · commander Rhea Qelimdr the Watchful · click to inspect". Zooming to the
+    occupied district showed the widening change in the same view.
+  - **Occupied territory:** the Vevmarholm district (captured by Vetothas from Auremar, war
+    still active) showed wide diagonal amber hatching with a dark under-stroke and an amber
+    district outline inside the realm border; it stayed readable next to army plates and an
+    ended-battle marker. This confirms the widened hatching fix on the rebuilt export.
+  - **Battles:** a battle marker with an outcome star and ring was drawn beside the occupied
+    district. Clicking it opened the **Battle of Limarhaven** inspector (Battle · Ended,
+    Auremar won, rounds, losses, combatants, battlefield district, war link, and a **Follow
+    battle with camera** button). In the earlier live staging the active battle showed the
+    animated clash, health bars, "Battle of …" pill and round losses, and after it ended the
+    "Auremar won" / "Vetothas won" outcome pill stayed for two months before the marker shrank
+    to the quiet ring seen here.
+  - **Sieges and civil war:** live staging on the same export showed besieging armies with a
+    pulsing siege ring and "Siege N%" pill progressing month by month (for example Sorianagate
+    14% → 28% → 42% → 56% → 69% → 83% and Mase 76% → 98%), and the Vevmarholm Covenant vs
+    Vetothas civil war stayed active through those months with the red rebel standard, red
+    rebel borders and the "REVOLT" pill. The red rebel-standard marker's click hit test is
+    exercised by `tests/ui_god_smoke.gd`.
+  - **Strength numbers:** the strength number is drawn inside the dark strength plate above the
+    morale and strength bars; this was checked on zoomed screenshots (for example `5`, `108`,
+    `111`, `137`, `180`, `522`) after the earlier placement outside the plate had made it
+    unreadable.
+- **God Mode in the browser on this export:** opened God Tools, spawned Helvik armies at Hela
+  (`Spawn Army Here`, default 120 soldiers), strengthened the selected army (`Strengthen +`,
+  154 → 333), picked a destination with the **March / siege destination** list and ordered
+  **March to Destination** and **Besiege Destination**, founded a settlement (Sorianagate),
+  created a realm (Solis), started a war (Helvik vs Aumar, and earlier Helvik vs Vetothas),
+  and triggered a civil war. The pinned-army behaviour worked: after selecting a destination
+  district the military card kept the army selected while showing the new target.
+- **Not visually rechecked in the browser:** Hold Position, Disband Army and Clear Pinned Army
+  buttons, joining and resolving a civil war through the God card, the Reduced motion setting
+  (camera snap and follow redraw), and clicking at the lowest zoom with overlapping markers.
+  Hold Position, Disband Army, Clear Pinned Army, army switching, civil-war resolution, follow
+  and Reduced motion state are covered by `tests/ui_god_smoke.gd` and the fast tests as far as
+  those headless checks can reach; human visual review is still useful. After the final review fixes, the rebuilt `index.pck`
+  (1,560,012 B) was served with HTTP 200 and the preview browser fetched the new HTML, script,
+  engine and pck on reload, but the preview tool stopped answering before a new screenshot or
+  console capture could be taken, so the last three review fixes were not viewed in the browser. One staging limitation found in the browser:
+  the staged Helvik–Vetothas war ended by AI peace while Sorianagate was at 97%, and the
+  Vevmarholm capture that had passed through a civil war had its occupation marker cleared by
+  the ownership change, so the browser proof of hatching used the older Slot 1 save where
+  Vevmarholm is occupied with the war still active.

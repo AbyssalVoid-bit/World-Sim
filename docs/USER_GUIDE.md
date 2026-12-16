@@ -109,6 +109,10 @@ toasts the result. With nothing selected, cards that need a target show a hint i
 - **Armies and civil wars** — the military card spawns an army in the selected district (choose
   owner and soldiers), strengthens, marches, besieges, holds or disbands the selected army, and
   triggers a rebellion or civil war in the selected realm with a cause and optional rebel name.
+  A newly spawned army holds its post until you give it a new order. Select an army to pin it,
+  then pick a **March / siege destination** in the list or select a district or settlement on the
+  map; the pinned army stays selected while you choose the destination. **Hold Position** keeps
+  the army in its district (and lifts any siege there), **Clear Pinned Army** releases the pin.
   When a civil war is active it can be resolved as independence, autonomy, reforms or suppression,
   and the selected realm can be made to join the rebels or the parent realm. All of it happens
   live without resetting the world.
@@ -157,7 +161,8 @@ pointer. The lower-left hint lists the controls. The map itself is a painted, li
 organic coastlines, textured biomes, individual trees, mountain relief, animated rivers, roads,
 bridges, trade routes, caravans, boats, birds, smoke, fields, ports and settlement buildings that
 grow with population, tier and culture. Citizens move around their settlements at close zoom;
-zoom in further or select Follow to track one.
+zoom in further or select Follow to track one. Zooming the map while following an army or
+citizen cancels follow mode and shows a short notice.
 
 ### Inspector (right side)
 
@@ -341,7 +346,8 @@ them.
   Above the cap, births slow sharply and growth eases toward it; nobody is removed. Use a lower
   cap on slow machines for faster long campaigns.
 - **Reduced motion** — removes toast fades, camera/effect motion, map animation and drifting
-  clouds, keeping interface changes abrupt.
+  clouds, keeping interface changes abrupt. Camera follow still tracks its target: it snaps the
+  view instead of easing, and keeps redrawing while the target moves.
 - **Text size** — Small (90%), Normal (100%), Large (115%).
 - **Restore Defaults** returns all display settings to their defaults.
 

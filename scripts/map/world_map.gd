@@ -13,6 +13,7 @@ signal battle_clicked(bid: int)
 signal revolt_clicked(rvid: int)
 signal citizen_clicked(sid: int, cid: int)
 signal building_clicked(sid: int, bid: String)
+signal follow_cancelled
 
 const R: float = 16.0
 const SQ3: float = 1.7320508
@@ -70,6 +71,7 @@ var _hover_building_sid: int = -1
 var _hover_building_id: String = ""
 var _hover_army: int = -1
 var _hover_battle: int = -1
+var _hover_revolt: int = -1
 var _max_pop: float = 1.0
 var _max_prod: float = 1.0
 var _label_ids: Dictionary = {}
@@ -123,6 +125,7 @@ func set_world(new_world: WorldState) -> void:
 	_hover_settlement = -1
 	_hover_army = -1
 	_hover_battle = -1
+	_hover_revolt = -1
 	_hover_citizen_sid = -1
 	_hover_building_sid = -1
 	_cam_easing = false
@@ -485,10 +488,12 @@ func _gui_input(event: InputEvent) -> void:
 
 func _update_hover(pos: Vector2) -> void:
 	var ha: int = _army_at(pos)
-	var hb: int = _battle_at(pos) if ha < 0 else -1
-	if ha >= 0 or hb >= 0:
-		if ha != _hover_army or hb != _hover_battle or _hover_settlement != -1 or _hover_region != -1:
+	var hrv: int = _revolt_at(pos) if ha < 0 else -1
+	var hb: int = _battle_at(pos) if ha < 0 and hrv < 0 else -1
+	if ha >= 0 or hrv >= 0 or hb >= 0:
+		if ha != _hover_army or hrv != _hover_revolt or hb != _hover_battle or _hover_settlement != -1 or _hover_region != -1:
 			_hover_army = ha
+			_hover_revolt = hrv
 			_hover_battle = hb
 			_hover_settlement = -1
 			_hover_region = -1
@@ -515,8 +520,9 @@ func _update_hover(pos: Vector2) -> void:
 	var bid: String = str(bld[1]) if not bld.is_empty() else ""
 	var sid: int = _settlement_at(pos) if (csid < 0 and bsid < 0) else (bsid if bsid >= 0 else csid)
 	var rid: int = -1 if sid >= 0 else _region_at(pos)
-	if sid != _hover_settlement or rid != _hover_region or csid != _hover_citizen_sid or cid != _hover_citizen_id or bsid != _hover_building_sid or bid != _hover_building_id or _hover_army != -1 or _hover_battle != -1:
+	if sid != _hover_settlement or rid != _hover_region or csid != _hover_citizen_sid or cid != _hover_citizen_id or bsid != _hover_building_sid or bid != _hover_building_id or _hover_army != -1 or _hover_battle != -1 or _hover_revolt != -1:
 		_hover_army = -1
+		_hover_revolt = -1
 		_hover_battle = -1
 		_hover_settlement = sid
 		_hover_region = rid
@@ -533,6 +539,7 @@ func _on_mouse_exited() -> void:
 		_hover_region = -1
 		_hover_settlement = -1
 		_hover_army = -1
+		_hover_revolt = -1
 		_hover_battle = -1
 		_hover_citizen_sid = -1
 		_hover_citizen_id = -1
@@ -553,7 +560,9 @@ func _zoom_at(pos: Vector2, factor: float) -> void:
 	_cam_target_zoom = new_zoom
 	_cam_target_pan = pos - world_pt * new_zoom
 	_cam_easing = true
-	_follow_target = {}
+	if not _follow_target.is_empty():
+		_follow_target = {}
+		follow_cancelled.emit()
 	if reduced_motion:
 		zoom = _cam_target_zoom
 		pan = _cam_target_pan
@@ -605,13 +614,9 @@ func _handle_click(pos: Vector2) -> void:
 	if bid >= 0:
 		battle_clicked.emit(bid)
 		return
-	var cid: int = _citizen_at(pos)
-	if cid >= 0:
-		for s: SettlementState in world.settlements:
-			for c: Variant in s.citizens:
-				if typeof(c) == TYPE_DICTIONARY and int((c as Dictionary).get("id", -1)) == cid:
-					citizen_clicked.emit(s.id, cid)
-					return
+	# Buildings and the settlement itself take priority over individual
+	# citizens: with a crowd on screen a click on the town badge used to pick a
+	# passing citizen instead. Citizens remain clickable around the town.
 	var bld: Array = _building_at(pos)
 	if not bld.is_empty():
 		building_clicked.emit(int(bld[0]), str(bld[1]))
@@ -620,6 +625,13 @@ func _handle_click(pos: Vector2) -> void:
 	if sid >= 0:
 		settlement_clicked.emit(sid)
 		return
+	var cid: int = _citizen_at(pos)
+	if cid >= 0:
+		for s: SettlementState in world.settlements:
+			for c: Variant in s.citizens:
+				if typeof(c) == TYPE_DICTIONARY and int((c as Dictionary).get("id", -1)) == cid:
+					citizen_clicked.emit(s.id, cid)
+					return
 	var rid: int = _region_at(pos)
 	if rid >= 0:
 		var rr: RegionState = world.region(rid)
@@ -641,6 +653,10 @@ func _focus_screen_point(pos: Vector2) -> void:
 	queue_redraw()
 
 
+func _army_unit(rad: float) -> float:
+	return clampf(rad * 0.52, 13.0, 26.0)
+
+
 func _army_screen_pos(army: ArmyState) -> Vector2:
 	if army == null:
 		return Vector2(-9999.0, -9999.0)
@@ -649,18 +665,28 @@ func _army_screen_pos(army: ArmyState) -> Vector2:
 		return Vector2(-9999.0, -9999.0)
 	var c: Vector2 = _screen_center(r)
 	var rad: float = R * zoom
+	# Spread every army in the district around the town on an orbit (ordered by
+	# id so positions are stable). Earlier only same-realm armies were offset,
+	# so hostile armies in one district sat on top of each other and read as a
+	# single marker. Slots 0-2 stay clear of the battle marker (lower right).
 	var slot: int = 0
 	for other: ArmyState in world.armies:
-		if other.id >= army.id or not other.active or other.region_id != army.region_id:
+		if other.id >= army.id or not other.active or other.strength < 0.5 or other.region_id != army.region_id:
 			continue
-		if other.civ_id == army.civ_id:
-			slot += 1
-	var unit: float = clampf(rad * 0.3, 10.0, 17.0)
-	var col_off: int = slot % 2
-	var row_off: int = int(slot / 2)
-	var ox: float = -rad * 0.42 - float(col_off) * unit * 1.9
-	var oy: float = -rad * 0.3 - float(row_off) * unit * 1.65
-	return c + Vector2(ox, oy)
+		slot += 1
+	var unit: float = _army_unit(rad)
+	var orbit: float = maxf(rad * 0.62, unit * 1.6)
+	var ang: float = -PI * 0.75
+	var s4: int = slot % 4
+	if s4 == 1:
+		ang = -PI * 0.25
+	elif s4 == 2:
+		ang = PI * 0.75
+	elif s4 == 3:
+		ang = PI * 0.98
+	if slot >= 4:
+		orbit += float(1 + slot / 4) * unit * 1.85
+	return c + Vector2(cos(ang), sin(ang)) * orbit
 
 
 func _battle_screen_pos(b: BattleState) -> Vector2:
@@ -670,24 +696,54 @@ func _battle_screen_pos(b: BattleState) -> Vector2:
 	if r == null:
 		return Vector2(-9999.0, -9999.0)
 	var rad: float = R * zoom
-	return _screen_center(r) + Vector2(rad * 0.42, rad * 0.24)
+	return _screen_center(r) + Vector2(rad * 0.52, rad * 0.32)
+
+
+func _rect_point_dist(pos: Vector2, rect: Rect2) -> float:
+	var qx: float = clampf(pos.x, rect.position.x, rect.position.x + rect.size.x)
+	var qy: float = clampf(pos.y, rect.position.y, rect.position.y + rect.size.y)
+	return pos.distance_to(Vector2(qx, qy))
 
 
 func _army_at(pos: Vector2) -> int:
 	if world == null:
 		return -1
 	var rad: float = R * zoom
+	var unit: float = _army_unit(rad)
+	var hit_r: float = unit * 1.2
+	# Strength plate dimensions match the drawing in _draw_military so a click
+	# on the visible number, bars or flag selects the army as well as its body.
+	var fs_num: float = clampf(rad * 0.44, 14.0, 21.0)
+	var fs_num_i: int = UITheme.fs(int(round(fs_num)))
+	var bar_w: float = maxf(unit * 2.3, 34.0)
+	var bar_h: float = maxf(4.0, unit * 0.24)
+	var mh: float = maxf(2.5, bar_h * 0.62)
+	var plate_w: float = bar_w + 8.0
+	var plate_h: float = float(fs_num_i) + 2.0 + bar_h + mh + 10.0
 	var best: int = -1
-	var best_d: float = maxf(17.0, rad * 0.42)
+	var best_d: float = 1e9
 	for a: ArmyState in world.armies:
 		if not a.active or a.strength < 0.5:
 			continue
 		var p: Vector2 = _army_screen_pos(a)
 		var d: float = p.distance_to(pos)
-		if d < best_d:
-			best_d = d
+		# The banner rises above and left of the body; a click on it should
+		# select the army too, especially when units move under the pointer.
+		var fp: Vector2 = p + Vector2(-unit * 0.55, -unit * 1.0)
+		var fd: float = fp.distance_to(pos) + unit * 0.25
+		var plate_rect: Rect2 = Rect2(p.x - plate_w * 0.5, p.y + unit * 1.28, plate_w, plate_h)
+		var plate_d: float = _rect_point_dist(pos, plate_rect) + unit * 0.25
+		var flag_rect: Rect2 = Rect2(p.x - unit * 0.62, p.y - unit * 1.45, unit * 1.4, unit * 1.15)
+		var flag_d: float = _rect_point_dist(pos, flag_rect) + unit * 0.25
+		var hd: float = minf(minf(d, fd), minf(plate_d, flag_d))
+		if hd < hit_r and hd < best_d:
+			best_d = hd
 			best = a.id
 	return best
+
+
+func _revolt_size(rad: float) -> float:
+	return clampf(rad * 0.44, 12.0, 24.0)
 
 
 func _revolt_pos(rv: RevoltState) -> Vector2:
@@ -700,20 +756,22 @@ func _revolt_pos(rv: RevoltState) -> Vector2:
 	if rr == null:
 		return Vector2(-9999.0, -9999.0)
 	var rad: float = R * zoom
-	return _screen_center(rr) + Vector2(0.0, -rad * 1.35)
+	return _screen_center(rr) + Vector2(0.0, -rad * 1.6)
 
 
 func _revolt_at(pos: Vector2) -> int:
 	if world == null:
 		return -1
 	var rad: float = R * zoom
+	var rsz: float = _revolt_size(rad)
+	var hit_r: float = maxf(22.0, rsz * 2.0)
 	var best: int = -1
-	var best_d: float = maxf(14.0, rad * 0.38)
+	var best_d: float = 1e9
 	for rv: RevoltState in world.revolts:
 		if rv.status != "active":
 			continue
 		var d: float = _revolt_pos(rv).distance_to(pos)
-		if d < best_d:
+		if d < hit_r and d < best_d:
 			best_d = d
 			best = rv.id
 	return best
@@ -723,9 +781,10 @@ func _battle_at(pos: Vector2) -> int:
 	if world == null:
 		return -1
 	var rad: float = R * zoom
+	var br: float = clampf(rad * 0.46, 16.0, 30.0)
 	var now_m: int = world.year * 12 + world.month
 	var best: int = -1
-	var best_d: float = maxf(17.0, rad * 0.4)
+	var best_d: float = maxf(24.0, br * 1.25)
 	for b: BattleState in world.battles:
 		var recent: bool = b.status == "active"
 		if not recent:
@@ -741,7 +800,24 @@ func _battle_at(pos: Vector2) -> int:
 
 
 func _military_font_text(pos: Vector2, text: String, w: float, size_px: float, col: Color) -> void:
-	draw_string(UITheme.body_font(), pos, text, HORIZONTAL_ALIGNMENT_CENTER, w, UITheme.fs(int(round(size_px))), col)
+	var font: Font = UITheme.body_font()
+	var fs_i: int = UITheme.fs(int(round(size_px)))
+	var measured: float = maxf(w, font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_i).x + 10.0)
+	var x: float = pos.x + (w - measured) * 0.5
+	var outline: int = clampi(int(round(float(fs_i) * 0.3)), 3, 6)
+	draw_string_outline(font, Vector2(x, pos.y), text, HORIZONTAL_ALIGNMENT_CENTER, measured, fs_i, outline, Color(0.025, 0.04, 0.055, 0.92))
+	draw_string(font, Vector2(x, pos.y), text, HORIZONTAL_ALIGNMENT_CENTER, measured, fs_i, col)
+
+
+func _military_pill(center: Vector2, text: String, size_px: float, col: Color, border: Color, bg: Color = Color(0.045, 0.062, 0.082, 0.9)) -> void:
+	var font: Font = UITheme.body_font()
+	var fs_i: int = UITheme.fs(int(round(size_px)))
+	var tw: float = font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_i).x
+	var pad_x: float = 9.0
+	var ph: float = float(fs_i) + 10.0
+	var rect: Rect2 = Rect2(center.x - tw * 0.5 - pad_x, center.y - ph * 0.5, tw + pad_x * 2.0, ph)
+	draw_style_box(UIKit.sb(bg, border, 6, 1), rect)
+	draw_string(font, Vector2(center.x - tw * 0.5, center.y + float(fs_i) * 0.34), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_i, col)
 
 
 func _draw_military(rad: float) -> void:
@@ -749,7 +825,12 @@ func _draw_military(rad: float) -> void:
 		return
 	var now_m: int = world.year * 12 + world.month
 	var pulse: float = 0.5 + 0.5 * sin(_time * 4.2) if not reduced_motion else 0.6
-	var fs10: float = 10.0
+	var zoom_ratio: float = zoom / maxf(fit_zoom, 0.001)
+	var fs_num: float = clampf(rad * 0.44, 14.0, 21.0)
+	var fs_name: float = clampf(rad * 0.34, 12.0, 17.0)
+	var fs_battle: float = clampf(rad * 0.40, 14.0, 19.0)
+	var fs_label: float = clampf(rad * 0.36, 13.0, 18.0)
+	var unit_rad: float = _army_unit(rad)
 	for r: RegionState in world.regions:
 		if not r.land or r.owner < 0:
 			continue
@@ -757,30 +838,47 @@ func _draw_military(rad: float) -> void:
 		if c.x < -rad * 2.0 or c.y < -rad * 2.0 or c.x > size.x + rad * 2.0 or c.y > size.y + rad * 2.0:
 			continue
 		if r.occupied_from >= 0 and r.occupied_year >= 0:
-			var hatch: Color = Color(1.0, 0.86, 0.55, 0.42)
-			var hw: float = maxf(1.2, rad * 0.055)
-			for hi: int in range(-2, 3):
-				var off: float = float(hi) * rad * 0.26
-				draw_line(c + Vector2(-rad * 0.5, off + rad * 0.22), c + Vector2(rad * 0.5, off - rad * 0.42), hatch, hw, true)
-			draw_arc(c, rad * 0.78, 0.0, TAU, 26, Color(1.0, 0.82, 0.46, 0.5), maxf(1.4, rad * 0.06), true)
+			# Occupied territory: wide bold diagonal amber hatching with a dark
+			# under-stroke so the stripes stay legible around markers and labels.
+			var hw: float = maxf(2.2, rad * 0.085)
+			for hi: int in range(-5, 6):
+				var off: float = float(hi) * rad * 0.22
+				var ha: Vector2 = c + Vector2(-rad * 1.14, off + rad * 0.42)
+				var hb: Vector2 = c + Vector2(rad * 1.14, off - rad * 0.72)
+				draw_line(ha, hb, Color(0.12, 0.07, 0.02, 0.72), hw + maxf(2.0, rad * 0.065), true)
+				draw_line(ha, hb, Color(1.0, 0.8, 0.4, 0.82), hw, true)
+			draw_polyline(_blob_loop(r.id, c, rad * 1.08), Color(1.0, 0.8, 0.42, 0.94), maxf(2.8, rad * 0.12), true)
 		var owner: CivilizationState = world.civ(r.owner)
 		if owner != null and owner.is_rebel:
 			var rcol: Color = Color("#ff6b5e")
-			draw_polyline(_blob_loop(r.id, c, rad * 1.0), _alpha(rcol, 0.55 + 0.35 * pulse), maxf(2.0, rad * 0.1), true)
-			draw_circle(c + Vector2(0, -rad * 0.62), maxf(2.2, rad * 0.11), _alpha(rcol, 0.8))
+			draw_polyline(_blob_loop(r.id, c, rad * 1.02), Color(0.12, 0.03, 0.03, 0.55), maxf(4.4, rad * 0.22), true)
+			draw_polyline(_blob_loop(r.id, c, rad * 1.02), _alpha(rcol, 0.66 + 0.3 * pulse), maxf(2.6, rad * 0.13), true)
+			draw_circle(c + Vector2(0, -rad * 0.62), maxf(2.6, rad * 0.12), _alpha(rcol, 0.85))
 	# Rebel standards at the capital of each active civil war.
 	for rv: RevoltState in world.revolts:
 		if rv.status != "active":
 			continue
 		var rp: Vector2 = _revolt_pos(rv)
-		if rp.x < -30.0 or rp.y < -30.0 or rp.x > size.x + 30.0 or rp.y > size.y + 30.0:
+		if rp.x < -50.0 or rp.y < -50.0 or rp.x > size.x + 50.0 or rp.y > size.y + 50.0:
 			continue
-		var rsz: float = clampf(rad * 0.24, 8.0, 14.0)
+		var rsz: float = _revolt_size(rad)
 		var rpulse: float = 0.5 + 0.5 * sin(_time * 5.0 + float(rv.id)) if not reduced_motion else 0.75
-		draw_circle(rp, rsz * 1.25, Color(0.98, 0.25, 0.18, 0.18 + 0.14 * rpulse))
-		draw_line(rp + Vector2(0, rsz * 1.15), rp + Vector2(0, -rsz * 1.3), Color("#f2e3c2"), maxf(1.5, rsz * 0.16), true)
-		draw_colored_polygon(PackedVector2Array([rp + Vector2(0, -rsz * 1.3), rp + Vector2(rsz * 1.5, -rsz * 0.85), rp + Vector2(0, -rsz * 0.35)]), Color("#ff5a48"))
-		draw_circle(rp + Vector2(0, -rsz * 0.85), maxf(1.8, rsz * 0.18), Color("#ffe2ad"))
+		draw_circle(rp + Vector2(rsz * 0.4, 0.0), rsz * 1.35, Color(0.08, 0.02, 0.02, 0.4))
+		draw_circle(rp + Vector2(rsz * 0.4, 0.0), rsz * 1.15, Color(0.98, 0.25, 0.18, 0.16 + 0.14 * rpulse))
+		draw_line(rp + Vector2(0, rsz * 1.2), rp + Vector2(0, -rsz * 1.35), Color(0.06, 0.04, 0.03, 0.92), maxf(3.2, rsz * 0.25), true)
+		draw_line(rp + Vector2(0, rsz * 1.2), rp + Vector2(0, -rsz * 1.35), Color("#f2e3c2"), maxf(1.8, rsz * 0.15), true)
+		var rwave: float = sin(_time * 5.0 + float(rv.id)) * rsz * 0.1 if not reduced_motion else 0.0
+		var rflag: PackedVector2Array = PackedVector2Array([
+			rp + Vector2(0, -rsz * 1.35), rp + Vector2(rsz * 1.6, -rsz * 0.86 + rwave),
+			rp + Vector2(rsz * 1.34, -rsz * 0.36 + rwave), rp + Vector2(rsz * 1.5, -rsz * 0.08 + rwave),
+			rp + Vector2(0, -rsz * 0.38)
+		])
+		draw_colored_polygon(rflag, Color("#ff5544"))
+		draw_polyline(PackedVector2Array([rflag[0], rflag[1], rflag[2], rflag[3], rflag[4], rflag[0]]), Color(0.1, 0.03, 0.02, 0.9), maxf(1.8, rsz * 0.11), true)
+		draw_circle(rp + Vector2(rsz * 0.55, -rsz * 0.82), maxf(2.4, rsz * 0.2), Color("#ffe2ad"))
+		draw_circle(rp + Vector2(0, -rsz * 1.38), maxf(2.2, rsz * 0.16), Color("#fff0c8"))
+		var rcap_y: float = rp.y + rsz * 1.5 + float(UITheme.fs(11)) * 0.7
+		_military_pill(Vector2(rp.x, rcap_y), "REVOLT", 11.5, Color("#ffe1d2"), Color(1.0, 0.4, 0.32, 0.85), Color(0.12, 0.04, 0.035, 0.9))
 	# Marching routes.
 	for a2: ArmyState in world.armies:
 		if not a2.active or a2.path_index + 1 >= a2.path.size():
@@ -793,77 +891,100 @@ func _draw_military(rad: float) -> void:
 		if pts.size() >= 2:
 			var ac: CivilizationState = world.civ(a2.civ_id)
 			var route_col: Color = UITheme.civ_color(ac) if ac != null else UITheme.accent()
-			draw_polyline(pts, _alpha(route_col, 0.45), maxf(1.6, rad * 0.07), true)
+			draw_polyline(pts, Color(0.04, 0.06, 0.08, 0.35), maxf(3.4, rad * 0.14), true)
+			draw_polyline(pts, _alpha(route_col.lightened(0.15), 0.72), maxf(2.0, rad * 0.085), true)
 			var nxt: RegionState = world.region(a2.path[a2.path_index + 1])
 			if nxt != null:
 				var np: Vector2 = _screen_center(nxt)
 				var dir: Vector2 = (np - pts[0]).normalized() if pts[0].distance_to(np) > 1.0 else Vector2.RIGHT
-				var tip: Vector2 = np - dir * rad * 0.5
-				draw_colored_polygon(PackedVector2Array([tip + dir * rad * 0.22, tip + Vector2(-dir.y, dir.x) * rad * 0.14, tip - Vector2(-dir.y, dir.x) * rad * 0.14]), _alpha(route_col, 0.8))
+				var tip: Vector2 = np - dir * rad * 0.55
+				draw_colored_polygon(PackedVector2Array([tip + dir * rad * 0.26, tip + Vector2(-dir.y, dir.x) * rad * 0.17, tip - Vector2(-dir.y, dir.x) * rad * 0.17]), _alpha(route_col.lightened(0.2), 0.95))
 	# Armies.
 	for a: ArmyState in world.armies:
 		if not a.active or a.strength < 0.5:
 			continue
 		var p: Vector2 = _army_screen_pos(a)
-		if p.x < -40.0 or p.y < -40.0 or p.x > size.x + 40.0 or p.y > size.y + 40.0:
+		if p.x < -50.0 or p.y < -50.0 or p.x > size.x + 50.0 or p.y > size.y + 50.0:
 			continue
 		var civ: CivilizationState = world.civ(a.civ_id)
 		var col: Color = UITheme.civ_color(civ) if civ != null else Color("#d9c07a")
 		if civ != null and civ.is_rebel:
 			col = col.lightened(0.12)
-		var unit: float = clampf(rad * 0.3, 10.0, 17.0)
-		var bob: float = sin(_time * 3.0 + float(a.id) * 1.3) * unit * 0.12 if not reduced_motion else 0.0
+		var unit: float = unit_rad
+		var bob: float = sin(_time * 3.0 + float(a.id) * 1.3) * unit * 0.1 if not reduced_motion else 0.0
 		var sel_a: bool = str(selected.get("type", "")) == "army" and int(selected.get("id", -1)) == a.id
 		var hov_a: bool = _hover_army == a.id
 		if a.status == "march" and not reduced_motion:
 			for di: int in range(2):
 				var dp: float = fmod(_time * 26.0 + float(di) * 9.0, 16.0)
-				draw_circle(p + Vector2(unit * 0.5 + dp, unit * 0.72 + float(di) * 2.0), maxf(1.2, unit * 0.12), _alpha(Color(0.9, 0.84, 0.68), 0.35))
+				draw_circle(p + Vector2(unit * 0.5 + dp, unit * 0.8 + float(di) * 2.2), maxf(1.4, unit * 0.12), _alpha(Color(0.95, 0.88, 0.7), 0.4))
 		if sel_a or hov_a:
-			draw_arc(p + Vector2(0, bob), unit * 1.36 + pulse * 2.0, 0.0, TAU, 24, Color(0, 0, 0, 0.55), maxf(4.0, unit * 0.32), true)
-			draw_arc(p + Vector2(0, bob), unit * 1.36 + pulse * 2.0, 0.0, TAU, 24, UITheme.accent(), maxf(2.0, unit * 0.14), true)
-		draw_circle(p + Vector2(0, unit * 0.95), unit * 0.78, Color(0.03, 0.05, 0.07, 0.35))
+			draw_arc(p + Vector2(0, bob), unit * 1.4 + pulse * 2.0, 0.0, TAU, 24, Color(0, 0, 0, 0.58), maxf(4.4, unit * 0.32), true)
+			draw_arc(p + Vector2(0, bob), unit * 1.4 + pulse * 2.0, 0.0, TAU, 24, UITheme.accent(), maxf(2.2, unit * 0.15), true)
+		draw_circle(p + Vector2(0, unit * 0.98), unit * 0.84, Color(0.03, 0.05, 0.07, 0.38))
+		var body_c: Vector2 = p + Vector2(0, unit * 0.24 + bob)
+		draw_circle(body_c, unit * 0.84, Color(0.035, 0.05, 0.07, 0.92))
+		draw_circle(body_c, unit * 0.72, col.darkened(0.1))
 		for fi: int in range(3):
-			var fx: float = (float(fi) - 1.0) * unit * 0.43
-			var step: float = sin(_time * 6.0 + float(fi) * 1.7 + float(a.id)) * unit * 0.11 if (a.status == "march" and not reduced_motion) else 0.0
-			var fp: Vector2 = p + Vector2(fx, unit * 0.55 + bob + absf(step))
-			draw_circle(fp, unit * 0.17, Color("#f0dcc0"))
-			draw_line(fp + Vector2(0, unit * 0.12), fp + Vector2(step * 0.7, unit * 0.42), col.darkened(0.15), maxf(1.8, unit * 0.16), true)
-		var pole_top: Vector2 = p + Vector2(-unit * 0.55, -unit * 1.25 + bob)
-		draw_line(p + Vector2(-unit * 0.55, unit * 0.65 + bob), pole_top, Color("#e6d8bc"), maxf(1.4, unit * 0.11), true)
-		var wave: float = sin(_time * 5.0 + float(a.id)) * unit * 0.08 if not reduced_motion else 0.0
+			var fx: float = (float(fi) - 1.0) * unit * 0.42
+			var step: float = sin(_time * 6.0 + float(fi) * 1.7 + float(a.id)) * unit * 0.12 if (a.status == "march" and not reduced_motion) else 0.0
+			var fp: Vector2 = p + Vector2(fx, unit * 0.6 + bob + absf(step))
+			draw_circle(fp, unit * 0.16, Color("#f4e0c4"))
+			draw_line(fp + Vector2(0, unit * 0.12), fp + Vector2(step * 0.7, unit * 0.46), col.darkened(0.25), maxf(2.0, unit * 0.17), true)
+		var pole_top: Vector2 = p + Vector2(-unit * 0.56, -unit * 1.34 + bob)
+		var pole_bottom: Vector2 = p + Vector2(-unit * 0.56, unit * 0.66 + bob)
+		draw_line(pole_bottom, pole_top, Color(0.04, 0.06, 0.08, 0.88), maxf(2.8, unit * 0.2), true)
+		draw_line(pole_bottom, pole_top, Color("#e9dbbf"), maxf(1.4, unit * 0.11), true)
+		var wave: float = sin(_time * 5.0 + float(a.id)) * unit * 0.09 if not reduced_motion else 0.0
 		var flag_pts: PackedVector2Array = PackedVector2Array([
-			pole_top, pole_top + Vector2(unit * 1.05, unit * 0.1 + wave),
-			pole_top + Vector2(unit * 0.86, unit * 0.48 + wave), pole_top + Vector2(unit * 0.98, unit * 0.82 + wave),
-			pole_top + Vector2(0, unit * 0.62)
+			pole_top, pole_top + Vector2(unit * 1.22, unit * 0.08 + wave),
+			pole_top + Vector2(unit * 0.98, unit * 0.48 + wave), pole_top + Vector2(unit * 1.14, unit * 0.86 + wave),
+			pole_top + Vector2(0, unit * 0.66)
 		])
 		draw_colored_polygon(flag_pts, col)
-		draw_polyline(PackedVector2Array([flag_pts[0], flag_pts[1], flag_pts[2], flag_pts[3], flag_pts[4], flag_pts[0]]), Color(0.05, 0.07, 0.09, 0.85), maxf(1.2, unit * 0.09), true)
+		draw_polyline(PackedVector2Array([flag_pts[0], flag_pts[1], flag_pts[2], flag_pts[3], flag_pts[4], flag_pts[0]]), Color(0.04, 0.06, 0.08, 0.92), maxf(1.8, unit * 0.12), true)
 		if civ != null and civ.is_rebel:
-			draw_line(pole_top + Vector2(0, unit * 0.6), pole_top + Vector2(unit * 1.0, unit * 0.6), Color("#ffde9c"), maxf(1.4, unit * 0.1), true)
-		draw_circle(p + Vector2(-unit * 0.55, -unit * 1.28 + bob), maxf(1.8, unit * 0.14), Color("#fff0c8"))
-		draw_circle(p + Vector2(0, unit * 0.25 + bob), unit * 0.45, _alpha(Color(0.06, 0.08, 0.11), 0.86))
-		draw_arc(p + Vector2(0, unit * 0.25 + bob), unit * 0.45, 0.0, TAU, 18, col.lightened(0.25), maxf(1.4, unit * 0.13), true)
-		draw_circle(p + Vector2(0, unit * 0.25 + bob), unit * 0.16, col.lightened(0.3))
-		var bar_w: float = unit * 2.05
-		var bar_h: float = maxf(3.0, unit * 0.22)
+			draw_line(pole_top + Vector2(unit * 0.08, unit * 0.42), pole_top + Vector2(unit * 1.0, unit * 0.42), Color("#ffde9c"), maxf(1.8, unit * 0.12), true)
+		draw_circle(p + Vector2(-unit * 0.56, -unit * 1.37 + bob), maxf(2.2, unit * 0.15), Color("#fff0c8"))
+		draw_circle(body_c, unit * 0.4, Color(0.05, 0.07, 0.1, 0.94))
+		draw_arc(body_c, unit * 0.4, 0.0, TAU, 18, col.lightened(0.35), maxf(1.8, unit * 0.14), true)
+		draw_circle(body_c, unit * 0.15, col.lightened(0.4))
+		# Strength plate: the manpower number sits inside the dark plate above
+		# the strength and morale bars so it never collides with the banner or
+		# the emblem, and stays readable at every zoom level.
+		var fs_num_i: int = UITheme.fs(int(round(fs_num)))
+		var num_h: float = float(fs_num_i) + 2.0
+		var bar_w: float = maxf(unit * 2.3, 34.0)
+		var bar_h: float = maxf(4.0, unit * 0.24)
+		var mh: float = maxf(2.5, bar_h * 0.62)
+		var plate_w: float = bar_w + 8.0
+		var plate_h: float = num_h + bar_h + mh + 10.0
+		var plate_x: float = p.x - plate_w * 0.5
+		var plate_y: float = p.y + unit * 1.28
+		draw_style_box(UIKit.sb(Color(0.03, 0.045, 0.06, 0.88), Color(0.0, 0.0, 0.0, 0.0), 5, 0), Rect2(plate_x, plate_y, plate_w, plate_h))
+		_military_font_text(Vector2(plate_x, plate_y + float(fs_num_i) + 1.0), str(int(round(a.strength))), plate_w, fs_num, Color("#fff6dc"))
 		var bx: float = p.x - bar_w * 0.5
-		var by: float = p.y + unit * 1.22
+		var by: float = plate_y + num_h + 3.0
 		# Strength is absolute manpower, not a share of itself: the bar grows with
 		# the army's size and shrinks when attrition or losses thin its ranks.
 		var s_ratio: float = clampf(float(a.strength) / (float(a.strength) + 120.0), 0.0, 1.0)
-		draw_rect(Rect2(bx, by, bar_w, bar_h), Color(0.03, 0.05, 0.07, 0.78))
+		draw_rect(Rect2(bx, by, bar_w, bar_h), Color(0.06, 0.08, 0.1, 0.92))
 		draw_rect(Rect2(bx + 1.0, by + 1.0, (bar_w - 2.0) * s_ratio, bar_h - 2.0), Color("#62c276") if s_ratio > 0.4 else Color("#e3a24a"))
-		draw_rect(Rect2(bx, by + bar_h + 1.5, bar_w, maxf(2.0, bar_h * 0.7)), Color(0.03, 0.05, 0.07, 0.72))
-		draw_rect(Rect2(bx + 1.0, by + bar_h + 2.5, (bar_w - 2.0) * clampf(a.morale, 0.0, 1.0), maxf(1.0, bar_h * 0.7 - 2.0)), Color("#7fb6e6"))
-		_military_font_text(Vector2(p.x - bar_w * 0.5, by - 3.0), str(int(round(a.strength))), bar_w, fs10, Color("#fff4d8"))
-		if zoom >= fit_zoom * 0.9 or sel_a or hov_a:
-			_military_font_text(Vector2(p.x - unit * 2.6, by + bar_h * 2.0 + 13.0), a.display_name(), unit * 5.2, 9.0, _alpha(Color("#f3ead6"), 0.92 if (sel_a or hov_a) else 0.72))
+		draw_rect(Rect2(bx, by + bar_h + 1.5, bar_w, mh), Color(0.06, 0.08, 0.1, 0.9))
+		draw_rect(Rect2(bx + 1.0, by + bar_h + 2.0, (bar_w - 2.0) * clampf(a.morale, 0.0, 1.0), maxf(1.2, mh - 1.5)), Color("#7fb6e6"))
+		if zoom_ratio >= 1.45 or sel_a or hov_a:
+			var short_name: String = a.display_name() if (sel_a or hov_a or a.name == "") else a.name
+			_military_font_text(Vector2(p.x - unit * 3.2, plate_y + plate_h + float(UITheme.fs(int(round(fs_name)))) + 4.0), short_name, unit * 6.4, fs_name, _alpha(Color("#f7eedb"), 0.96 if (sel_a or hov_a) else 0.86))
 		if a.status == "fighting":
-			draw_circle(p + Vector2(unit * 0.92, -unit * 0.95 + bob), unit * 0.2, Color("#ff7a52"))
+			draw_circle(p + Vector2(unit * 0.98, -unit * 1.0 + bob), unit * 0.3, Color(0.06, 0.04, 0.04, 0.9))
+			draw_circle(p + Vector2(unit * 0.98, -unit * 1.0 + bob), unit * 0.2, Color("#ff7a52"))
 		elif a.status == "siege":
-			draw_arc(p + Vector2(unit * 0.92, -unit * 0.95 + bob), unit * 0.26, 0.0, TAU, 12, Color("#ffb04a"), maxf(1.6, unit * 0.12), true)
-	# Siege rings.
+			draw_circle(p + Vector2(unit * 0.98, -unit * 1.0 + bob), unit * 0.32, Color(0.06, 0.04, 0.04, 0.88))
+			draw_arc(p + Vector2(unit * 0.98, -unit * 1.0 + bob), unit * 0.24, 0.0, TAU, 14, Color("#ffb04a"), maxf(2.0, unit * 0.14), true)
+		elif a.status == "march":
+			draw_circle(p + Vector2(unit * 0.98, -unit * 1.0 + bob), unit * 0.3, Color(0.06, 0.04, 0.04, 0.86))
+			draw_colored_polygon(PackedVector2Array([p + Vector2(unit * 0.76, -unit * 1.04 + bob), p + Vector2(unit * 1.12, -unit * 1.16 + bob), p + Vector2(unit * 1.04, -unit * 0.82 + bob)]), Color("#8fe3a0"))
+	# Siege rings and progress labels under the settlement name.
 	var drawn_sieges: Dictionary = {}
 	for a3: ArmyState in world.armies:
 		if not a3.active or a3.besieging_settlement_id < 0 or drawn_sieges.has(a3.besieging_settlement_id):
@@ -878,62 +999,98 @@ func _draw_military(rad: float) -> void:
 		var sc: Vector2 = _screen_center(sr)
 		if sc.x < -rad * 2.0 or sc.y < -rad * 2.0 or sc.x > size.x + rad * 2.0 or sc.y > size.y + rad * 2.0:
 			continue
-		var ring_r: float = rad * (0.86 + 0.035 * pulse)
-		draw_arc(sc, ring_r, 0.0, TAU, 30, _alpha(Color(0.08, 0.05, 0.03), 0.72), maxf(4.0, rad * 0.17), true)
-		draw_arc(sc, ring_r, -PI * 0.5, -PI * 0.5 + TAU * clampf(a3.siege_progress / 100.0, 0.0, 1.0), 30, Color("#ff9d3d"), maxf(2.4, rad * 0.1), true)
-		var siege_col: Color = UITheme.civ_color(world.civ(a3.civ_id)) if world.civ(a3.civ_id) != null else Color("#ff9d3d")
+		var ring_r: float = rad * (0.9 + 0.035 * pulse)
+		draw_arc(sc, ring_r, 0.0, TAU, 34, Color(0.06, 0.04, 0.025, 0.82), maxf(5.2, rad * 0.21), true)
+		draw_arc(sc, ring_r, -PI * 0.5, -PI * 0.5 + TAU * clampf(a3.siege_progress / 100.0, 0.0, 1.0), 34, Color("#ffb04a"), maxf(3.2, rad * 0.13), true)
+		var siege_civ: CivilizationState = world.civ(a3.civ_id)
+		var siege_col: Color = UITheme.civ_color(siege_civ) if siege_civ != null else Color("#ff9d3d")
 		for si: int in range(4):
 			var sang: float = TAU * float(si) / 4.0 + _time * 0.35
-			draw_circle(sc + Vector2(cos(sang), sin(sang)) * ring_r, maxf(2.0, rad * 0.085), siege_col.lightened(0.15))
-		_military_font_text(Vector2(sc.x - rad * 1.2, sc.y - ring_r - 6.0), "Siege %d%%" % int(round(a3.siege_progress)), rad * 2.4, 10.0, Color("#ffd08a"))
+			draw_circle(sc + Vector2(cos(sang), sin(sang)) * ring_r, maxf(2.6, rad * 0.095), Color(0.05, 0.04, 0.03, 0.85))
+			draw_circle(sc + Vector2(cos(sang), sin(sang)) * ring_r, maxf(1.8, rad * 0.065), siege_col.lightened(0.2))
+		var s_label_y: float = sc.y + _settle_radius(ss, rad) * 1.08 + 7.0 + float(UITheme.fs(11)) + 20.0
+		_military_pill(Vector2(sc.x, s_label_y), "Siege %d%%" % int(round(a3.siege_progress)), 12.5, Color("#ffe0a8"), Color(1.0, 0.62, 0.24, 0.82), Color(0.09, 0.06, 0.035, 0.9))
 	# Battles: animated clashes and recent outcomes.
 	for b: BattleState in world.battles:
 		var active_b: bool = b.status == "active"
-		if not active_b:
-			var end_m: int = b.end_year * 12 + b.end_month
-			if now_m - end_m > 24:
-				continue
-		var bp: Vector2 = _battle_screen_pos(b)
-		if bp.x < -40.0 or bp.y < -40.0 or bp.x > size.x + 40.0 or bp.y > size.y + 40.0:
-			continue
-		var br: float = clampf(rad * 0.3, 11.0, 18.0)
 		var sel_b: bool = str(selected.get("type", "")) == "battle" and int(selected.get("id", -1)) == b.id
 		var hov_b: bool = _hover_battle == b.id
+		var end_m: int = b.end_year * 12 + b.end_month
+		var age_m: int = now_m - end_m
+		if not active_b and age_m > 24 and not sel_b:
+			continue
+		var bp: Vector2 = _battle_screen_pos(b)
+		if bp.x < -70.0 or bp.y < -70.0 or bp.x > size.x + 70.0 or bp.y > size.y + 70.0:
+			continue
+		var br: float = clampf(rad * 0.46, 16.0, 30.0)
+		var aciv_b: CivilizationState = world.civ(b.attacker_civ)
+		var dciv_b: CivilizationState = world.civ(b.defender_civ)
+		var acol_b: Color = UITheme.civ_color(aciv_b) if aciv_b != null else Color("#e0705a")
+		var dcol_b: Color = UITheme.civ_color(dciv_b) if dciv_b != null else Color("#5a8fe0")
 		if active_b:
 			var bpulse: float = 0.5 + 0.5 * sin(_time * 9.0 + float(b.id)) if not reduced_motion else 0.7
-			var flick: float = 0.7 + 0.3 * bpulse
-			draw_circle(bp, br * (1.35 + bpulse * 0.25), Color(0.95, 0.32, 0.16, 0.22 * flick))
-			draw_circle(bp, br * 0.95, Color(0.09, 0.06, 0.06, 0.86))
-			draw_arc(bp, br * 1.02, 0.0, TAU, 24, Color("#ff8a4a"), maxf(2.0, br * 0.14), true)
-			var sw: float = br * 0.62
+			var flick: float = 0.72 + 0.28 * bpulse
+			draw_circle(bp, br * (1.42 + bpulse * 0.26), Color(0.95, 0.3, 0.14, 0.24 * flick))
+			draw_circle(bp, br * 1.1, Color(0.05, 0.035, 0.035, 0.94))
+			draw_arc(bp, br * 1.06, PI * 0.55, PI * 1.45, 18, acol_b.lightened(0.18), maxf(3.6, br * 0.2), true)
+			draw_arc(bp, br * 1.06, -PI * 0.45, PI * 0.45, 18, dcol_b.lightened(0.18), maxf(3.6, br * 0.2), true)
+			draw_arc(bp, br * 1.18, 0.0, TAU, 30, Color("#ff9a52"), maxf(1.8, br * 0.09), true)
+			var sw: float = br * 0.68
 			for side: int in [-1, 1]:
 				var pivot: Vector2 = bp + Vector2(float(side) * br * 0.16, 0)
-				var ang: float = float(side) * (0.62 + bpulse * 0.22)
-				var tip: Vector2 = pivot + Vector2(cos(-PI * 0.5 + ang), sin(-PI * 0.5 + ang)) * sw * 1.25
-				var hilt: Vector2 = pivot + Vector2(cos(PI * 0.5 + ang), sin(PI * 0.5 + ang)) * sw * 0.7
-				draw_line(hilt, tip, Color("#f4ead2"), maxf(2.0, br * 0.14), true)
-				draw_line(hilt + Vector2(float(-side) * 3.0, -1.5), hilt + Vector2(float(side) * 3.0, 1.5), Color("#d9a441"), maxf(2.0, br * 0.12), true)
-			draw_circle(bp, br * (0.2 + 0.12 * bpulse), Color(1.0, 0.82, 0.35, 0.95 * flick))
+				var ang: float = float(side) * (0.55 + bpulse * 0.3)
+				var tip: Vector2 = pivot + Vector2(cos(-PI * 0.5 + ang), sin(-PI * 0.5 + ang)) * sw * 1.3
+				var hilt: Vector2 = pivot + Vector2(cos(PI * 0.5 + ang), sin(PI * 0.5 + ang)) * sw * 0.68
+				draw_line(hilt, tip, Color(0.04, 0.03, 0.03, 0.88), maxf(4.6, br * 0.23), true)
+				draw_line(hilt, tip, Color("#f7edd6"), maxf(2.6, br * 0.13), true)
+				var gd: Vector2 = Vector2(cos(-PI * 0.5 + ang), sin(-PI * 0.5 + ang))
+				draw_line(hilt - Vector2(-gd.y, gd.x) * br * 0.2, hilt + Vector2(-gd.y, gd.x) * br * 0.2, Color("#d9a441"), maxf(2.2, br * 0.11), true)
+			draw_circle(bp, br * (0.26 + 0.12 * bpulse), Color(1.0, 0.86, 0.42, 0.95 * flick))
 			if not reduced_motion:
+				var charge: float = fmod(_time * 1.6 + float(b.id) * 0.37, 1.0)
+				for side: int in [-1, 1]:
+					var ccol: Color = acol_b if side < 0 else dcol_b
+					var cxp: float = bp.x + float(side) * br * (1.95 - charge * 0.72)
+					var cyp: float = bp.y + sin(_time * 7.0 + float(side) * 1.4 + float(b.id)) * br * 0.16
+					draw_circle(Vector2(cxp, cyp), maxf(2.8, br * 0.19), Color(0.04, 0.04, 0.05, 0.88))
+					draw_circle(Vector2(cxp, cyp), maxf(1.9, br * 0.13), ccol.lightened(0.25))
 				for sp: int in range(4):
 					var sa: float = float(sp) * TAU / 4.0 + _time * 2.7 + float(b.id)
-					var sdist: float = br * (0.5 + 0.45 * bpulse) + 3.0
-					draw_circle(bp + Vector2(cos(sa), sin(sa)) * sdist, maxf(1.1, br * 0.07), Color(1.0, 0.68, 0.28, 0.8))
-			_military_font_text(Vector2(bp.x - br * 4.2, bp.y + br * 1.55), "Battle of %s" % b.place_name(world), br * 8.4, 10.0, Color("#ffd9b0"))
-			_military_font_text(Vector2(bp.x - br * 4.2, bp.y + br * 1.55 + 12.0), "Round %d · %d losses" % [maxi(1, b.rounds), b.losses_att + b.losses_def], br * 8.4, 9.0, _alpha(Color("#f3d7c2"), 0.85))
+					var sdist: float = br * (0.52 + 0.45 * bpulse) + 3.0
+					draw_circle(bp + Vector2(cos(sa), sin(sa)) * sdist, maxf(1.4, br * 0.075), Color(1.0, 0.72, 0.3, 0.85))
+			var bly: float = bp.y + br * 1.42 + 16.0
+			_military_pill(Vector2(bp.x, bly), "Battle of %s" % b.place_name(world), fs_battle, Color("#ffe2bd"), Color(1.0, 0.58, 0.3, 0.88), Color(0.085, 0.045, 0.035, 0.92))
+			_military_font_text(Vector2(bp.x - 110.0, bly + 14.0 + float(UITheme.fs(int(round(fs_label)))) * 0.45), "Round %d · %d losses" % [maxi(1, b.rounds), b.losses_att + b.losses_def], 220.0, fs_label, Color("#ffe3c8"))
 		else:
 			var wc: CivilizationState = world.civ(b.winner_civ)
 			var wcol: Color = UITheme.civ_color(wc) if wc != null else UITheme.accent()
-			draw_circle(bp, br, Color(0.05, 0.07, 0.09, 0.72))
-			draw_arc(bp, br, 0.0, TAU, 22, _alpha(wcol.lightened(0.2), 0.9), maxf(2.2, br * 0.14), true)
-			for si2: int in range(5):
-				var sa2: float = -PI * 0.5 + TAU * float(si2) / 5.0
-				var sa3: float = sa2 + TAU / 10.0
-				draw_line(bp + Vector2(cos(sa2), sin(sa2)) * br * 0.55, bp + Vector2(cos(sa3), sin(sa3)) * br * 0.25, wcol.lightened(0.35), maxf(1.8, br * 0.12), true)
-			_military_font_text(Vector2(bp.x - br * 4.4, bp.y + br * 1.5), "%s won" % (wc.name if wc != null else "Victory"), br * 8.8, 9.0, _alpha(Color("#f7edd8"), 0.85))
+			var show_outcome: bool = age_m <= 2 or sel_b or hov_b
+			if show_outcome:
+				draw_circle(bp, br * 1.12, Color(0.045, 0.06, 0.075, 0.86))
+				draw_arc(bp, br * 1.08, 0.0, TAU, 26, Color(0.04, 0.06, 0.08, 0.9), maxf(4.0, br * 0.2), true)
+				draw_arc(bp, br * 1.08, 0.0, TAU, 26, wcol.lightened(0.25), maxf(2.8, br * 0.13), true)
+				draw_circle(bp, br * 0.62, wcol.darkened(0.25))
+				for si2: int in range(5):
+					var sa2: float = -PI * 0.5 + TAU * float(si2) / 5.0
+					var sa3: float = sa2 + TAU / 10.0
+					draw_line(bp + Vector2(cos(sa2), sin(sa2)) * br * 0.72, bp + Vector2(cos(sa3), sin(sa3)) * br * 0.3, Color("#fff0cc"), maxf(2.4, br * 0.13), true)
+				draw_circle(bp, br * 0.16, Color("#fff4d8"))
+			else:
+				# Old outcomes fade to a quiet small ring so they do not cover districts,
+				# occupation hatching, settlement labels or living armies.
+				draw_circle(bp, br * 0.66, Color(0.045, 0.06, 0.075, 0.78))
+				draw_arc(bp, br * 0.64, 0.0, TAU, 22, Color(0.04, 0.06, 0.08, 0.85), maxf(2.6, br * 0.13), true)
+				draw_arc(bp, br * 0.64, 0.0, TAU, 22, wcol.lightened(0.2), maxf(1.8, br * 0.09), true)
+				draw_circle(bp, br * 0.2, wcol.lightened(0.25))
+			# Outcome pills stay loud for a couple of months, then the marker
+			# quiets down to a ring so recent battles never bury the map.
+			if show_outcome:
+				var oly: float = bp.y + br * 1.42 + 16.0
+				_military_pill(Vector2(bp.x, oly), "%s won" % (wc.name if wc != null else "Victory"), fs_battle, Color("#fff2d8"), wcol.lightened(0.3), Color(0.06, 0.07, 0.07, 0.9))
+				_military_font_text(Vector2(bp.x - 110.0, oly + 14.0 + float(UITheme.fs(int(round(fs_label)))) * 0.45), "%d losses · %d rounds" % [b.losses_att + b.losses_def, maxi(1, b.rounds)], 220.0, fs_label, Color("#f3e6cf"))
 		if sel_b or hov_b:
-			draw_arc(bp, br * 1.45 + pulse * 2.0, 0.0, TAU, 28, Color(0, 0, 0, 0.55), 4.0, true)
-			draw_arc(bp, br * 1.45 + pulse * 2.0, 0.0, TAU, 28, UITheme.accent(), 2.2, true)
+			draw_arc(bp, br * 1.5 + pulse * 2.0, 0.0, TAU, 28, Color(0, 0, 0, 0.58), 4.4, true)
+			draw_arc(bp, br * 1.5 + pulse * 2.0, 0.0, TAU, 28, UITheme.accent(), 2.4, true)
 
 
 func _detail_zoom() -> bool:
@@ -1061,30 +1218,47 @@ func _process(delta: float) -> void:
 	if _feat_check_accum >= 0.75:
 		_feat_check_accum = 0.0
 		_check_settlement_features()
+	var cam_moved: bool = false
+	var pan_before: Vector2 = pan
+	var zoom_before: float = zoom
 	if not reduced_motion:
 		_time += delta
 		_select_pulse = 0.5 + 0.5 * sin(_time * 3.0)
-		# Follow camera or focus easing.
-		if not _follow_target.is_empty():
-			var wp: Vector2 = _follow_world_point()
-			if _follow_target.has("type"):
-				var desired: Vector2 = _view_center() - wp * zoom
+	# Follow camera or focus easing. This runs even with reduced motion, where
+	# the camera snaps to the followed target instead of easing toward it.
+	if not _follow_target.is_empty():
+		var wp: Vector2 = _follow_world_point()
+		if _follow_target.has("type"):
+			var desired: Vector2 = _view_center() - wp * zoom
+			if reduced_motion:
+				pan = desired
+			else:
 				pan = pan.lerp(desired, clampf(delta * 5.0, 0.0, 1.0))
-				_cam_target_pan = pan
-				_cam_target_zoom = zoom
-				_cam_easing = false
-		elif _cam_easing:
+			_cam_target_pan = pan
+			_cam_target_zoom = zoom
+			_cam_easing = false
+	elif _cam_easing:
+		if reduced_motion:
+			zoom = _cam_target_zoom
+			pan = _cam_target_pan
+			_cam_easing = false
+		else:
 			zoom = lerpf(zoom, _cam_target_zoom, clampf(delta * 10.0, 0.0, 1.0))
 			pan = pan.lerp(_cam_target_pan, clampf(delta * 10.0, 0.0, 1.0))
 			if absf(zoom - _cam_target_zoom) < 0.001 and pan.distance_to(_cam_target_pan) < 0.6:
 				zoom = _cam_target_zoom
 				pan = _cam_target_pan
 				_cam_easing = false
-		_redraw_accum += delta
-		var interval: float = 0.05 if quality == "high" else (0.08 if quality == "medium" else 0.14)
-		if _redraw_accum >= interval:
-			_redraw_accum = 0.0
+	cam_moved = pan.distance_to(pan_before) > 0.01 or absf(zoom - zoom_before) > 0.0001
+	if reduced_motion:
+		if cam_moved:
 			queue_redraw()
+		return
+	_redraw_accum += delta
+	var interval: float = 0.05 if quality == "high" else (0.08 if quality == "medium" else 0.14)
+	if _redraw_accum >= interval:
+		_redraw_accum = 0.0
+		queue_redraw()
 
 
 func _follow_world_point() -> Vector2:
@@ -1174,7 +1348,7 @@ func _draw() -> void:
 	if not _is_data_layer() and quality != "low":
 		_draw_traffic(rad)
 	_draw_atmosphere(rad)
-	if _mouse_inside and not _pressing and (_hover_region >= 0 or _hover_settlement >= 0 or _hover_citizen_id >= 0 or _hover_building_sid >= 0 or _hover_army >= 0 or _hover_battle >= 0):
+	if _mouse_inside and not _pressing and (_hover_region >= 0 or _hover_settlement >= 0 or _hover_citizen_id >= 0 or _hover_building_sid >= 0 or _hover_army >= 0 or _hover_battle >= 0 or _hover_revolt >= 0):
 		_draw_tooltip()
 
 
@@ -2705,6 +2879,14 @@ func _draw_tooltip() -> void:
 			lines.append({"text": "%s · %s" % [tc.name if tc != null else "Unknown", ta.status_label()], "size": 11, "display": false, "color": UITheme.dim()})
 			lines.append({"text": "Strength %d · morale %d%% · supply %d%%" % [int(round(ta.strength)), int(round(ta.morale * 100.0)), int(round(ta.supply * 100.0))], "size": 11, "display": false, "color": UITheme.accent()})
 			lines.append({"text": "Commander: %s · click to inspect" % (tcmd.name if tcmd != null else "none"), "size": 11, "display": false, "color": UITheme.teal()})
+	elif _hover_revolt >= 0:
+		var trv: RevoltState = world.revolt(_hover_revolt)
+		if trv != null and trv.status == "active":
+			var trc: CivilizationState = world.civ(trv.rebel_civ)
+			var trp: CivilizationState = world.civ(trv.parent_civ)
+			lines.append({"text": "Rebel faction: %s" % (trc.name if trc != null else "Rebels"), "size": 15, "display": true, "color": UITheme.civ_color(trc).lightened(0.15) if trc != null else UITheme.bad()})
+			lines.append({"text": "Civil war vs %s · %s" % [trp.name if trp != null else "parent realm", trv.cause_text()], "size": 11, "display": false, "color": UITheme.dim()})
+			lines.append({"text": "%d district(s) held · %s · click to inspect" % [trv.region_ids.size(), trv.outcome_label()], "size": 11, "display": false, "color": UITheme.accent()})
 	elif _hover_battle >= 0:
 		var tb: BattleState = world.battle(_hover_battle)
 		if tb != null:

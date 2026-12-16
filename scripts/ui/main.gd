@@ -42,6 +42,7 @@ func _ready() -> void:
 	world_map.revolt_clicked.connect(_on_revolt_clicked)
 	world_map.citizen_clicked.connect(_on_citizen_clicked)
 	world_map.building_clicked.connect(_on_building_clicked)
+	world_map.follow_cancelled.connect(_on_follow_cancelled)
 	world_map.apply_settings(settings)
 	# HUD (hidden in the main menu).
 	hud = HudLayer.new()
@@ -288,6 +289,11 @@ func close_modal() -> void:
 		overlays.clear_modal()
 	if state == "game" and world != null:
 		_refresh_ui()
+	elif state == "menu" and overlays != null:
+		# Closing a dialog opened from the title screen (New World, Load,
+		# Settings, Help) must put the main menu back instead of leaving the
+		# player on a bare backdrop with no controls.
+		overlays.show_menu()
 
 
 # ----------------------------- SIMULATION ---------------------------------
@@ -574,6 +580,17 @@ func toggle_follow(sel: Dictionary) -> void:
 		world_map.set_follow_target(follow_target)
 	if hud != null and hud.inspector != null:
 		hud.inspector.refresh()
+
+
+func _on_follow_cancelled() -> void:
+	# The map releases camera follow when the player zooms. Keep the main state
+	# and the inspector button in step so no stale "Stop following" is shown.
+	if follow_target.is_empty():
+		return
+	follow_target = {}
+	if hud != null and hud.inspector != null:
+		hud.inspector.refresh()
+	toast("Zoom released camera follow.")
 
 
 func is_following(sel: Dictionary) -> bool:

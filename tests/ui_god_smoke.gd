@@ -61,6 +61,8 @@ func _run() -> void:
 		_fail("God role description missing")
 	app.close_modal()
 	await process_frame
+	if app.overlays._menu_root == null or not app.overlays._menu_root.visible:
+		_fail("closing New World from the title screen did not restore the main menu")
 	# Start a God Mode world.
 	app.start_new_world(4242, {"size": "small", "mode": "god", "player_civ_id": -1})
 	await process_frame
@@ -250,6 +252,15 @@ func _run() -> void:
 	await process_frame
 	if not app.follow_target.is_empty():
 		_fail("toggle follow did not clear target")
+	# Zooming releases the follow camera and clears the shared follow state.
+	app.toggle_follow(fsel)
+	await process_frame
+	app.world_map._zoom_at(Vector2(512, 329), 1.2)
+	await process_frame
+	if not app.follow_target.is_empty() or not app.world_map._follow_target.is_empty():
+		_fail("zoom did not release camera follow cleanly")
+	app.world_map.fit_view()
+	await process_frame
 	# Layers incl. religion and society.
 	for lid: String in ["religion", "society", "terrain", "political"]:
 		app.set_layer(lid)
@@ -277,6 +288,19 @@ func _run() -> void:
 		_fail("graphics settings were not applied to the map")
 	if int(app.settings.get("population_limit", 0)) != 5000:
 		_fail("population limit setting was not stored")
+	# Reduced motion must not stop the follow camera from moving.
+	var cap_reg_f: RegionState = app.world.region(cap.region_id)
+	var fsettle: Dictionary = {"type": "settlement", "id": cap.id}
+	app.toggle_follow(fsettle)
+	await process_frame
+	await process_frame
+	var want_pan: Vector2 = app.world_map._view_center() - app.world_map._base_center(cap_reg_f) * app.world_map.zoom
+	if app.world_map.pan.distance_to(want_pan) > 3.0:
+		_fail("reduced motion follow camera did not move to its target")
+	app.toggle_follow(fsettle)
+	await process_frame
+	app.world_map.fit_view()
+	await process_frame
 	app.close_modal()
 	await process_frame
 	# Restore high and run a burst of history.
@@ -319,7 +343,101 @@ func _run() -> void:
 		await process_frame
 		if not app.follow_target.is_empty():
 			_fail("toggle follow army did not clear target")
-	# Battle inspector from a real on-map battle.
+		# God Mode pins the selected army across destination selection and can
+		# march it to the selected district.
+		var dest_r: RegionState = null
+		for r_c: RegionState in mworld.regions:
+			if r_c.land and r_c.id != marmy.region_id and not ArmySim.find_path(mworld, marmy.region_id, r_c.id).is_empty():
+				dest_r = r_c
+				break
+		if dest_r != null:
+			app.set_selection({"type": "army", "id": marmy.id})
+			await process_frame
+			app.open_modal("god")
+			await process_frame
+			await process_frame
+			if str(app.overlays._god_draft.get("pinned_army_id", "")) != str(marmy.id):
+				_fail("God modal did not pin the selected army")
+			if _find_button(app.overlays, "March to Destination") == null or _find_button(app.overlays, "Besiege Destination") == null:
+				_fail("God army destination controls missing")
+			if not str(app.overlays._god_draft.get("army_dest", "")).is_valid_int():
+				_fail("God destination picker has no default destination")
+			app.close_modal()
+			await process_frame
+			app.set_selection({"type": "region", "id": dest_r.id})
+			await process_frame
+			app.open_modal("god")
+			await process_frame
+			await process_frame
+			if str(app.overlays._god_draft.get("army_dest", "")) != str(dest_r.id):
+				_fail("God destination picker did not follow the selected district")
+			_press("March to Destination")
+			await process_frame
+			await process_frame
+			if marmy.target_region_id != dest_r.id or marmy.status != "march":
+				_fail("March to Destination did not order the pinned army to the selected district")
+			_press("Hold Position")
+			await process_frame
+			await process_frame
+			if marmy.status != "idle" or marmy.target_region_id != marmy.region_id or marmy.besieging_settlement_id >= 0 or not marmy.manual_order:
+				_fail("Hold Position did not keep the pinned army in its district")
+			_press("Clear Pinned Army")
+			await process_frame
+			await process_frame
+			if app.overlays._god_draft.has("pinned_army_id"):
+				_fail("Clear Pinned Army did not release the pin")
+			app.close_modal()
+			await process_frame
+			# Disband Army removes the selected disposable army.
+			var dsp: Dictionary = GodMode.spawn_army(mworld, {"civ_id": mciv.id, "region_id": marmy.region_id, "strength": 50.0})
+			var darmy: ArmyState = mworld.army(int(dsp.get("army_id", -1)))
+			if darmy == null:
+				_fail("could not spawn an army for the Disband Army smoke")
+			else:
+				app.set_selection({"type": "army", "id": darmy.id})
+				await process_frame
+				app.open_modal("god")
+				await process_frame
+				await process_frame
+				_press("Disband Army")
+				await process_frame
+				await process_frame
+				if darmy.active:
+					_fail("Disband Army did not disband the selected army")
+				app.close_modal()
+				await process_frame
+			# Switching to a different army must not keep the previous picked destination.
+			var second_army: ArmyState = null
+			for cand: ArmyState in m_armies:
+				if cand.id != marmy.id and cand.active:
+					second_army = cand
+					break
+			if second_army != null:
+				app.set_selection({"type": "army", "id": marmy.id})
+				await process_frame
+				app.open_modal("god")
+				await process_frame
+				await process_frame
+				var old_pick: String = str(dest_r.id)
+				app.overlays._god_draft["army_dest"] = old_pick
+				app.close_modal()
+				await process_frame
+				app.set_selection({"type": "army", "id": second_army.id})
+				await process_frame
+				app.open_modal("god")
+				await process_frame
+				await process_frame
+				var sec_pref: int = second_army.target_region_id if second_army.target_region_id >= 0 else second_army.region_id
+				if str(app.overlays._god_draft.get("pinned_army_id", "")) != str(second_army.id):
+					_fail("God modal did not pin the second selected army")
+				var sec_dest: String = str(app.overlays._god_draft.get("army_dest", ""))
+				if not sec_dest.is_valid_int():
+					_fail("second army has no destination after switching")
+				elif sec_pref != dest_r.id and sec_dest == old_pick:
+					_fail("switching pinned army kept the previous army's destination")
+				app.close_modal()
+				await process_frame
+# Battle inspector from a real on-map battle.
 	var other_c: CivilizationState = mworld.alive_civs()[1] if mworld.alive_civs().size() > 1 else null
 	if other_c != null:
 		var ocap: SettlementState = mworld.settlement(other_c.capital_id)

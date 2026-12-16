@@ -823,7 +823,13 @@ static func spawn_army(world: WorldState, args: Dictionary = {}) -> Dictionary:
 	if wanted_name != "":
 		army.name = wanted_name
 	army.home_region_id = army.region_id
-	army.manual_order = false
+	# A magically mustered army waits at its muster district under a standing
+	# hold order until God Mode gives it a new destination. This also protects
+	# it from automatic surplus disbanding on the next month.
+	army.manual_order = true
+	army.target_region_id = army.region_id
+	army.target_settlement_id = -1
+	army.status = "idle"
 	var cmd: NotablePerson = ArmySim.commander_of(world, army)
 	var s: SettlementState = world.settlement(region.settlement_id)
 	var eid: int = world.record_event("war", "%s raises the %s" % [civ.name, army.display_name()],

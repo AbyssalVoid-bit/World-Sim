@@ -1930,6 +1930,22 @@ func _test_military_and_revolts() -> void:
 	var obs: WorldState = WorldGen.generate(5150, {"size": "small", "mode": "observer"})
 	var obs_civ: CivilizationState = obs.alive_civs()[0]
 	_ok(not bool(GodMode.spawn_army(obs, {"civ_id": obs_civ.id, "strength": 20.0}).get("ok", true)), "God army spawn is rejected outside God Mode")
+	# God-spawned armies hold their post: monthly housekeeping must not disband
+	# them as surplus and an explicit Hold Position must not be overridden by
+	# the siege resolver while they stand in an enemy settlement district.
+	var hold_w: WorldState = WorldGen.generate(5252, {"size": "small", "mode": "god"})
+	ArmySim.materialize_world(hold_w)
+	var hold_a: CivilizationState = hold_w.alive_civs()[0]
+	var hold_d: CivilizationState = hold_w.alive_civs()[1]
+	var hold_dcap: SettlementState = hold_w.settlement(hold_d.capital_id)
+	GodMode.set_war(hold_w, hold_a.id, hold_d.id, true)
+	var hold_spawn: Dictionary = GodMode.spawn_army(hold_w, {"civ_id": hold_a.id, "region_id": hold_dcap.region_id, "strength": 80.0})
+	var hold_army: ArmyState = hold_w.army(int(hold_spawn.get("army_id", -1)))
+	_ok(hold_army != null and hold_army.manual_order and hold_army.target_region_id == hold_dcap.region_id, "a God-spawned army waits at its muster district under a hold order")
+	ArmySim._fill_civ_armies(hold_w, hold_a, 0.10)
+	_ok(hold_army != null and hold_army.active, "a God-spawned army is not disbanded as surplus by monthly housekeeping")
+	ArmySim._resolve_sieges(hold_w)
+	_ok(hold_army != null and hold_army.besieging_settlement_id < 0 and hold_army.status != "siege", "Hold Position is not overridden by the siege resolver in an enemy district")
 
 	print("== on-map battles, sieges and occupations")
 	var b1: WorldState = _world_with_battle(6262)
@@ -1996,6 +2012,10 @@ func _test_military_and_revolts() -> void:
 	var sarmy: ArmyState = sw.army(int(sspawn.get("army_id", -1)))
 	var sord: Dictionary = GodMode.command_army(sw, sarmy.id if sarmy != null else -1, dcap.region_id, "siege", dcap.id)
 	_ok(bool(sord.get("ok", false)), "God Mode can order a siege on a district")
+	var shold: Dictionary = GodMode.command_army(sw, sarmy.id if sarmy != null else -1, sarmy.region_id if sarmy != null else -1, "hold")
+	_ok(bool(shold.get("ok", false)) and sarmy != null and sarmy.manual_order and sarmy.status == "idle" and sarmy.target_region_id == sarmy.region_id and sarmy.target_settlement_id < 0, "God Mode Hold Position keeps the army in its district and clears its target")
+	sord = GodMode.command_army(sw, sarmy.id if sarmy != null else -1, dcap.region_id, "siege", dcap.id)
+	_ok(bool(sord.get("ok", false)) and sarmy != null and sarmy.target_settlement_id == dcap.id, "God Mode can re-order a siege after Hold Position")
 	var saw_siege: bool = false
 	var captured: bool = false
 	for _sm: int in range(42):

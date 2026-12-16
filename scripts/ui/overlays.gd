@@ -30,6 +30,7 @@ var _nw_land_slider: HSlider = null
 var _nw_vol_slider: HSlider = null
 var _nw_preview_host: VBoxContainer = null
 var _nw_seed_edit: LineEdit = null
+var _nw_seed_token: int = 0
 
 # Chronicle state.
 var _chron_filter: String = "all"
@@ -447,6 +448,8 @@ func _build_new_world() -> void:
 	_nw_seed_edit.add_theme_stylebox_override("normal", UIKit.sb(UITheme.inset(), UITheme.border(), 7, 1, 10, 7))
 	_nw_seed_edit.add_theme_stylebox_override("focus", UIKit.sb(UITheme.inset(), UITheme.accent(), 7, 1, 10, 7))
 	_nw_seed_edit.text_changed.connect(_nw_on_seed_changed)
+	_nw_seed_edit.text_submitted.connect(func(_t: String) -> void: _nw_flush_seed_preview())
+	_nw_seed_edit.focus_exited.connect(_nw_flush_seed_preview)
 	seed_row.add_child(_nw_seed_edit)
 	var rnd_btn: Button = UIKit.small_button("Random", "secondary", 12)
 	rnd_btn.custom_minimum_size = Vector2(78, 34)
@@ -454,8 +457,7 @@ func _build_new_world() -> void:
 		_nw_seed_text = str(randi_range(100000, 1999999999))
 		if _nw_seed_edit != null and is_instance_valid(_nw_seed_edit):
 			_nw_seed_edit.text = _nw_seed_text
-		_nw_ensure_preview()
-		_nw_rebuild_preview())
+		_nw_flush_seed_preview())
 	seed_row.add_child(rnd_btn)
 	left.add_child(seed_row)
 	# Size.
@@ -632,10 +634,29 @@ func _nw_refresh_controls() -> void:
 		_nw_vol_slider.set_value_no_signal(_nw_vol)
 
 
-func _nw_on_seed_changed(text: String) -> void:
-	_nw_seed_text = text
+func _nw_flush_seed_preview() -> void:
+	_nw_seed_token += 1
+	if app == null or str(app.modal) != "new_world":
+		return
+	if _nw_seed_edit == null or not is_instance_valid(_nw_seed_edit):
+		return
 	_nw_ensure_preview()
 	_nw_rebuild_preview()
+
+
+func _nw_on_seed_changed(text: String) -> void:
+	_nw_seed_text = text
+	# Rebuilding a preview world generates terrain synchronously. Doing that on
+	# every keystroke froze the web build while a seed was typed, so wait for a
+	# short pause (or Enter / focus loss / Create World) before rebuilding.
+	_nw_seed_token += 1
+	var tok: int = _nw_seed_token
+	if not is_inside_tree():
+		return
+	get_tree().create_timer(0.45).timeout.connect(func() -> void:
+		if tok != _nw_seed_token:
+			return
+		_nw_flush_seed_preview())
 
 
 func _nw_set_size(sk: String) -> void:

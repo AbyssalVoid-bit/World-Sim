@@ -1771,8 +1771,8 @@ func _build_army(world: WorldState, aid: int) -> void:
 		if ab != null:
 			var abid: int = ab.id
 			_list_button(pcard, ab.title(world), "Battle in progress", func() -> void: app.set_selection({"type": "battle", "id": abid}), "View battle")
-	if not (army.status == "march" and army.path.size() > 1) and army.target_region_id < 0 and app.is_god():
-		pcard.add_child(UIKit.dim_label("Select a district on the map and use God Mode → Armies and civil wars to march this army there."))
+	if not (army.status == "march" and army.path.size() > 1) and app.is_god():
+		pcard.add_child(UIKit.dim_label("God Mode keeps this army pinned after you select it. Pick a destination in the God Mode army list, or select a district on the map and reopen God Mode to march or besiege it there."))
 
 
 func GameDev_place(world: WorldState, trg: RegionState, target_sid: int = -1) -> String:

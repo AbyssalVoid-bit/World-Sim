@@ -345,7 +345,11 @@ static func _fill_civ_armies(world: WorldState, civ: CivilizationState, fraction
 	if active_count > count_target:
 		var by_strength: Array[ArmyState] = []
 		for a: ArmyState in world.armies:
-			if a.active and a.civ_id == civ.id and a.battle_id < 0 and a.besieging_settlement_id < 0:
+			# Armies under a standing manual order (a God Mode spawn, a hold or a
+			# march) are not surplus to be disbanded by the automatic garrison
+			# housekeeping. Otherwise a spawned reinforcement would vanish on the
+			# next month before the player could use it.
+			if a.active and a.civ_id == civ.id and a.battle_id < 0 and a.besieging_settlement_id < 0 and not a.manual_order:
 				by_strength.append(a)
 		by_strength.sort_custom(func(x: ArmyState, y: ArmyState) -> bool: return x.strength < y.strength)
 		while active_count > count_target and not by_strength.is_empty():
@@ -1109,6 +1113,14 @@ static func _apply_losses(world: WorldState, army: ArmyState, losses: float) -> 
 
 static func _resolve_sieges(world: WorldState) -> void:
 	for army: ArmyState in world.armies:
+		# An explicit Hold Position order (manual order with no siege target and
+		# the army already in its ordered district) keeps the army in quarters:
+		# without this check it would silently rejoin the siege of an enemy
+		# settlement in the same district on the next month.
+		if army.active and army.manual_order and army.target_region_id == army.region_id and army.target_settlement_id < 0 and army.battle_id < 0 and army.status != "retreating":
+			if army.besieging_settlement_id >= 0:
+				_lift_siege(world, army, false)
+			continue
 		if not army.active or army.battle_id >= 0 or army.status == "retreating" or army.manual_order and army.target_region_id >= 0 and army.target_region_id != army.region_id:
 			# A besieging army that got new orders abandons the siege.
 			if army.active and army.besieging_settlement_id >= 0 and (army.battle_id >= 0 or army.status == "retreating" or (army.manual_order and army.target_region_id != army.region_id)):
