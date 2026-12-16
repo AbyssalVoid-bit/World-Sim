@@ -802,3 +802,75 @@ unless noted):
 7. Atlas: click realm rows, war View, route View; scroll to all four charts; confirm food coverage
    is ~100% (not ~280%) and satisfaction values look like percentages.
 8. Run `tests/run_tests.gd` and `tests/ui_smoke.gd`; both must exit 0.
+
+## 7. 0.10.0 living-world transformation verification
+
+**Automated (Godot 4.8 Stable, Linux, headless):**
+
+- `tests/run_tests.gd -- --no-soak`: 536 passed, 0 failed (about 4 s).
+- `tests/run_tests.gd` (including the three-seed 400-year soak): **574 passed, 0 failed** in
+  301.9 s on this shared cloud VM (soak wall 297.8 s). Soak worker wall times under three-worker
+  load were 123.6 s (Small harsh, seed 4242), 204.2 s (Small gentle, seed 777), 296.5 s (Large
+  volatile, seed 2027); soak checks 38/38 passed. Final figures after the audit follow-up:
+  small_harsh 11/11 wars, 20 completed works, 17 treaties, 49,523 pop, 5,297 events;
+  small_gentle 29 wars declared and 28 concluded, 24 works, 33 treaties, 50,216 pop, 4,637
+  events; large_harsh 29/29 wars, 26 works, 36 treaties, 53,966 pop, 5,914 events. All three
+  profiles keep active Great Works at year 400 (Small harsh: Droulgard's National Academy and
+  Zahaun's National University; Small gentle: all four realms on capstones; Large: Thalara's
+  National Steelworks and Garangard's National University) and have late completions after year
+  375: Small harsh National Steelworks and National University in 384; Small gentle Grand
+  Exposition in 385; Large Grand Exchange in 395 and National Steelworks in 400. Living
+  traditions at year 400: Small harsh civic 2 / industry 1; Small gentle commerce 2 / industry 2;
+  Large civic 1 / commerce 1 / industry 2. The small_harsh mid-campaign save probe (year 240,
+  continued 20 years) passes after restoring the shared ruler/court object on load. The suite
+  takes about 5 minutes here because the shared VM is CPU-throttled.
+- `tests/deep_sim_tests.gd`: 233 passed, 0 failed. Covers initialized deep state and determinism,
+  20–30 year evolution, culture and religion actions, government ids, every `GodMode` action,
+  role guards, population-limit behavior, deep save round-trips, and legacy-save backfill.
+- `tests/ui_smoke.gd`: 0 errors (Observer/Steward/Manage flows unchanged, no freed-lambda errors).
+- `tests/ui_god_smoke.gd`: 0 errors. Drives God role creation, every God Tools card through its
+  real buttons, citizen/building/religion/realm inspector panels, follow, all new layers,
+  settings quality/citizen/population limit changes, and + Years.
+- **Audit follow-up (same pass):** settlement `faith_mix` now follows realm-level faith changes
+  without wiping local diversity; repeatable God population edits keep the 2–6 citizen roster
+  bounded; former rulers are not duplicated in `notables`; `Effects.refresh` counts each notable
+  once; annual constitutional change emits one event (`PoliticsSim` owns it); invalid follow
+  targets clear when a settlement or realm disappears; WorldMap refreshes settlement layouts
+  and building structures when settlements or buildings change instead of freezing them at load;
+  and loading a save re-links a ruler who also sits in `notables` to the same `civ.ruler` object,
+  so a mid-campaign continuation ages and succeeds exactly as the live world does.
+- `python3 dev_server.py --build-only`: Web export built successfully; `python3 -m py_compile
+  dev_server.py` clean.
+
+**Browser preview (Web export in the chat cloud browser, 1028×659 canvas):**
+
+- Title screen, New World dialog (including the God role button and description), world
+  creation, and the in-game HUD all rendered correctly. The main menu and dialog showed the
+  painted world backdrop with ordered islands, forests, mountains and rivers.
+- Started a God Mode world (5 realms, 1,513 people). Top bar showed God Tools; left rail showed
+  all twelve layers; settlement inspector displayed Torastead's district, people, wealth, food,
+  clothing, infrastructure, governance and public services.
+- Wheel zoom animated smoothly. Clicking a settlement building (Wells) opened its building panel
+  with level, category, jobs, upkeep, effects, next-level cost, and Back to Torastead / Settlement /
+  Realm actions. Clicking a district showed the layer-aware hover tooltip.
+- Pressing `G` opened God Tools (Tools of Creation) with target card, Create and destroy,
+  Population/resources/treasury cards, scrolling and working inputs/selects.
+- In the rebuilt export at 1028×659: loading the Droaria save opened the God Mode map with
+  Torastead's district inspector; `Fit Map` reset a wheel zoom; and two rapid clicks on the map
+  zoomed to 2.2× and centred the clicked district (verified with a zero-gap synthetic
+  double-click through the canvas because CDP click round trips in the cloud browser were slower
+  than the 380 ms double-click window).
+- Browser console showed only WebGL ReadPixels performance warnings from the screenshot tool;
+  no script errors or failed requests.
+- Final rebuilt export after the audit follow-up: the main menu, the New World dialog with all
+  four roles (Observer, Steward, Manage, God), and a fresh God Mode world (Thalysia, 1,425
+  people, painted settlement map, twelve-layer rail and settlement inspector) rendered cleanly;
+  console showed only the ReadPixels warnings.
+
+**Known visual notes from this pass:**
+
+- At 1028×659 the top bar is dense but fits without overlap; larger screens have more room.
+- The map at full-world fit shows island arcs with realm borders; closer zoom reveals settlement
+  clusters, fields, forests, mountain relief, rivers and roads.
+- Existing documentation screenshots in `docs/screenshots/` predate the painted map and 0.10.0
+  UI; they were not regenerated in this pass.

@@ -1,7 +1,7 @@
 # WORLDSEED — User Guide
 
 This guide explains how to start a world, read the interface, and act in it. It matches version
-0.9.0.
+0.10.0.
 
 ## 1. Starting a world
 
@@ -24,15 +24,15 @@ When the game opens you see the title screen over a real, freshly generated back
 4. **Realms** — how many civilizations to found at the dawn (2–9).
 5. **World volatility** — scales the frequency and severity of disasters, epidemics, and crises
    (0.5×–1.5×).
-6. **Your role** — Observer, Steward, or Manage (see below). Choosing **Manage** opens a list of the
-   realms in the preview so you can choose the one you will govern.
+6. **Your role** — Observer, Steward, Manage, or God Mode (see below). Choosing **Manage** opens a
+   list of the realms in the preview so you can choose the one you will govern.
 7. **Preview** — the right side shows the actual generated world: name, seed, district count, land
    districts, number of realms founded, starting people, biome counts, and the realms themselves
-   with their culture, government, ruler, and starting population.
+   with their culture, society type, government, faith, ruler, and starting population.
 
 Press **Create World** to begin. Generation takes well under a second.
 
-## 2. The three roles
+## 2. The four roles
 
 ### Observer
 
@@ -78,20 +78,52 @@ You rule **one realm**; all other realms remain autonomous. Select your capital 
   can complete at most seven works. The final work of each tradition is a capstone that requires
   six earlier completions and takes many decades to build.
 
+### God Mode
+
+Direct control of the living simulation without a reset. Open **God Tools** from the top bar or
+press `G`. The panel pauses the world while it is open. Select a realm, settlement, district,
+citizen, notable or building on the map first: the card at the top shows the current target.
+Every action validates its target, changes real simulation state, records a chronicle event and
+toasts the result. With nothing selected, cards that need a target show a hint instead of acting.
+
+- **Create and destroy** — create a new realm on free land (name, culture, government, starting
+  people), destroy the selected realm, found a settlement in the selected district, claim a free
+  district for the selected realm, or build a settlement on free land.
+- **Population, resources and treasury** — add or set people in the selected settlement, add or
+  set any stored resource (grain, timber, stone, tools, and so on), or add to / set / take the
+  selected realm's gold.
+- **Terrain and climate** — with a district selected: raise mountains, level land, sink a bay,
+  raise land, carve a river, plant a forest, bless soil, shift temperature or rainfall, or clear
+  an anomaly.
+- **Faith and culture** — plant a new faith (name, deity, doctrine, prophet, converted share, as
+  minority or state religion), reform the majority faith (new doctrine, tolerance, secular turn),
+  or transform the realm's culture (name, architecture, language).
+- **Government and leaders** — change the constitution by decree, election, coup or revolution;
+  replace the ruler with a chosen trait, inspire the current ruler, or grant charisma.
+- **Technology and laws** — grant or revoke any science, or enact and repeal any law.
+- **Diplomacy and war** — force or lift trade pacts, non-aggression pacts, alliances, embargoes
+  and unions with another realm, and start or end wars.
+- **Shape history** — trigger a golden age, plague, migration wave, religious revival, rebellion or
+  great discovery in the selected realm. These use the same condition-driven event pipeline and
+  cause chains as natural events.
+
+Every change appears immediately in the map, inspector, Atlas and chronicle. The simulation
+resumes from the new state when the panel closes.
+
 ## 3. Reading the screen
 
 ### Top bar
 
 - Left: world name and date line, including era, role, and people (or "Manage · your realm").
-- Centre: **Pause** / speeds **1×**, **2×**, **3×**, **+ Month**, **+ Year**. Stepping time pauses
-  automatic time so you can read the results.
-- Right: **Powers**, **Atlas**, **Save**, **Settings**, **Help**, **Menu**.
+- Centre: **Pause** / speeds **1×**, **2×**, **3×**, **+ Month**, **+ Year**, **+ 10 Years**. Stepping
+  time pauses automatic time so you can read the results; **+ 10 Years** simulates a decade at once.
+- Right: **God Tools** (God Mode only), **Powers**, **Atlas**, **Save**, **Settings**, **Help**, **Menu**.
 
-Keyboard: `Space` pauses or resumes, `0`–`3` set the speed, `F` fits the map, `T` opens the chronicle, and `Esc` closes an open window; with no window it returns to the world overview, and on the overview it pauses or resumes time.
+Keyboard: `Space` pauses or resumes, `0`–`3` set the speed, `F` fits the map, `T` opens the chronicle, `G` opens God Tools in God Mode, and `Esc` closes an open window; with no window it returns to the world overview, and on the overview it pauses or resumes time.
 
 A trade route selected on the Trade layer counts as its first settlement for powers and inspection; selecting a war counts as the war's attacker for realm powers.
 
-### Left rail — ten map layers
+### Left rail — twelve map layers
 
 | Layer | What it shows |
 | --- | --- |
@@ -102,13 +134,20 @@ A trade route selected on the Trade layer counts as its first settlement for pow
 | Resources | Resource deposits, fertility, and forest. |
 | Economy | Production, wealth, and market activity. |
 | Infrastructure | Road/administration quality and settlement infrastructure. |
-| Trade | Active trade routes and their volume. |
-| Culture | Cultural families and their reach. |
+| Trade | Active trade routes, animated caravans and boats, and their volume. |
+| Culture | Cultural identities and their reach. |
+| Religion | Faiths, state religions and local belief mixes. |
+| Society | Society types, class structure and social character. |
 | Environment | Soil health, forest cover, pollution, and active anomalies. |
 
-Hover any district for a layer-aware tooltip. **Fit Map** (below the rail) recentres the view; drag
-to pan and use the wheel to zoom around the pointer. The bottom-left also lists the three map
-controls as a reminder.
+Hover citizens, buildings and districts for layer-aware tooltips. Click a citizen, building,
+settlement or district to inspect it. **Double-click** any of them to smoothly focus the camera.
+**Fit Map** (below the rail) recentres the view; drag to pan and use the wheel to zoom around the
+pointer. The lower-left hint lists the controls. The map itself is a painted, living view:
+organic coastlines, textured biomes, individual trees, mountain relief, animated rivers, roads,
+bridges, trade routes, caravans, boats, birds, smoke, fields, ports and settlement buildings that
+grow with population, tier and culture. Citizens move around their settlements at close zoom;
+zoom in further or select Follow to track one.
 
 ### Inspector (right side)
 
@@ -118,20 +157,31 @@ to the selection:
 
 - **World overview** — totals, recent events with clickable entries, charts (people, grain price),
   and role hints.
+- **Citizen** — name, age, family, occupation and class, wealth, aspiration, personality, values,
+  fear, loyalties, beliefs, culture, faith, relationships, personal history, and **Follow** to track
+  them on the map.
+- **Building** — name, level, category, jobs, upkeep, effects, next-level cost, and buttons to open
+  its settlement or realm.
+- **Religion** — deity, founder and prophet, origin, doctrines, sacred text, clergy, rituals,
+  festivals, holy sites, denominations, influence, tolerance, and realm/settlement distributions.
 - **District** — biome, owner, terrain, fertility, deposits, anomalies, and local history.
 - **Settlement** — population, housing, satisfaction, food coverage and months stored, clothing,
   infrastructure, workforce and unemployment, trade, treasury/wealth, income and taxes, governor,
-  public services, buildings, stores, class satisfaction, and local events. In Manage mode, your
-  own settlements also show the action list (build, upgrade, roads, founding sites).
+  public services, buildings, stores, class satisfaction, local culture and faith mix,
+  representative citizens, and local events. In Manage mode, your own settlements also show the
+  action list (build, upgrade, roads, founding sites). In God Mode the God Tools modal can act on
+  the selected settlement or district.
 - **Realm** — population, settlements and districts, stability, average satisfaction, food
   security, legitimacy, treasury, income/expenses, tax rate, army, prestige, administration load,
-  unrest, ruler card, current goals, settlements list, notables, laws, technology and research,
-  **Great Works** (locked until mastery; then the chosen tradition, completed count, active project
-  progress and gains, and start buttons in Manage mode with locked rival works explained), recent
-  decisions, and relations with every other realm
+  unrest, government and society type, ruler card, culture identity, faith mix and religious
+  policy, social classes and mobility, representative citizens, current goals, settlements list,
+  notables, laws, technology and research, **Great Works** (locked until mastery; then the chosen
+  tradition, completed count, active project progress and gains, and start buttons in Manage mode
+  with locked rival works explained), recent decisions, and relations with every other realm
   (score, bar, reasons, treaty/war status, and buttons for gifts, treaties, embargoes, unions,
   war, and peace where your role allows).
-- **Notable person** — role, age, traits, skills, background, and life history.
+- **Notable person** — role, age, traits, skills, background, aspiration, personality, values,
+  fear, loyalties, faith, culture, family, life history, and Follow where applicable.
 - **War** — attacker, defender, start year, war score, exhaustion, casualties, battles, cause and
   linked causes, turning points, and peace.
 - **Trade route** — endpoints, realms, goods and volumes, value, and status.
@@ -148,8 +198,8 @@ chronicle, or press **Timeline** to open the chronicle at the latest entry.
 ## 4. The chronicle
 
 Open it from **T** or **Timeline**. Filter entries by type (All, Wars, Diplomacy, Politics, Economy,
-Technology, Great Works, Settlement, Disaster, Environment, Culture, Migration, Founding). Select any entry on
-the left to read it on the right:
+Technology, Great Works, Settlement, Disaster, Environment, Culture, Religion, Society, Migration,
+Founding). Select any entry on the left to read it on the right:
 
 - **Where** — location text, with buttons for the settlement, district, and involved realms. Dead
   realms are shown as "(gone)".
@@ -183,7 +233,9 @@ bottom.
 
 - **Great Works:** when a realm masters all 37 sciences (about years 203–240; measured 204–239
   for the first realm in the soak profiles), research keeps its value: each month the active
-  Great Work gains `0.6 + research points × 0.10 + average admin efficiency × 0.7` progress.
+  Great Work gains `0.6 + research points × 0.10 + average admin efficiency × 0.7` progress
+  (capstone projects cap the research-point term at the equivalent of 50 points, so the final
+  works stay multi-decade efforts even for very learned realms).
   Completion is permanent, grants prestige, applies modifiers to the whole realm, and records
   linked Great Works events in the Chronicle. Thirteen works exist: four common works open at
   mastery, plus three branch works in each of the exclusive traditions **Commerce and
@@ -232,7 +284,17 @@ them.
 - **High contrast** — brighter text and borders, stronger map outlines, darker title backdrop.
 - **Colorblind-safe realm palette** — replaces realm colours with a palette that stays distinct for
   the most common forms of colour blindness, everywhere realm colours appear.
-- **Reduced motion** — removes toast fade animations and keeps interface changes abrupt.
+- **Graphics quality** — Low, Medium, or High. Low draws simple flat terrain and fewer details;
+  Medium adds textured land, forests and buildings; High adds rich shading, shadows, animated
+  citizens, caravans, boats and weather.
+- **Animated citizens and traffic** — show or hide moving citizens in settlements, plus caravans
+  and boats.
+- **Clouds and drifting weather** — show or hide slow cloud shadows and drifting sea mist.
+- **World population limit** — soft simulation cap: No limit, or 5,000 / 20,000 / 60,000 people.
+  Above the cap, births slow sharply and growth eases toward it; nobody is removed. Use a lower
+  cap on slow machines for faster long campaigns.
+- **Reduced motion** — removes toast fades, camera/effect motion, map animation and drifting
+  clouds, keeping interface changes abrupt.
 - **Text size** — Small (90%), Normal (100%), Large (115%).
 - **Restore Defaults** returns all display settings to their defaults.
 
@@ -249,7 +311,10 @@ Changes apply immediately and are saved on the device.
   but have a cooldown; an embargo blocks new treaties.
 - In the chronicle, follow "What followed" links from a disaster or a bad harvest to see how one
   shock moves prices, migration, and politics.
-- Use **+ Year** while paused to advance a year at a time and compare the Atlas charts.
+- Use **+ Year** or **+ 10 Years** while paused to advance time and compare the Atlas charts.
+- Try **God Mode** to test a what-if: plant a minority faith in a stable realm, reform it into a
+  secular society, reshape a district into mountains or a river, change a government, then close
+  God Tools, resume time and watch the consequences in the chronicle and on the map.
 
 ## 10. Troubleshooting
 
@@ -260,7 +325,8 @@ Changes apply immediately and are saved on the device.
 - **A modal closed when I clicked outside it** — click inside the dialog to keep it open; click
   Close or press Esc to leave.
 - **Performance on large worlds** — Small worlds simulate several times faster than Large worlds.
-  Reduce the speed or use + Month / + Year stepping if needed.
+  Reduce the speed or use + Month / + Year stepping, choose a lower **Graphics quality**, turn off
+  **Animated citizens** or **Clouds**, or set a **Population limit** in Settings.
 - **A save will not load** — read the message in the dialog. A damaged primary file automatically
   falls back to its backup; if both are damaged, the slot is refused and can be deleted.
 

@@ -40,6 +40,10 @@ static func advance_month(world: WorldState) -> void:
 	ConflictSim.simulate_month(world)
 	PoliticsSim.administer_month(world)
 	DiplomacySim.simulate_month(world)
+	SocietySim.monthly_step(world)
+	if world.tick_count % 3 == 0:
+		CultureSim.spread_step(world)
+		ReligionSim.spread_step(world)
 	_handle_food_crises(world)
 	_check_abandoned(world)
 	# Quarterly strategic evaluation. Construction and expansion choices are
@@ -66,6 +70,10 @@ static func _annual_step(world: WorldState) -> void:
 		if civ.alive:
 			CivilizationAI.annual_step(world, civ)
 	PoliticsSim.annual_step(world)
+	GovernmentSim.annual_step(world)
+	CultureSim.annual_step(world)
+	ReligionSim.annual_step(world)
+	SocietySim.annual_step(world)
 	TechnologySim.update_world_era(world, true)
 	# Prune old inactive routes.
 	var kept_routes: Array[TradeRouteState] = []

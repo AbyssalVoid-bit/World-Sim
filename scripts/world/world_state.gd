@@ -38,6 +38,11 @@ var era_index: int = 0
 var era_name: String = "Age of First Hearths"
 var power_cooldowns: Dictionary = {}
 var first_buildings: Dictionary = {}
+# Deep civilization registries and IDs.
+var religions: Array[Dictionary] = []
+var next_religion_id: int = 1
+var next_citizen_id: int = 1
+var last_emergence_year: int = -99
 var rng_states: Dictionary = {}
 var _rngs: Dictionary = {}
 var _trade_partners: Dictionary = {}
@@ -113,6 +118,14 @@ func alive_civs() -> Array[CivilizationState]:
 		if c.alive:
 			out.append(c)
 	return out
+
+
+func religion(rid: int) -> Dictionary:
+	return ReligionSim.religion_by_id(self, rid)
+
+
+func find_citizen(citizen_id: int) -> Dictionary:
+	return SocietySim.find_citizen(self, citizen_id)
 
 
 func civ_settlements(cid: int) -> Array[SettlementState]:
@@ -328,6 +341,8 @@ func to_dict() -> Dictionary:
 		"world_history": world_history.duplicate(true), "era_index": era_index,
 		"era_name": era_name, "power_cooldowns": power_cooldowns.duplicate(true),
 		"first_buildings": first_buildings.duplicate(true),
+		"religions": religions.duplicate(true), "next_religion_id": next_religion_id,
+		"next_citizen_id": next_citizen_id, "last_emergence_year": last_emergence_year,
 		"rng_states": rng_states.duplicate(true)
 	}
 
@@ -395,6 +410,15 @@ static func from_dict(d: Dictionary) -> WorldState:
 	w.first_buildings = {}
 	for k: Variant in d.get("first_buildings", {}):
 		w.first_buildings[str(k)] = bool(d["first_buildings"][k])
+	w.religions = []
+	var raw_rels: Variant = d.get("religions", [])
+	if typeof(raw_rels) == TYPE_ARRAY:
+		for rd2: Variant in raw_rels:
+			if typeof(rd2) == TYPE_DICTIONARY:
+				w.religions.append((rd2 as Dictionary).duplicate(true))
+	w.next_religion_id = int(d.get("next_religion_id", w.religions.size() + 1))
+	w.next_citizen_id = int(d.get("next_citizen_id", 1))
+	w.last_emergence_year = int(d.get("last_emergence_year", -99))
 	w.rng_states = {}
 	for k: Variant in d.get("rng_states", {}):
 		w.rng_states[str(k)] = str(d["rng_states"][k])

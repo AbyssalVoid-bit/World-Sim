@@ -1,6 +1,6 @@
 {
   "name": "worldseed",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "private": true,
   "description": "WORLDSEED civilization simulation — Godot 4.8 web export with a static preview server",
   "scripts": {

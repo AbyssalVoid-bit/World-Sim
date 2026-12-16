@@ -2,6 +2,56 @@
 
 This roadmap is a direction, not a promise. Items are ordered by expected value.
 
+## 0.10 — The living-world transformation (delivered)
+
+**Goal:** turn the working simulation into a deep, interactive, painted world.
+
+Delivered in this pass:
+
+- **Painted living map:** organic coastlines and islands, layered biome shading, individual
+  trees and vegetation, mountain relief, animated rivers, curved roads and bridges, fields,
+  ports, animated caravans, boats, birds, smoke and weather clouds; settlement clusters that
+  grow with population, tier, culture and buildings; animated citizens; tooltips, selection
+  highlights, smooth zoom, focus on double-click, camera follow, quality presets and LOD.
+- **Deep sims:** `CultureSim` (identity, traditions, architecture, language, values, evolution
+  and spread), `ReligionSim` (emergence, founders and prophets, doctrines, texts, clergy, rituals,
+  festivals, holy sites, spread, reform, syncretism, conflict, tolerance, secularism, state faiths
+  and schisms), `SocietySim` (12 society types, class wealth, mobility and representative
+  citizens with aspirations, personalities, values, fears, loyalties, beliefs and histories),
+  `GovernmentSim` (successions, elections, coups, revolutions and reforms across 13 governments),
+  plus persona fields on rulers, governors and notables.
+- **God Mode:** a complete fourth role with a God Tools modal covering realm creation and
+  destruction, founding settlements, claiming districts, population and resource editing,
+  terrain and climate reshaping, planting and reforming faiths, transforming cultures, changing
+  governments, shaping rulers, granting or revoking technology and laws, forcing treaties or wars,
+  and triggering condition-driven events, with role guards, chronicle entries and saves.
+- **Living UI:** Religion and Society layers (12 total), citizen/building/religion inspector
+  panels, Follow camera, deep Culture/Faith/Society/citizens sections in realm and settlement
+  inspectors, +10 Years, extended chronicle filters, help and settings.
+- **Performance and compatibility:** graphics quality, citizen/weather toggles, soft population
+  limits, deterministic saves with exact deep-state round-trips, and backfill of old saves.
+- **Pacing and border life:** slow frontier growth absorbs unoccupied districts next to settled
+  realms so neighbors meet and wars remain possible across long campaigns; dawn government picks
+  keep the six founding constitutions; ruler elections stay anchored to realm temperament;
+  capstone Great Works have diminishing returns on research points so final projects remain
+  multi-decade efforts.
+- **Verification:** deep-system tests, God UI smoke, existing tests and 400-year soak kept green.
+
+## 0.11 — Deeper simulation and emergent story
+
+- **Economy and infrastructure depth:** guilds, credit, tolls, more visible trade goods and
+  disruption events; Great Works and wonders shown on the map as monuments.
+- **Conflict and diplomacy:** armies visibly marching with named generals, occupied territory
+  overlays, peace negotiations with terms, and civil wars between factions.
+- **Faith and culture on the map:** temples and cathedrals sized by congregation, pilgrim roads,
+  festival crowds, and visible cultural architecture variants per settlement.
+- **Dynamic ecology:** longer climate cycles, deforestation and reforestation feedback,
+  overfishing, soil exhaustion, conservation laws, and environment-driven migration.
+- **Better AI narratives:** ruler aspirations shown in the inspector and pursued by AI decisions
+  (unify a region, build a wonder, avenge a defeat, spread the faith).
+- **Map readability:** settlement label decluttering at low zoom, optional icon toggles, search
+  for realm/settlement, clickable trade routes and war arrows.
+
 ## 0.9.x — Hardening the first release
 
 **Goal:** make the existing systems trustworthy under long and unusual play.
@@ -25,10 +75,10 @@ This roadmap is a direction, not a promise. Items are ordered by expected value.
 
 **Goal:** deepen the stories the simulation can tell without diluting readability.
 
-- **Religion and beliefs:** shrines/temples, faith communities, conversion, tolerance laws, and
-  legitimacy effects; festivals and pilgrimages as cultural events.
-- **Culture depth:** cultural traits that change over time through contact, art and architecture
-  buildings, language shifts in names when cultures mix.
+- **Religion and beliefs (foundation delivered in 0.10):** further expansion with pilgrimage
+  routes on the map, holy site control as a war aim, and more clergy/education interactions.
+- **Culture depth (foundation delivered in 0.10):** further expansion with language shifts in
+  names when cultures mix, art and music traditions visible in buildings and festivals.
 - **Trade caravans and shipping:** visible route pulses/animations on the Trade layer, blockade
   and piracy events, port buildings, and route disruption as a war aim.
 - **Climate and ecology:** longer climate cycles, deforestation and reforestation feedback,

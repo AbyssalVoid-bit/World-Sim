@@ -66,6 +66,22 @@ var last_found_year: int = -99
 var reform_cooldown: int = 0
 var war_cooldown: int = 0
 var generated_names: Dictionary = {}
+# Deep civilization simulation fields (added with backward-compatible defaults).
+var culture_identity: Dictionary = {}
+var religion_id: int = -1
+var denomination_id: int = 0
+var religion_mix: Dictionary = {}
+var state_religion_id: int = -1
+var religious_tolerance: float = 0.5
+var secularism: float = 0.0
+var clergy_power: float = 0.25
+var religious_tension: float = 0.0
+var society_type: String = ""
+var social_mobility: float = 0.35
+var class_wealth: Dictionary = {}
+var next_election_year: int = -1
+var last_coup_year: int = -999
+var last_constitutional_year: int = -999
 
 
 func has_tech(tid: String) -> bool:
@@ -158,7 +174,15 @@ func to_dict() -> Dictionary:
 		"food_security": food_security, "last_building_year": last_building_year,
 		"last_found_year": last_found_year,
 		"reform_cooldown": reform_cooldown, "war_cooldown": war_cooldown,
-		"generated_names": generated_names.duplicate(true)
+		"generated_names": generated_names.duplicate(true),
+		"culture_identity": culture_identity.duplicate(true), "religion_id": religion_id,
+		"denomination_id": denomination_id, "religion_mix": religion_mix.duplicate(true),
+		"state_religion_id": state_religion_id, "religious_tolerance": religious_tolerance,
+		"secularism": secularism, "clergy_power": clergy_power,
+		"religious_tension": religious_tension, "society_type": society_type,
+		"social_mobility": social_mobility, "class_wealth": class_wealth.duplicate(true),
+		"next_election_year": next_election_year, "last_coup_year": last_coup_year,
+		"last_constitutional_year": last_constitutional_year
 	}
 
 
@@ -199,7 +223,14 @@ static func from_dict(d: Dictionary, notable_lookup: Dictionary = {}) -> Civiliz
 	c.notables.clear()
 	for n: Variant in d.get("notables", []):
 		if typeof(n) == TYPE_DICTIONARY:
-			c.notables.append(NotablePerson.from_dict(n))
+			var nd: Dictionary = n
+			# Keep the ruler and their court entry as one shared object, matching a
+			# live world (otherwise a ruler who also sits in notables ages twice per
+			# year in memory but only once after a save is loaded).
+			if c.ruler != null and int(nd.get("id", -2)) == c.ruler.id:
+				c.notables.append(c.ruler)
+			else:
+				c.notables.append(NotablePerson.from_dict(nd))
 	c.techs = {}
 	for k: Variant in d.get("techs", {}):
 		c.techs[str(k)] = bool(d["techs"][k])
@@ -290,6 +321,24 @@ static func from_dict(d: Dictionary, notable_lookup: Dictionary = {}) -> Civiliz
 	c.generated_names = {}
 	for k: Variant in d.get("generated_names", {}):
 		c.generated_names[str(k)] = str(d["generated_names"][k])
+	c.culture_identity = {}
+	var raw_ident: Variant = d.get("culture_identity", {})
+	if typeof(raw_ident) == TYPE_DICTIONARY:
+		c.culture_identity = (raw_ident as Dictionary).duplicate(true)
+	c.religion_id = int(d.get("religion_id", -1))
+	c.denomination_id = int(d.get("denomination_id", 0))
+	c.religion_mix = _float_dict(d.get("religion_mix", {}))
+	c.state_religion_id = int(d.get("state_religion_id", -1))
+	c.religious_tolerance = float(d.get("religious_tolerance", 0.5))
+	c.secularism = float(d.get("secularism", 0.0))
+	c.clergy_power = float(d.get("clergy_power", 0.25))
+	c.religious_tension = float(d.get("religious_tension", 0.0))
+	c.society_type = str(d.get("society_type", ""))
+	c.social_mobility = float(d.get("social_mobility", 0.35))
+	c.class_wealth = _float_dict(d.get("class_wealth", {}))
+	c.next_election_year = int(d.get("next_election_year", -1))
+	c.last_coup_year = int(d.get("last_coup_year", -999))
+	c.last_constitutional_year = int(d.get("last_constitutional_year", -999))
 	return c
 
 

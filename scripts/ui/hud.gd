@@ -15,6 +15,7 @@ var _ticker: PanelContainer = null
 var _ticker_btn: Button = null
 var _ticker_event_id: int = 0
 var _topbar_buttons: Array[Button] = []
+var _god_btn: Button = null
 var _built: bool = false
 
 
@@ -104,10 +105,21 @@ func _build_topbar() -> void:
 	step_y.tooltip_text = "Advance twelve months"
 	step_y.pressed.connect(func() -> void: app.step_months(12))
 	center.add_child(step_y)
+	var step_10y: Button = UIKit.small_button("+10 Years", "ghost", 12)
+	step_10y.custom_minimum_size = Vector2(72, 30)
+	step_10y.tooltip_text = "Advance history ten years at once (pauses live play)"
+	step_10y.pressed.connect(func() -> void: app.simulate_years(10))
+	center.add_child(step_10y)
 	row.add_child(center)
 	row.add_child(UIKit.spacer(true))
 	# Right: modal buttons.
 	var right: HBoxContainer = UIKit.hbox(6)
+	_god_btn = UIKit.small_button("God Tools", "primary", 12)
+	_god_btn.custom_minimum_size = Vector2(84, 30)
+	_god_btn.tooltip_text = "Open God Mode tools: shape lands, faiths, cultures, rulers, wars and events"
+	_god_btn.pressed.connect(func() -> void: app.open_modal("god"))
+	_god_btn.visible = false
+	right.add_child(_god_btn)
 	var defs: Array = [
 		["Powers", "powers", "World powers (Steward role only)"],
 		["Atlas", "overview", "World atlas: ranks, wars, treaties, and trends"],
@@ -137,6 +149,10 @@ func _update_topbar() -> void:
 		var pc: CivilizationState = app.player_civ()
 		if pc != null:
 			role_text = "Manage · " + pc.name
+	elif mode == "god":
+		role_text = "God Mode"
+	if _god_btn != null and is_instance_valid(_god_btn):
+		_god_btn.visible = app.is_god()
 	_lbl_world.text = w.world_name
 	_lbl_date.text = "%s %d · Year %d  |  %s  |  %s  |  %s people" % [
 		WorldState.MONTH_NAMES[clampi(w.month, 0, 11)], 15, w.year, w.era_name,
@@ -193,7 +209,7 @@ func _build_rail() -> void:
 	var col: VBoxContainer = UIKit.vbox(3)
 	_rail.add_child(UIKit.margin(col, 8, 10, 8, 8))
 	col.add_child(UIKit.margin(UIKit.section("Map layers"), 4, 0, 0, 2))
-	var order: Array[String] = ["terrain", "political", "population", "climate", "resources", "economy", "infrastructure", "trade", "culture", "environment"]
+	var order: Array[String] = ["terrain", "political", "population", "climate", "resources", "economy", "infrastructure", "trade", "culture", "religion", "society", "environment"]
 	for lid: String in order:
 		var sw: Color = UITheme.layer_swatch(lid)
 		var b: Button = Button.new()
@@ -201,7 +217,7 @@ func _build_rail() -> void:
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.focus_mode = Control.FOCUS_NONE
 		b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		b.custom_minimum_size = Vector2(0, 32)
+		b.custom_minimum_size = Vector2(0, 28)
 		b.tooltip_text = str(UITheme.LAYER_DESCRIPTIONS.get(lid, ""))
 		b.add_theme_font_override("font", UITheme.body_font())
 		b.add_theme_font_size_override("font_size", UITheme.fs(12))
@@ -210,7 +226,7 @@ func _build_rail() -> void:
 		_layer_buttons[lid] = b
 		col.add_child(b)
 	col.add_child(UIKit.spacer(true))
-	var hint: Label = UIKit.label("Scroll to zoom\nDrag to pan\nClick to inspect", 10, UITheme.faint())
+	var hint: Label = UIKit.label("Scroll to zoom\nDrag to pan\nClick to inspect\nDouble-click to focus\nZoom in for citizens", 10, UITheme.faint())
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	col.add_child(UIKit.margin(hint, 4, 4, 2, 4))
 	var fit_btn: Button = UIKit.small_button("Fit Map", "ghost", 11)

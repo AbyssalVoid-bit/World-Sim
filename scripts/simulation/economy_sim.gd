@@ -460,7 +460,7 @@ static func _trade_signature(world: WorldState) -> String:
 		var reach_floor: int = 0
 		if cs != null:
 			reach_floor = int(floor(13.0 + float(cs.modifier("trade_capacity")) * 8.0 + s.infrastructure * 0.035))
-		parts.append("%d/%d/%d/%d" % [s.id, s.civ_id, s.region_id, reach_floor])
+		parts.append("%d/%d/%d/%d/%d" % [s.id, s.civ_id, s.region_id, reach_floor, int(round(s.infrastructure * 10.0))])
 	for c: CivilizationState in world.civs:
 		if not c.alive:
 			continue

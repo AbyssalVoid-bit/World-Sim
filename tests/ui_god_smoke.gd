@@ -1,0 +1,317 @@
+extends SceneTree
+## UI smoke for God Mode, new panels, layers, follow camera and settings.
+## Run: godot --headless --path . --script res://tests/ui_god_smoke.gd
+
+const TEST_DIR: String = "user://test_god_ui_saves"
+var errors: Array[String] = []
+var app: WorldseedApp = null
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _fail(msg: String) -> void:
+	errors.append(msg)
+	print("  FAIL: " + msg)
+
+
+func _find_button(node: Node, text: String) -> Button:
+	if node is Button:
+		var b: Button = node
+		if b.text == text and not b.disabled:
+			return b
+	for child: Node in node.get_children():
+		var found: Button = _find_button(child, text)
+		if found != null:
+			return found
+	return null
+
+
+func _press(text: String) -> bool:
+	var b: Button = _find_button(app.overlays, text)
+	if b == null:
+		_fail("button not found or disabled: " + text)
+		return false
+	b.pressed.emit()
+	return true
+
+
+func _run() -> void:
+	GameData.load_all(true)
+	var dir_g: String = ProjectSettings.globalize_path(TEST_DIR)
+	DirAccess.make_dir_recursive_absolute(dir_g)
+	for fn: String in DirAccess.get_files_at(dir_g):
+		DirAccess.remove_absolute(dir_g.path_join(fn))
+	SaveManager.configure_for_tests(TEST_DIR)
+	var scene: PackedScene = load("res://scenes/main/Main.tscn")
+	app = scene.instantiate()
+	root.add_child(app)
+	await process_frame
+	await process_frame
+	# New world dialog includes God role.
+	app.open_modal("new_world")
+	await process_frame
+	await process_frame
+	if not app.overlays._nw_mode_btns.has("god"):
+		_fail("new world dialog has no God role button")
+	app.overlays._nw_set_mode("god")
+	await process_frame
+	if app.overlays._nw_mode_desc == null or not app.overlays._nw_mode_desc.text.contains("God Mode"):
+		_fail("God role description missing")
+	app.close_modal()
+	await process_frame
+	# Start a God Mode world.
+	app.start_new_world(4242, {"size": "small", "mode": "god", "player_civ_id": -1})
+	await process_frame
+	await process_frame
+	if not app.is_god():
+		_fail("app did not enter god role")
+	var world: WorldState = app.world
+	var civ: CivilizationState = world.alive_civs()[0]
+	var cap: SettlementState = world.settlement(civ.capital_id)
+	var region: RegionState = world.region(cap.region_id)
+	app.set_selection({"type": "settlement", "id": cap.id})
+	await process_frame
+	# God modal builds and all cards exist.
+	app.open_modal("god")
+	await process_frame
+	await process_frame
+	if app.modal != "god":
+		_fail("god modal did not open")
+	if _find_button(app.overlays, "Create Realm") == null:
+		_fail("God modal creation controls missing")
+	if _find_button(app.overlays, "Raise Mountains") == null:
+		_fail("God modal terrain controls missing")
+	# Technology.
+	app.overlays._god_draft["tech"] = "writing" if GameData.technologies.has("writing") else str(GameData.technologies.keys()[0])
+	app.overlays.refresh_current()
+	await process_frame
+	var chosen_tech: String = str(app.overlays._god_draft.get("tech", ""))
+	var knew: bool = civ.has_tech(chosen_tech)
+	if _press("Grant Technology"):
+		await process_frame
+		if not civ.has_tech(chosen_tech):
+			_fail("Grant Technology button did not grant %s" % chosen_tech)
+	# Law.
+	var law_pick: String = ""
+	for lid: String in GameData.laws:
+		if not civ.has_law(lid):
+			law_pick = lid
+			break
+	if law_pick != "":
+		app.overlays._god_draft["law"] = law_pick
+		app.overlays.refresh_current()
+		await process_frame
+		_press("Enact Law")
+		await process_frame
+		if not civ.has_law(law_pick):
+			_fail("Enact Law button did not enact %s" % law_pick)
+	# Give resource & population.
+	app.overlays._god_draft["resource"] = "grain"
+	app.overlays._god_draft["amount"] = "250"
+	app.overlays.refresh_current()
+	await process_frame
+	var grain_before: float = float(cap.inventory.get("grain", 0.0))
+	var pop_before: float = cap.population
+	_press("Give Resource")
+	await process_frame
+	if float(cap.inventory.get("grain", 0.0)) < grain_before + 249.0:
+		_fail("Give Resource button did not add grain")
+	app.overlays._god_draft["amount"] = "100"
+	app.overlays.refresh_current()
+	await process_frame
+	_press("Add People")
+	await process_frame
+	if cap.population < pop_before + 99.0:
+		_fail("Add People button did not add population")
+	# Religion.
+	app.overlays._god_draft["rel_name"] = "Order of the Lantern"
+	app.overlays._god_draft["rel_deity"] = "the Lantern Bearer"
+	app.overlays._god_draft["rel_doctrine"] = "Keep a light for travellers."
+	app.overlays.refresh_current()
+	await process_frame
+	var rels_before: int = world.religions.size()
+	_press("Plant Minority Faith (35%)")
+	await process_frame
+	if world.religions.size() <= rels_before:
+		_fail("Plant faith button did not create a religion")
+	# Culture.
+	app.overlays._god_draft["cul_name"] = "Starborne"
+	app.overlays._god_draft["cul_arch"] = "moonstone terraces"
+	app.overlays._god_draft["cul_lang"] = "Starish"
+	app.overlays.refresh_current()
+	await process_frame
+	_press("Transform Culture")
+	await process_frame
+	if str(civ.culture_identity.get("name", "")) != "Starborne":
+		_fail("Transform Culture button did not rename culture")
+	# Government and leader.
+	var target_gov: String = "democratic_republic" if civ.government != "democratic_republic" else "merchant_republic"
+	app.overlays._god_draft["gov"] = target_gov
+	app.overlays.refresh_current()
+	await process_frame
+	_press("Reform")
+	await process_frame
+	if civ.government != target_gov:
+		_fail("Government Reform button did not change government")
+	var ruler_before: int = civ.ruler.id if civ.ruler != null else -1
+	_press("Replace Ruler")
+	await process_frame
+	if civ.ruler == null or civ.ruler.id == ruler_before:
+		_fail("Replace Ruler button did not replace ruler")
+	_press("Charismatic Ruler")
+	await process_frame
+	if civ.ruler == null or not civ.ruler.traits.has("charismatic"):
+		_fail("Charismatic Ruler button did not add trait")
+	# Diplomacy and war.
+	var other: CivilizationState = world.alive_civs()[1]
+	app.overlays._god_draft["other_id"] = str(other.id)
+	app.overlays.refresh_current()
+	await process_frame
+	_press("Sign Trade")
+	await process_frame
+	if not civ.treaty_with(other.id, "trade"):
+		_fail("Sign Trade button did not create treaty")
+	_press("Start War")
+	await process_frame
+	if not world.at_war(civ.id, other.id):
+		_fail("Start War button did not start war")
+	_press("Make Peace")
+	await process_frame
+	if world.at_war(civ.id, other.id):
+		_fail("Make Peace button did not end war")
+	# Events.
+	var prestige_before: float = civ.prestige
+	_press("Golden Age")
+	await process_frame
+	if civ.prestige <= prestige_before:
+		_fail("Golden Age button did not raise prestige")
+	# Create realm.
+	app.overlays._god_draft["new_civ_name"] = "Testland"
+	app.overlays._god_draft["new_civ_pop"] = "260"
+	app.overlays.refresh_current()
+	await process_frame
+	var civs_before: int = world.civs.size()
+	_press("Create Realm")
+	await process_frame
+	if world.civs.size() <= civs_before:
+		_fail("Create Realm button did not add a civilization")
+	# Terrain: select a free land region and click mountain.
+	app.close_modal()
+	await process_frame
+	var free_r: RegionState = null
+	for r: RegionState in world.regions:
+		if r.land and r.settlement_id < 0 and r.biome != "mountains":
+			free_r = r
+			break
+	if free_r == null:
+		_fail("no free land district to terraform")
+	else:
+		app.set_selection({"type": "region", "id": free_r.id})
+		app.open_modal("god")
+		await process_frame
+		_press("Raise Mountains")
+		await process_frame
+		if free_r.biome != "mountains":
+			_fail("Raise Mountains button did not change biome")
+		app.close_modal()
+		await process_frame
+	# Inspector panels: citizen, building, religion, civ deep data.
+	var cz: Dictionary = cap.citizens[0]
+	app.set_selection({"type": "citizen", "sid": cap.id, "id": int(cz.get("id", -1))})
+	await process_frame
+	await process_frame
+	if app.hud.inspector._title.text != str(cz.get("name", "")):
+		_fail("citizen panel did not open for " + str(cz.get("name", "")))
+	app.set_selection({"type": "building", "sid": cap.id, "id": "council_hall"})
+	await process_frame
+	await process_frame
+	if not app.hud.inspector._kicker.text.to_lower().contains("building"):
+		_fail("building panel did not open")
+	app.set_selection({"type": "religion", "id": civ.religion_id})
+	await process_frame
+	await process_frame
+	if app.hud.inspector._kicker.text.to_lower() != "faith":
+		_fail("religion panel did not open")
+	app.set_selection({"type": "civ", "id": civ.id})
+	await process_frame
+	await process_frame
+	if not app.hud.inspector._kicker.text.to_lower().contains("realm"):
+		_fail("realm panel did not open")
+	# Follow camera.
+	var fsel: Dictionary = {"type": "citizen", "sid": cap.id, "id": int(cz.get("id", -1))}
+	app.toggle_follow(fsel)
+	await process_frame
+	if str(app.follow_target.get("type", "")) != "citizen":
+		_fail("follow citizen did not set follow target")
+	await process_frame
+	app.toggle_follow(fsel)
+	await process_frame
+	if not app.follow_target.is_empty():
+		_fail("toggle follow did not clear target")
+	# Layers incl. religion and society.
+	for lid: String in ["religion", "society", "terrain", "political"]:
+		app.set_layer(lid)
+		await process_frame
+		if app.world_map.layer != lid:
+			_fail("layer switch failed: " + lid)
+	# God button in HUD visible.
+	var god_btn_ok: bool = app.hud._god_btn != null and app.hud._god_btn.visible
+	if not god_btn_ok:
+		_fail("God Tools button not visible in God Mode")
+	# Settings graphics & population limit.
+	app.open_modal("settings")
+	await process_frame
+	await process_frame
+	if _find_button(app.overlays, "Low") == null:
+		_fail("graphics quality options missing in settings")
+	var next: Dictionary = app.settings.duplicate(true)
+	next["graphics_quality"] = "low"
+	next["show_citizens"] = false
+	next["population_limit"] = 5000
+	next["reduced_motion"] = true
+	app.save_settings(next)
+	await process_frame
+	if app.world_map.quality != "low" or app.world_map.show_citizens:
+		_fail("graphics settings were not applied to the map")
+	if int(app.settings.get("population_limit", 0)) != 5000:
+		_fail("population limit setting was not stored")
+	app.close_modal()
+	await process_frame
+	# Restore high and run a burst of history.
+	var next2: Dictionary = app.settings.duplicate(true)
+	next2["reduced_motion"] = false
+	next2["show_citizens"] = true
+	next2["graphics_quality"] = "high"
+	next2["population_limit"] = 0
+	app.save_settings(next2)
+	await process_frame
+	await process_frame
+	app.simulate_years(2)
+	await process_frame
+	await process_frame
+	if app.world.year < 3:
+		_fail("simulate_years did not advance history")
+	# Settlement features refresh when buildings change.
+	var civ_a: CivilizationState = app.world.alive_civs()[0]
+	var cap_a: SettlementState = app.world.settlement(civ_a.capital_id)
+	if cap_a != null:
+		app.world_map._check_settlement_features(true)
+		var sig_before: String = app.world_map._settle_sig
+		var test_bid: String = "grand_test_market"
+		cap_a.buildings[test_bid] = 9
+		app.world_map.refresh()
+		if app.world_map._settle_sig == sig_before:
+			_fail("settlement feature signature did not change after a new building")
+		var shown_bid: bool = false
+		var feat: Dictionary = app.world_map._settle_feat.get(cap_a.id, {})
+		for st: Variant in feat.get("structures", []):
+			if typeof(st) == TYPE_DICTIONARY and str((st as Dictionary).get("bid", "")) == test_bid:
+				shown_bid = true
+		if not shown_bid:
+			_fail("new building did not appear in refreshed settlement structures")
+	print("UI GOD SMOKE DONE errors=", errors.size(), " year=", app.world.year, " civs=", app.world.civs.size())
+	for fn2: String in DirAccess.get_files_at(dir_g):
+		DirAccess.remove_absolute(dir_g.path_join(fn2))
+	quit(0 if errors.is_empty() else 1)

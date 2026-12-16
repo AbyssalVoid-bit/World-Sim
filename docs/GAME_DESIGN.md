@@ -31,6 +31,7 @@ Design pillars:
 | **Observer** | A witness | Read everything; no actions | All realms autonomous |
 | **Steward** | A guardian spirit | Four world powers with cooldowns on valid targets; otherwise read-only | All realms autonomous |
 | **Manage** | Ruler of one realm | Direct buildings, roads, pioneers, taxes, laws, research focus, government reform, and diplomacy for your realm | Your realm is skipped by AI decision loops; other realms stay autonomous |
+| **God Mode** | Direct controller of the world | God Tools: create/destroy realms, found settlements, claim districts, edit population/resources/treasury, reshape terrain and climate, plant/reform faiths, transform cultures, change governments, shape rulers, grant/revoke technology and laws, force treaties/wars, trigger events | All realms stay autonomous; every intervention changes real state and continues the simulation |
 
 World powers (Steward): Gentle Rains (land target, 24 months), Bountiful Harvest (settlement,
 48 months), Spark of Insight (realm target, 36 months), Aid Caravan (settlement, 18 months).
@@ -43,8 +44,9 @@ realm's panels; other realms' panels are informational.
 There is no "game over". Realms can be eliminated, and your managed realm can be conquered, but
 the world continues and the chronicle remains.
 
-Keyboard controls: `Space` pause/resume, `0`–`3` speed, `F` fit map, `T` chronicle, `Esc` closes
-an open window, otherwise returns to the world overview, otherwise pauses or resumes time.
+Keyboard controls: `Space` pause/resume, `0`–`3` speed, `F` fit map, `T` chronicle, `G` God
+Tools (God Mode), `Esc` closes an open window, otherwise returns to the world overview, otherwise
+pauses or resumes time.
 
 ## 3. World
 
@@ -58,11 +60,16 @@ an open window, otherwise returns to the world overview, otherwise pauses or res
   coast, and elevation. Every realm starts with one settlement, a ruler, a culture, a government,
   a legal code, a capital building set (houses, cropland, market garden, pasture, lumber camp,
   market, council hall, well), and stores.
-- **Cultures (8):** each has naming style, values, and starting dispositions that colour names,
-  rulers, and AI personality.
-- **Governments (6):** Monarchy, Republic, City-State, Theocracy, Oligarchy, and Tribal
-  Confederation, each with succession rules, legitimacy/stability/tax/admin modifiers, and AI
-  weights.
+- **Cultures (8 data families, plus living identities):** each has naming style, values, and
+  starting dispositions that colour names, rulers, and AI personality. On top of those families,
+  every realm develops a living `culture_identity` (language, traditions, customs, architecture,
+  clothing, cuisine, norms, family structure, education, art, music, values and historical
+  identity) that evolves and spreads over time.
+- **Governments (13):** Monarchy, Republic, City-State, Theocracy, Oligarchy, Tribal
+  Confederation, Feudal Monarchy, Merchant Republic, Clan Chiefdom, Centralized Empire,
+  Federation, Democratic Republic and Dictatorship, each with succession rules,
+  legitimacy/stability/tax/admin modifiers, and AI weights. Governments also change through
+  condition-driven successions, elections, coups, revolutions and reforms.
 - **Laws (13):** toggleable policies — Grain Dole, Public Schooling, Public Health, Open Borders,
   Tariff Walls, Guild Charters, Land Reform, Military Conscription, Toleration Edict, Communal
   Granaries, Free Cities, Forest Stewardship, and Debt Relief — with requirements (some need a
@@ -157,7 +164,8 @@ goods, workers, terrain requirements where relevant, optional technology require
   tradition (finance and communications, production and engineering, or administration, culture and
   learning), not a shared cross-domain package.
   Research points keep their value after the last discovery: monthly progress on a realm's active
-  Great Work comes from `0.6 + research points × 0.10 + average admin efficiency × 0.7`. Each realm
+  Great Work comes from `0.6 + research points × 0.10 + average admin efficiency × 0.7`
+  (capstones cap the research-point term at 5.0). Each realm
   works on one project at a time. Starting costs gold (scaled by settlement count and population)
   plus pooled goods from the realm's settlements. Completion applies permanent modifiers through
   `Effects.refresh`, grants prestige, records a linked event, and can chain to the next project.
@@ -172,12 +180,44 @@ goods, workers, terrain requirements where relevant, optional technology require
   completed branch work and an active rival branch work is therefore treated as the active work's
   tradition consistently everywhere.
   Capstone completions remain possible after year 400, so late-game paths stay distinct instead of
-  converging on one max-prestige finish. A new final world era, **Age of Great Works**, opens when
+  converging on one max-prestige finish. Capstone projects have diminishing returns on the
+  research-point part of monthly progress (capped at the equivalent of 50 research points), so
+  the final works remain multi-decade efforts even for very learned realms. A new final world
+  era, **Age of Great Works**, opens when
   every living realm has mastered all sciences and the living realms have completed at least twice
   as many Great Works as there are living realms.
 
-### 4.5 Politics and society
+### 4.5 Politics, culture, religion and society
 
+- **Living culture (`CultureSim`):** realm identities track language, traditions, customs,
+  architecture, clothing, cuisine, norms, family structure, education, art, music, values and
+  historical identity. Contact through trade, diplomacy, migration, faith, education and conquest
+  spreads cultural traits and foreign minorities; identities drift across generations, feed
+  architecture/name/society modifiers through `Effects`, and can be transformed in God Mode.
+- **Living religion (`ReligionSim`):** faiths emerge from world conditions with founders,
+  prophets, deities, doctrines, sacred texts, clergy titles, rituals, festivals, holy sites and
+  influence. They spread through trade, migration, diplomacy and conquest, and can reform,
+  syncretise, enter conflict, gain or lose tolerance, become state religions or theocratic rule,
+  or split into denominations after sustained tension. Religious laws and policies feed into
+  politics, culture, education and diplomacy.
+- **Society and individuals (`SocietySim`):** twelve society types (tribal, feudal, clan, merchant
+  republic, agricultural, nomadic, industrial, centralized empire, federation, theocratic,
+  democratic, aristocratic) shape class wealth, mobility and stability. Each settlement keeps
+  2–6 representative citizens with age, family, occupation, class, wealth, aspiration,
+  personality, values, fear, loyalties, beliefs, culture, faith, relationships and personal
+  history; rulers, governors and notables carry persona fields too. Aspirations cover wealth,
+  leadership, family, scholarship, faith, exploration, land, military distinction, community and
+  political influence.
+- **Government evolution (`GovernmentSim`):** annual conditions drive successions, elections,
+  coups, revolutions, reforms and constitutional change, with legacies inherited by secessions.
+  Dawn worldgen still picks among the six founding-era constitutions; the newer forms (feudal
+  monarchy, merchant republic, clan chiefdom, centralized empire, federation, democratic
+  republic, dictatorship) arise through play and God Mode.
+- **Frontier growth:** an AI realm with at least two settlements, a working treasury and public
+  calm absorbs one adjacent unoccupied land district every second year. Newly founded settlements
+  claim their own district and immediate neighbors as before. Long campaigns therefore keep
+  living borders: neighbors eventually meet, trade and friction follow, and no realm stays walled
+  off by an empty strip of land.
 - Each realm has a ruler, government, stability, legitimacy, admin capacity, prestige, treasury,
   military, war exhaustion, classes, class satisfaction, factions (power, loyalty, interest),
   unrest, laws, law cooldowns, reform cooldown, and decision log.
@@ -251,20 +291,31 @@ and Manage worlds.
 
 ## 5. Map layers and interface
 
-- **Layers:** Terrain, Political, Population, Climate, Resources, Economy, Infrastructure, Trade,
-  Culture, Environment. Each has its own colour logic, overlays, markers, and tooltip text.
-  The Political layer tints owned districts by realm colour, draws realm borders, and labels
-  settlements; the Trade layer draws active route arcs weighted by value.
-- **Top bar:** identity and date, time controls, and modal shortcuts.
-- **Left rail:** layer selector and fit-map button; control hints.
-- **Inspector:** world, district, settlement, realm, notable, war, and route panels, with
-  charts, lists, and role-appropriate action controls.
+- **Layers (12):** Terrain, Political, Population, Climate, Resources, Economy, Infrastructure,
+  Trade, Culture, Religion, Society, Environment. Each has its own colour logic, overlays,
+  markers, and tooltip text. The Political layer tints owned districts by realm colour, draws
+  realm borders, and labels settlements; Trade draws active routes weighted by value; Religion
+  and Society show faith and social character.
+- **Painted living map:** organic blob-polygon terrain and coastlines, shallow-water halos,
+  biome shading, individual trees, mountain relief, animated rivers, curved roads, bridges,
+  caravans, boats, birds, smoke, fields, ports, weather clouds and settlement clusters that grow
+  with population, tier, culture and buildings. Citizens visibly move near their homes at close
+  zoom. Smooth zoom, pan, focus on double-click, camera follow, hover tooltips and selection
+  highlights. Graphics quality presets, LOD, reduced motion and citizen/weather toggles.
+- **Top bar:** identity and date, time controls (+ Month, + Year, + 10 Years), God Tools in God
+  Mode, and modal shortcuts.
+- **Left rail:** twelve-layer selector and fit-map button; control hints.
+- **Inspector:** world, citizen, building, religion, district, settlement, realm, notable, war,
+  and route panels, with charts, lists, deep culture/faith/society/citizen sections, Follow
+  controls, and role-appropriate action controls.
 - **Ticker:** latest important event and a Timeline shortcut.
 - **Overlays:** title screen over a live generated showcase world; New World dialog with a real
-  preview; Save/Load; Settings; How to Play; Powers; Chronicle; World Atlas; pause menu.
+  preview and four roles; Save/Load; Settings; How to Play; Powers; God Tools; Chronicle (with
+  Religion and Society filters); World Atlas; pause menu.
 - **Theme:** deep blue-slate surfaces, warm gold accent, Cormorant Garamond display type, Manrope
   body type, realm colour palette (plus a colorblind-safe alternative), high-contrast option,
-  text scaling, and reduced motion. No audio is included in 0.9.0.
+  text scaling, reduced motion, graphics quality, animation toggles and soft population limits.
+  No audio is included in this release.
 
 ## 6. Content summary (current development)
 
@@ -274,14 +325,17 @@ and Manage worlds.
 | Buildings | 30 (6 categories, up to 3 levels each) |
 | Technologies | 37 across 4 eras |
 | Great Works | 13 (four common works, three per exclusive tradition; branch works at 2 completions, or 5 for the second Commerce/Industry work; capstones at 6) |
-| Governments | 6 |
+| Governments | 13 |
 | Laws | 13 |
 | Social classes | 7 |
-| Cultures | 8 |
-| Leader traits | 12 (with 47 given names, 20 epithets, 8 backgrounds) |
+| Cultures | 8 data families plus per-realm living identities |
+| Society types | 12 |
+| Citizen aspirations | 10 (plus personalities, values, fears, loyalties, beliefs) |
+| Leader traits | 12 (with 47 given names, 20 epithets, 8 backgrounds, plus personas) |
 | Disasters | 5 plus configurable epidemics |
-| Map layers | 10 |
-| World powers | 4 |
+| Map layers | 12 |
+| World powers | 4 (Steward) plus full God Tools |
+| Candidate roles | 4 (Observer, Steward, Manage, God Mode) |
 | Save slots | 6 + autosave |
 
 ## 7. Balance intent
@@ -322,12 +376,13 @@ and Manage worlds.
 Balance is checked with `tests/balance_probe.gd` and the headless test suite; see
 `docs/PLAYTESTING.md` for measured outcomes and known rough edges.
 
-## 8. Out of scope for 0.9.0
+## 8. Out of scope for 0.10.0
 
-- Religion as a separate system (cultures and governments carry some cultural flavour, but there
-  is no independent faith simulation).
-- Navies and naval warfare (sea lanes affect trade and migration only).
+- Full per-person simulation of every inhabitant: population is simulated by cohorts and classes,
+  while 2–6 named representative citizens per settlement carry visible individual lives,
+  aspirations and histories; rulers, governors and notables are individually simulated.
+- Navies and naval warfare (sea lanes affect trade, migration and visible boats only).
+- Armies as individual map units: war is resolved by monthly campaign/battle abstraction, not
+  tactical micromanagement.
 - Multiple planets or maps in one world, mod browser, multiplayer, cloud saves, localisation, and
   audio.
-- Tactical unit control: war is resolved by monthly campaign/battle abstraction, not unit
-  micromanagement.

@@ -5,7 +5,7 @@
 - **Engine:** Godot 4.8 Stable, GDScript, GL Compatibility renderer, 2D.
 - **Viewport:** 1440×900 logical, resizable, `canvas_items` stretch with `expand` aspect.
 - **Entry scene:** `res://scenes/main/Main.tscn` (root `Control` with `scripts/ui/main.gd`).
-- **34 GDScript files, ~13,560 lines**, plus JSON data packs and documentation.
+- **41 GDScript files, ~20,500 lines**, plus JSON data packs and documentation.
 
 ```
 scripts/
@@ -17,7 +17,7 @@ scripts/
     region_state.gd       Hex district data, terrain, deposits, anomalies
     settlement_state.gd   Population, cohorts, classes, buildings, inventory, services, history
     civilization_state.gd Realm state, ruler, notables, laws, techs, treaties, factions
-    notable_person.gd     Named individuals with traits and skills
+    notable_person.gd     Named individuals with traits, skills and persona fields
     trade_route_state.gd  Visible trade flows
     war_state.gd          Wars and battle records
     name_gen.gd           Procedural names
@@ -38,18 +38,26 @@ scripts/
     conflict_sim.gd       War declaration, battles, occupation, peace, elimination, AI
     construction_sim.gd   Building, infrastructure, founding, abandonment
     civilization_ai.gd    Quarterly/annual strategic decisions (buildings, research, expansion)
-    effects.gd            Derived modifiers, costs, refresh
+    effects.gd            Derived modifiers, costs, refresh (incl. culture/society/faith mods)
     development_sim.gd    Services, housing, workforce, jobs, admin, building costs
+    culture_sim.gd        Living culture identities, drift, spread, contact, transformation
+    religion_sim.gd       Faiths, doctrines, clergy, spread, reform, syncretism, schisms, laws
+    society_sim.gd        Society types, class wealth/mobility, representative citizens
+    government_sim.gd     Successions, elections, coups, revolutions, reforms, force_change
+    god_mode.gd           Guarded God Mode actions: create/destroy, edit, terraform, events
   saving/
     save_manager.gd       Atomic saves, backups, recovery, rejection, settings
   map/
-    world_map.gd          Custom-drawn hex map, ten layers, pan/zoom/selection/tooltips
+    world_map.gd          Custom-drawn organic painted map, twelve layers, animated features,
+                          settlements, citizens, pan/zoom/focus/follow, tooltips
   ui/
-    main.gd               WorldseedApp shell: loop, input, saves, toasts, modal state
-    hud.gd                Top bar, layer rail, ticker, inspector host
-    inspector.gd          All inspector panels and manage/diplomacy actions
-    overlays.gd           Title screen, modals (new world, saves, settings, help, powers,
-                          chronicle, atlas, pause), shared modal shell
+    main.gd               WorldseedApp shell: loop, input, saves, toasts, modal state, follow
+    hud.gd                Top bar (+10 Years, God Tools), 12-layer rail, ticker, inspector host
+    inspector.gd          Inspector panels (world/citizen/building/religion/district/settlement/
+                          realm/notable/war/route) and manage/diplomacy actions
+    god_panel.gd          GodToolsPanel: complete God Mode modal
+    overlays.gd           Title screen, modals (new world with God role, saves, settings, help,
+                          powers, God Tools, chronicle, atlas, pause), shared modal shell
     ui_theme.gd           Colours, palette, fonts, accessibility flags, font scaling
     ui_kit.gd             Styleboxes, labels, buttons, chips, bars, layout helpers
     line_chart.gd         Custom-drawn multi-series chart
@@ -73,9 +81,19 @@ data/
   Lookup helpers (`region`, `region_at`, `settlement`, `civ`, `alive_civs`, `war_between`,
   `land_neighbors`, `is_coastal`, `hex_distance`, `land_distance`, `border_contact`, …) and caches
   (`_trade_partners`, `_reach_cache`) are rebuilt or invalidated when needed.
+- **Deep state** is stored in backward-compatible fields: `WorldState.religions`,
+  `next_religion_id`, `next_citizen_id`; `CivilizationState.culture_identity`, `religion_mix`,
+  `religion_id`, `state_religion_id`, `denomination_id`, `society_type`, `class_wealth`,
+  `social_mobility`, `religious_tension`, `religious_tolerance`, `secularism`, `clergy_power`;
+  `SettlementState.culture_mix`, `faith_mix`, `citizens`; `NotablePerson` persona fields
+  (aspiration, personality, values, fears, loyalties, faith, culture, family). `WorldState.from_dict`
+  tolerates absent fields; `CultureSim.ensure_world`, `ReligionSim.ensure_world` and
+  `SocietySim.ensure_world` backfill old saves on load.
 - **Derived modifiers** (`civ.modifiers`) are computed by `Effects.refresh(civ)` from government,
-  laws, technologies, completed Great Works, ruler traits, and faction pressure. Costs and outputs
-  read modifiers through Effects so balance changes to content flow through automatically.
+  laws, technologies, completed Great Works, ruler traits, faction pressure, and culture,
+  society-type and faith modifiers (`_apply_culture_mods`, `_apply_society_mods`,
+  `_apply_faith_mods`). Costs and outputs read modifiers through Effects so balance changes to
+  content flow through automatically.
 - **Services** (water, health, education, research, commerce, order, admin, legitimacy,
   admin_efficiency, housing_ratio, plague_resistance, market_count, drought_hit) and derived
   settlement fields (housing_cap, storage_cap, workforce, jobs_total, unemployment) are recomputed
@@ -100,15 +118,37 @@ data/
 
 1. Advance calendar (`month`, `year` rollover, `tick_count`).
 2. **Monthly:** `EnvironmentSim.monthly_step` → `EconomySim.simulate_month` →
-   `PopulationSim.simulate_month` → `TechnologySim.simulate_month` →
+   `PopulationSim.simulate_month` → `SocietySim.monthly_step` → `TechnologySim.simulate_month` →
    `ProgressSim.simulate_month` → `ConflictSim.monthly_step` → `PoliticsSim.administer_month` →
    `DiplomacySim.simulate_month` → food crisis response → abandoned-settlement checks.
 3. **Quarterly (every 3rd tick):** `CivilizationAI.quarterly_step` for each living realm;
-   `DiplomacySim.quarterly_ai`; `ConflictSim.ai_quarterly`. Player-controlled realms in Manage
-   mode are skipped by these AI loops (`Simulation.is_player_controlled`).
+   `DiplomacySim.quarterly_ai`; `ConflictSim.ai_quarterly`; then `CultureSim.spread_step` and
+   `ReligionSim.spread_step`. Player-controlled realms in Manage mode are skipped by these AI
+   loops (`Simulation.is_player_controlled`); in God Mode no realm is player-controlled and God
+   actions are separate guarded calls.
 4. **Annually (year rollover):** clear reach cache; `PopulationSim.annual_step`;
-   `CivilizationAI.annual_step`; `PoliticsSim.annual_step`; `TechnologySim.update_world_era`;
-   prune inactive trade routes older than two years; `capture_yearly_snapshot`.
+   `CivilizationAI.annual_step` (including slow frontier absorption `_claim_frontier`: one adjacent
+   unoccupied land district every second year for an AI realm with two or more settlements, a
+   working treasury and calm unrest); `PoliticsSim.annual_step`; `GovernmentSim.annual_step`;
+   `CultureSim.annual_step`; `ReligionSim.annual_step`; `SocietySim.annual_step`;
+   `TechnologySim.update_world_era`; prune inactive trade routes older than two years;
+   `capture_yearly_snapshot`.
+   `GovernmentSim.annual_step` adds elections, coups, revolutions and condition-driven
+   constitutional change; elections rotate rulers and refresh effects but do not drift realm
+   personality. Dawn worldgen (`WorldGen._pick_government`) picks among the six founding-era
+   constitutions only, so adding modern government forms did not reshuffle early world history;
+   the new forms arise through annual conditions and God Mode. Capstone Great Works cap the
+   research-point portion of `ProgressSim.monthly_progress` at 5.0 so they stay multi-decade
+   projects; common and branch works keep the uncapped formula.
+   Deep-sim state consistency: religion emergence, syncretism and minority planting align each
+   settlement's `faith_mix` with the new realm mix while preserving local variety;
+   `SocietySim._populate_citizens` tops up or trims a 2–6 citizen roster instead of appending;
+   former rulers are appended to `notables` only when absent; `Effects.refresh` deduplicates
+   notables by id; `CivilizationState.from_dict` re-links a notable entry whose id matches the
+   ruler to the `civ.ruler` object, preserving the live world's shared-object aging semantics after
+   a load. `WorldMap` computes a settlement/building signature and rebuilds only
+   `_settle_feat` (housing, structures, stalls, fields) when it changes, checked in `_process` and
+   `refresh()`, so founded settlements and new buildings appear and stay clickable.
 
 `Simulation.simulate_years(world, years)` simply runs 12 months per year. `WorldseedApp` advances
 time in `_process` using per-speed intervals (speed 1: 1.6 s/month, 2: 0.6 s, 3: 0.2 s, paused: 0)
@@ -263,11 +303,21 @@ files, autosave, deletion, settings persistence, and legacy saves without Great 
   chronicle (filter chips, entry list, detail with clickable causes/consequences/locations),
   world atlas, pause menu. `refresh_theme()` and `refresh_current()` rebuild the active
   menu/modal after settings changes or state mutations.
-- **`WorldMap`** is a custom-drawn `Control`: odd-r pointy-top hex geometry, camera offset/zoom,
-  pan (drag), zoom (wheel around pointer), hover tooltip, selection highlight, settlement
-  markers and labels, realm borders, route arcs, layer-specific colouring and marker overlays,
-  and chrome margins that keep the map clear of the HUD rail and inspector. It emits
-  `region_clicked(rid)` and `settlement_clicked(sid)`.
+- **`WorldMap`** is a custom-drawn `Control` over the logical odd-r hex district graph, rendered
+  as organic jittered blob polygons: painted biome shading, shallow-water halos, individual
+  trees/relief/fields, animated rivers, curved roads and bridges, settlements whose building
+  clusters depend on tier, population, culture and owned buildings, moving citizens, caravans,
+  boats, birds, smoke, clouds and waves. Supports camera pan (drag), wheel zoom around pointer,
+  smooth focus, double-click focus, follow target, hover tooltips, selection highlights for
+  region/settlement/citizen/building/religion, twelve layers, and chrome margins that keep the
+  map clear of the HUD rail and inspector. `apply_settings` drives quality (`low`/`medium`/`high`),
+  `show_citizens`, `show_weather`, `reduced_motion`, high contrast and colorblind palette. Emits
+  `region_clicked`, `settlement_clicked`, `citizen_clicked(sid, cid)` and
+  `building_clicked(sid, bid)`.
+- **God Tools (`god_panel.gd`):** `GodToolsPanel` builds the scrollable action cards from the
+  current selection and a persistent draft (`overlay._god_draft`). It calls `GodMode` static
+  actions; `WorldseedApp.god_result` validates, toasts, refreshes map/HUD and rebuilds the modal.
+  God actions require `world.settings.mode == "god"`.
 - **`UIKit` / `UITheme`** centralize visual tokens and building blocks. `UITheme.fs(size)` applies
   a 1.08 reading-size boost times the user font scale (clamped to a minimum of 9). Realm colours
   come from `UITheme.civ_color` (normal or colorblind-safe palette). All cards/panels created by
@@ -286,8 +336,17 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
 
 ## 8. Rendering and performance
 
-- Terrain, political, and other layers are drawn with `_draw()` primitives (polygons, polylines,
-  circles, text) rather than thousands of nodes; only visible hexes and markers are drawn.
+- The map is drawn with one `_draw()` pass of canvas primitives (polygons, polylines, circles,
+  text) rather than thousands of nodes; features and settlement data are cached per world and
+  rebuilt only on state changes. Static terrain geometry is precomputed into per-region blob
+  polygons; dynamic layers reuse cached settlement features. Level of detail uses quality presets
+  (low/medium/high), zoom thresholds, citizen/weather toggles and reduced motion; Low simplifies
+  terrain and skips animated details, High adds full shading, animated citizens and weather.
+- Settlement rendering uses representative citizen dictionaries (2–6 per settlement) rather
+  than every simulated person, keeping map cost independent of total population. Culture,
+  religion and society update in staggered intervals (society monthly, spread quarterly, drift
+  and institutions annually) so deep simulation adds little per-tick work. Simulation population
+  limits scale fertility down above the chosen cap without removing people.
 - Trade reachability and partner lists are cached on `WorldState` (`_trade_partners`,
   `_trade_partners_sig`, `_reach_cache`) and cleared annually or when settlements/founding change.
   Settlement lookup indexes are built lazily, neighbour/border/reach queries are cached, simulation
@@ -305,10 +364,21 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
 
 ## 9. Testing and CI
 
-- `tests/run_tests.gd` (SceneTree script, Godot headless): 15 groups, 572 checks (534 fast checks
-  plus 38 soak checks). Tests use `SaveManager.configure_for_tests("user://test_saves")` and clean
+- `tests/run_tests.gd` (SceneTree script, Godot headless): 536 fast checks plus 38 soak checks
+  (574 total).
+  Tests use `SaveManager.configure_for_tests("user://test_saves")` and clean
   up files before and after. World-state hashing canonicalises ints/floats and sorts keys so exact
   JSON comparisons ignore numeric type representation.
+- `tests/deep_sim_tests.gd`: 233 checks covering initialized culture/religion/society/citizen
+  state and determinism, 20–30 year evolution invariants and deep events, culture and religion
+  actions (creation, state faith, reform, conversion, long spread runs), all government ids and
+  elections/revolutions, every GodMode action and role guard, population-limit behavior, exact
+  deep save round-trips, and legacy-save backfill.
+- `tests/ui_god_smoke.gd`: boots `Main.tscn`, checks the God role in New World, starts a God Mode
+  world, opens God Tools, presses every card's core buttons against the live world (technology,
+  law, resources, population, faith, culture, government, ruler, treaties, war/peace, golden age,
+  realm creation, terraforming), opens citizen/building/religion/realm inspector panels, tests
+  follow, layers, settings and + Years, and asserts 0 errors.
 - `tests/soak_core.gd`, `tests/soak_worker.gd`, and `tests/soak_test.gd`: the deterministic
   historical soak. Three profiles (Small harsh seed 4242 land 0.36 volatility 1.4; Small gentle
   seed 777 land 0.42 volatility 0.6; Large harsh seed 2027 land 0.34 volatility 1.15) each run
@@ -334,7 +404,8 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
   Manage worlds, steps time, exercises selection variants, saves/loads/deletes, returns to the
   menu, opens all in-game modals, switches layers, invokes the Manage inspector action handlers
   (tax, research focus, build, infrastructure, law toggle, reform, gift, founding, Great Work
-  start) against the live world, and reports errors via exit code.
+  start) against the live world, and reports errors via exit code. `tests/ui_god_smoke.gd` covers
+  God Mode and the new panels separately.
 - Developer probes: `tests/balance_probe.gd` accepts `-- seed1,seed2 years` and prints campaign
   diagnostics and invariants; `tests/perf_probe.gd` profiles systems; `tests/smoke_check.gd`
   performs an early generation/simulation sanity check. Not run in CI.

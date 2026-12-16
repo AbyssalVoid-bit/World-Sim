@@ -470,6 +470,43 @@ static func annual_step(world: WorldState, civ: CivilizationState) -> void:
 	_consider_laws(world, civ, rng)
 	_consider_government_reform(world, civ, rng)
 	update_goals(world, civ)
+	_claim_frontier(world, civ)
+
+
+static func _claim_frontier(world: WorldState, civ: CivilizationState) -> void:
+	# Settled realms slowly absorb unoccupied frontier districts next to their
+	# territory. This keeps borders alive on long maps: neighbours eventually meet,
+	# trade and friction follow, and no realm stays permanently walled off by a
+	# strip of empty land. Growth is deliberately slow (one district every second
+	# year) and needs a settled population, a working treasury and public calm.
+	if civ.settlement_ids.size() < 2 or civ.treasury < 15.0 or civ.unrest > 0.65:
+		return
+	if (world.year + civ.id) % 2 != 0:
+		return
+	var best_rid: int = -1
+	var best_score: float = -999.0
+	for r: RegionState in world.regions:
+		if not r.land or r.lake or r.owner >= 0 or r.settlement_id >= 0:
+			continue
+		var own_neighbors: int = 0
+		for nid: int in r.neighbors:
+			var n: RegionState = world.region(nid)
+			if n != null and n.land and n.owner == civ.id:
+				own_neighbors += 1
+		if own_neighbors <= 0:
+			continue
+		var score: float = float(own_neighbors) * 0.8 + r.base_fertility * 0.5 + r.water * 0.15
+		if r.river:
+			score += 0.15
+		if r.forest > 0.35:
+			score += 0.05
+		score -= float(r.id) * 0.00001
+		if score > best_score:
+			best_score = score
+			best_rid = r.id
+	if best_rid >= 0:
+		world.set_region_owner(best_rid, civ.id)
+		world._reach_cache.clear()
 
 
 static func _consider_tax_rate(world: WorldState, civ: CivilizationState) -> void:

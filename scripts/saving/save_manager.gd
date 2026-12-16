@@ -9,7 +9,9 @@ const SLOT_KEYS: Array[String] = ["1", "2", "3", "4", "5", "6"]
 const AUTO_KEY: String = "auto"
 const DEFAULT_SETTINGS: Dictionary = {
 	"high_contrast": false, "colorblind": false, "reduced_motion": false,
-	"speed": 1, "font_scale": 1.0, "last_slot": ""
+	"speed": 1, "font_scale": 1.0, "last_slot": "",
+	"graphics_quality": "high", "population_limit": 0, "show_citizens": true,
+	"show_weather": true
 }
 
 static var base_dir: String = "user://saves"
@@ -182,9 +184,14 @@ static func load_slot(key: String, allow_backup: bool = true) -> Dictionary:
 	# and modifiers as-is so a loaded game continues along the exact same
 	# timeline. Older saves that lack persisted modifiers get them refreshed.
 	world.rebuild_civ_settlement_lists()
+	# Fill deep-simulation fields only when an older save lacks them.
+	CultureSim.ensure_world(world)
+	ReligionSim.ensure_world(world)
+	SocietySim.ensure_world(world)
 	for c: CivilizationState in world.civs:
 		if c.modifiers.is_empty():
 			Effects.refresh(c)
+	world.capture_rng_states()
 	world._trade_partners_sig = ""
 	world._reach_cache.clear()
 	return {"ok": true, "world": world, "recovered": used_backup,
@@ -260,6 +267,9 @@ static func load_settings() -> Dictionary:
 						out[str(k)] = float(sv)
 	out["font_scale"] = clampf(float(out.get("font_scale", 1.0)), 0.85, 1.3)
 	out["speed"] = clampi(int(out.get("speed", 1)), 0, 3)
+	out["population_limit"] = clampi(int(out.get("population_limit", 0)), 0, 500000)
+	if not ["low", "medium", "high"].has(str(out.get("graphics_quality", "high"))):
+		out["graphics_quality"] = "high"
 	return out
 
 

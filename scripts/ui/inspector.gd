@@ -92,6 +92,12 @@ func refresh() -> void:
 			_build_civ(world, int(sel.get("id", -1)))
 		"notable":
 			_build_notable(world, sel)
+		"citizen":
+			_build_citizen(world, sel)
+		"building":
+			_build_building(world, sel)
+		"religion":
+			_build_religion(world, int(sel.get("id", -1)))
 		"war":
 			_build_war(world, int(sel.get("id", -1)))
 		"route":
@@ -493,6 +499,36 @@ func _build_settlement(world: WorldState, sid: int) -> void:
 			continue
 		var csat: float = float(s.class_satisfaction.get(cid2, 0.5))
 		_bar_stat(cl, "%s · %d%% of people" % [GameData.class_display(cid2), int(round(share * 100.0))], clampf(csat, 0.0, 1.0), "%d%% content" % int(round(csat * 100.0)), UITheme.value_color(csat))
+	# Local culture, faith and residents.
+	_section("Culture and faith here")
+	var cf_card: VBoxContainer = _card_vbox(12, 10)
+	var cmix: Dictionary = s.culture_mix
+	if cmix.is_empty() and civ != null:
+		cmix = {civ.culture_name: 1.0}
+	for ck: Variant in cmix:
+		cf_card.add_child(UIKit.wrapped("Culture: %s — %d%% of households" % [str(ck), int(round(float(cmix[ck]) * 100.0))], 11, UITheme.dim()))
+	var fmix: Dictionary = s.faith_mix
+	if fmix.is_empty() and civ != null:
+		fmix = civ.religion_mix
+	var local_fb: Array[Dictionary] = ReligionSim.faith_breakdown(world, fmix)
+	if local_fb.is_empty():
+		cf_card.add_child(UIKit.dim_label("No local faith mix recorded."))
+	for fi: Dictionary in local_fb:
+		var frid2: int = int(fi.get("id", -1))
+		_list_button(cf_card, "%s — %d%%" % [str(fi.get("name", "Faith")), int(round(float(fi.get("share", 0.0)) * 100.0))], "Local worshippers", func() -> void: app.set_selection({"type": "religion", "id": frid2}), "Faith")
+	if civ != null:
+		var cid_l: int = civ.id
+		_list_button(cf_card, civ.name + " — culture & society", "%s · %s" % [SocietySim.society_name(civ.society_type), civ.culture_name], func() -> void: app.set_selection({"type": "civ", "id": cid_l}), "Realm")
+	if not s.citizens.is_empty():
+		_section("People of " + s.name)
+		var pc_card: VBoxContainer = _card_vbox(10, 8)
+		for cv2: Variant in s.citizens:
+			if typeof(cv2) != TYPE_DICTIONARY:
+				continue
+			var cd2: Dictionary = cv2
+			var ccid: int = int(cd2.get("id", -1))
+			var sid_local: int = s.id
+			_list_button(pc_card, SocietySim.describe_citizen(world, cd2), "%s · %s" % [SocietySim.aspiration_name(str(cd2.get("aspiration", "community"))), str(cd2.get("religion_name", "local faith"))], func() -> void: app.set_selection({"type": "citizen", "sid": sid_local, "id": ccid}), "Inspect")
 	# Food and stores.
 	_section("Granaries and stores")
 	var inv: VBoxContainer = _card_vbox(12, 8)
@@ -677,6 +713,82 @@ func _build_civ(world: WorldState, cid: int) -> void:
 		shown += 1
 	if shown == 0:
 		ncard.add_child(UIKit.dim_label("No living notables are recorded."))
+	# Living culture, faith and society.
+	_section("Culture and identity")
+	var cult_card: VBoxContainer = _card_vbox(12, 10)
+	var ident: Dictionary = civ.culture_identity
+	if ident.is_empty():
+		cult_card.add_child(UIKit.dim_label("No detailed cultural identity recorded yet."))
+	else:
+		_kv(cult_card, "Culture", "%s · %s" % [str(ident.get("name", civ.culture_name)), str(ident.get("language", civ.language_family))])
+		_kv(cult_card, "Architecture", str(ident.get("architecture", civ.culture_architecture)))
+		_kv(cult_card, "Openness to others", "%d%%" % int(round(float(ident.get("openness", 0.5)) * 100.0)))
+		var val_chips: Array = []
+		if typeof(ident.get("values")) == TYPE_ARRAY:
+			for vv: Variant in ident["values"]:
+				val_chips.append(str(vv))
+		if not val_chips.is_empty():
+			_chip_flow(cult_card, val_chips)
+		var customs: Dictionary = ident.get("customs", {}) if typeof(ident.get("customs")) == TYPE_DICTIONARY else {}
+		if not customs.is_empty():
+			var cparts: Array[String] = []
+			for ck: Variant in customs:
+				cparts.append("%s: %s" % [str(ck).capitalize(), str(customs[ck])])
+			cult_card.add_child(UIKit.wrapped(" · ".join(cparts), 11, UITheme.dim()))
+		for hkey: Array in [["food", "Cuisine"], ["clothing", "Dress"], ["art", "Art"], ["music", "Music"], ["family", "Family"], ["education", "Learning"], ["norms", "Social norms"], ["historical_identity", "Historical memory"]]:
+			var hv: String = str(ident.get(str(hkey[0]), ""))
+			if hv != "":
+				cult_card.add_child(UIKit.wrapped("%s: %s" % [str(hkey[1]), hv], 11, UITheme.dim()))
+		var shared: Array = ident.get("shared_traditions", []) if typeof(ident.get("shared_traditions")) == TYPE_ARRAY else []
+		if not shared.is_empty():
+			cult_card.add_child(UIKit.wrapped("Borrowed and shared traditions: " + ", ".join(shared), 11, UITheme.faint()))
+		cult_card.add_child(UIKit.wrapped("Cultural influence: %d" % int(round(civ.culture_influence)), 11, UITheme.faint()))
+	_section("Faith and belief")
+	var faith_card: VBoxContainer = _card_vbox(12, 10)
+	var state_rel: int = civ.state_religion_id
+	if state_rel >= 0:
+		_list_button(faith_card, "State religion: " + ReligionSim.religion_name(world, state_rel), "The realm's official faith", func() -> void: app.set_selection({"type": "religion", "id": state_rel}), "Open")
+	else:
+		_kv(faith_card, "State religion", "None (secular or plural)")
+	var fb: Array[Dictionary] = ReligionSim.faith_breakdown(world, civ.religion_mix)
+	if fb.is_empty():
+		faith_card.add_child(UIKit.dim_label("No faith is recorded in this realm."))
+	for fitem: Dictionary in fb:
+		var frid: int = int(fitem.get("id", -1))
+		var fshare: float = float(fitem.get("share", 0.0))
+		_list_button(faith_card, "%s — %s" % [str(fitem.get("name", "Faith")), ReligionSim.denomination_name(world, frid, civ.denomination_id) if frid == civ.religion_id else ""], "%d%% of people follow this faith" % int(round(fshare * 100.0)), func() -> void: app.set_selection({"type": "religion", "id": frid}), "Open")
+	_bar_stat(faith_card, "Religious tolerance", clampf(civ.religious_tolerance, 0.0, 1.0), "%d%%" % int(round(civ.religious_tolerance * 100.0)), UITheme.value_color(civ.religious_tolerance))
+	_bar_stat(faith_card, "Secularism", clampf(civ.secularism, 0.0, 1.0), "%d%%" % int(round(civ.secularism * 100.0)), UITheme.info())
+	_bar_stat(faith_card, "Clergy power", clampf(civ.clergy_power, 0.0, 1.0), "%d%%" % int(round(civ.clergy_power * 100.0)), UITheme.warn())
+	_bar_stat(faith_card, "Religious tension", clampf(civ.religious_tension, 0.0, 1.0), "%d%%" % int(round(civ.religious_tension * 100.0)), UITheme.value_color(1.0 - civ.religious_tension))
+	_section("Society and classes")
+	var soc_card: VBoxContainer = _card_vbox(12, 10)
+	_kv(soc_card, "Society type", SocietySim.society_name(civ.society_type), UITheme.teal())
+	soc_card.add_child(UIKit.wrapped(SocietySim.society_desc(civ.society_type), 11, UITheme.dim()))
+	_bar_stat(soc_card, "Social mobility", clampf(civ.social_mobility, 0.0, 1.0), "%d%%" % int(round(civ.social_mobility * 100.0)), UITheme.value_color(civ.social_mobility))
+	var wealth_flow: HFlowContainer = HFlowContainer.new()
+	wealth_flow.add_theme_constant_override("h_separation", 4)
+	wealth_flow.add_theme_constant_override("v_separation", 4)
+	soc_card.add_child(wealth_flow)
+	for cidw: String in GameData.CLASS_IDS:
+		if civ.class_wealth.has(cidw):
+			wealth_flow.add_child(UIKit.chip("%s x%.1f" % [GameData.class_display(cidw), float(civ.class_wealth[cidw])], UITheme.inset(), UITheme.dim(), 10))
+	if GovernmentSim.is_elective(civ.government):
+		_kv(soc_card, "Next election", "Year %d" % int(civ.next_election_year))
+	_section("Citizens to follow")
+	var cit_card: VBoxContainer = _card_vbox(10, 8)
+	var shown_citizens: int = 0
+	for s_cit: SettlementState in world.civ_settlements(civ.id):
+		for cv: Variant in s_cit.citizens:
+			if shown_citizens >= 6 or typeof(cv) != TYPE_DICTIONARY:
+				break
+			var cd: Dictionary = cv
+			var cid_c: int = int(cd.get("id", -1))
+			var sid_c: int = s_cit.id
+			_list_button(cit_card, SocietySim.describe_citizen(world, cd), "%s · %s" % [s_cit.name, SocietySim.aspiration_name(str(cd.get("aspiration", "community")))], func() -> void: app.set_selection({"type": "citizen", "sid": sid_c, "id": cid_c}), "Citizen")
+			shown_citizens += 1
+	if shown_citizens == 0:
+		cit_card.add_child(UIKit.dim_label("No representative citizens are recorded yet."))
 	# Wars involving the realm.
 	var wars_here: Array[WarState] = []
 	for w: WarState in world.wars:
@@ -954,6 +1066,30 @@ func _build_notable(world: WorldState, sel: Dictionary) -> void:
 	if n.dynasty != "":
 		_kv(card, "Dynasty", n.dynasty)
 	_kv(card, "Background", n.background if n.background != "" else "Unknown")
+	if n.culture_name != "":
+		_kv(card, "Culture", n.culture_name)
+	if n.religion_id >= 0 and world != null:
+		_kv(card, "Faith", ReligionSim.religion_name(world, n.religion_id))
+	if n.aspiration != "":
+		_kv(card, "Aspiration", SocietySim.aspiration_name(n.aspiration), UITheme.accent())
+	if not n.personality.is_empty():
+		var pchips: Array = []
+		for pk: Variant in n.personality:
+			pchips.append("%s %d%%" % [str(pk).capitalize(), int(round(float(n.personality[pk]) * 100.0))])
+		_chip_flow(card, pchips)
+	if not n.fears.is_empty():
+		_kv(card, "Fears", ", ".join(n.fears))
+	if not n.values.is_empty():
+		_kv(card, "Values", ", ".join(n.values))
+	if not n.loyalties.is_empty():
+		_kv(card, "Loyalties", ", ".join(n.loyalties))
+	if n.wealth > 0.0:
+		_kv(card, "Personal wealth", "%d gold" % int(round(n.wealth)), UITheme.accent())
+	if not n.family.is_empty():
+		_kv(card, "Family", ", ".join(n.family))
+	if civ != null:
+		var fsel: Dictionary = {"type": "notable", "civ_id": civ.id, "id": n.id}
+		_action_button(card, "Stop Following" if app.is_following(fsel) else "Follow", func() -> void: app.toggle_follow(fsel), "secondary", not n.alive)
 	if not n.traits.is_empty():
 		var ch: VBoxContainer = _card_vbox(12, 8)
 		ch.add_child(UIKit.section("Traits"))
@@ -988,6 +1124,207 @@ func _build_notable(world: WorldState, sel: Dictionary) -> void:
 	else:
 		for i: int in range(n.history.size() - 1, maxi(-1, n.history.size() - 10), -1):
 			hcard.add_child(UIKit.wrapped(n.history[i], 11, UITheme.dim()))
+
+
+# ------------------------------ CITIZEN PANEL ------------------------------
+
+func _build_citizen(world: WorldState, sel: Dictionary) -> void:
+	var c: Dictionary = app.find_citizen(sel)
+	if c.is_empty():
+		_set_header("Citizen", "Citizen not found", "This person is no longer recorded in the settlement.")
+		return
+	var s: SettlementState = world.settlement(int(sel.get("sid", -1)))
+	if s == null:
+		s = SocietySim.citizen_settlement(world, int(c.get("id", -1)))
+	var civ: CivilizationState = world.civ(int(c.get("civ_id", s.civ_id if s != null else -1)))
+	var place: String = s.name if s != null else "Unknown place"
+	_set_header("Citizen", str(c.get("name", "Citizen")), "%s · %s · %s" % [str(c.get("occupation", "Villager")), place, civ.name if civ != null else "unknown realm"])
+	if s != null:
+		var fsel: Dictionary = {"type": "citizen", "sid": s.id, "id": int(c.get("id", -1))}
+		_action_button(_content, "Stop Following" if app.is_following(fsel) else "Follow Citizen", func() -> void: app.toggle_follow(fsel), "secondary")
+	var card: VBoxContainer = _card_vbox()
+	_kv(card, "Age", str(int(c.get("age", 0))))
+	_kv(card, "Class", GameData.class_display(str(c.get("class_id", "farmers"))))
+	_kv(card, "Occupation", str(c.get("occupation", "Villager")))
+	_kv(card, "Culture", str(c.get("culture", civ.culture_name if civ != null else "Unknown")))
+	_kv(card, "Faith", str(c.get("religion_name", "Unknown")))
+	_kv(card, "Personal wealth", "%d gold" % int(round(float(c.get("wealth", 0.0)))), UITheme.accent())
+	_kv(card, "Alive", "Yes" if bool(c.get("alive", true)) else "No", UITheme.good() if bool(c.get("alive", true)) else UITheme.bad())
+	var asp: String = str(c.get("aspiration", "community"))
+	var adef: Dictionary = SocietySim.ASPIRATIONS.get(asp, {})
+	_section("Aspiration")
+	var acard: VBoxContainer = _card_vbox()
+	_bar_stat(acard, str(adef.get("name", SocietySim.aspiration_name(asp))), clampf(float(c.get("goal_progress", 0.0)), 0.0, 1.0), "%d%%" % int(round(float(c.get("goal_progress", 0.0)) * 100.0)), UITheme.accent())
+	acard.add_child(UIKit.wrapped(str(adef.get("desc", "")), 11, UITheme.dim()))
+	acard.add_child(UIKit.wrapped("Loyal to %s. Fears %s." % [str(c.get("loyalty", "family")), str(c.get("fear", "hard times"))], 11, UITheme.dim()))
+	_section("Personality and beliefs")
+	var pcard: VBoxContainer = _card_vbox()
+	var traits: Array = c.get("personality", []) if typeof(c.get("personality")) == TYPE_ARRAY else []
+	if not traits.is_empty():
+		var tchips: Array = []
+		for t: Variant in traits:
+			tchips.append(str(t).capitalize())
+		_chip_flow(pcard, tchips)
+	var beliefs: Array = c.get("beliefs", []) if typeof(c.get("beliefs")) == TYPE_ARRAY else []
+	for b: Variant in beliefs:
+		pcard.add_child(UIKit.wrapped("• " + str(b), 11, UITheme.dim()))
+	_section("Family and relationships")
+	var fcard: VBoxContainer = _card_vbox()
+	var fam: Array = c.get("family", []) if typeof(c.get("family")) == TYPE_ARRAY else []
+	if fam.is_empty():
+		fcard.add_child(UIKit.dim_label("No family recorded."))
+	for f: Variant in fam:
+		fcard.add_child(UIKit.label("• " + str(f), 12, UITheme.text()))
+	var rels: Array = c.get("relationships", []) if typeof(c.get("relationships")) == TYPE_ARRAY else []
+	for r: Variant in rels:
+		fcard.add_child(UIKit.wrapped("— " + str(r), 11, UITheme.dim()))
+	_section("Life history")
+	var hcard: VBoxContainer = _card_vbox()
+	var hist: Array = c.get("history", []) if typeof(c.get("history")) == TYPE_ARRAY else []
+	if hist.is_empty():
+		hcard.add_child(UIKit.dim_label("No life events recorded yet."))
+	for i: int in range(hist.size() - 1, -1, -1):
+		hcard.add_child(UIKit.wrapped("• " + str(hist[i]), 11, UITheme.dim()))
+	if s != null:
+		_section("Place")
+		var pcard2: VBoxContainer = _card_vbox(10, 8)
+		var sid: int = s.id
+		_list_button(pcard2, s.name, "%s people · %s" % [UIKit.fmt_int(s.population), s.tier], func() -> void: app.set_selection({"type": "settlement", "id": sid}), "Settlement")
+		if civ != null:
+			var cid2: int = civ.id
+			_list_button(pcard2, civ.name, "%s · %s" % [GameData.government_name(civ.government), SocietySim.society_name(civ.society_type)], func() -> void: app.set_selection({"type": "civ", "id": cid2}), "Realm")
+
+
+# ------------------------------ BUILDING PANEL -----------------------------
+
+func _build_building(world: WorldState, sel: Dictionary) -> void:
+	var sid: int = int(sel.get("sid", -1))
+	var bid: String = str(sel.get("id", ""))
+	var s: SettlementState = world.settlement(sid)
+	if s == null or not s.buildings.has(bid):
+		_set_header("Building", "Building not found", "")
+		return
+	var civ: CivilizationState = world.civ(s.civ_id)
+	var bdef_v: Variant = GameData.buildings.get(bid)
+	var def: Dictionary = bdef_v if typeof(bdef_v) == TYPE_DICTIONARY else {}
+	var lvl: int = int(s.buildings.get(bid, 0))
+	var max_lvl: int = int(def.get("max_level", 3))
+	_set_header("Building · " + str(def.get("category", "Settlement")), GameData.building_name(bid), "%s · level %d of %d" % [s.name, lvl, max_lvl])
+	var card: VBoxContainer = _card_vbox()
+	_kv(card, "Level", "%d of %d" % [lvl, max_lvl])
+	_kv(card, "Category", str(def.get("category", "—")))
+	_kv(card, "Jobs", str(int(def.get("jobs", 0))))
+	_kv(card, "Upkeep", "%.1f gold per month" % float(def.get("upkeep", 0.0)))
+	if str(def.get("description", "")) != "":
+		card.add_child(UIKit.wrapped(str(def.get("description", "")), 12, UITheme.dim()))
+	var eff_v: Variant = def.get("effects")
+	if typeof(eff_v) == TYPE_DICTIONARY:
+		var eff_txt: String = TechnologySim.effects_summary(eff_v)
+		if eff_txt != "":
+			_kv(card, "Effects", eff_txt, UITheme.good())
+	var rec_v: Variant = def.get("recipe")
+	if typeof(rec_v) == TYPE_DICTIONARY:
+		var recipe: Dictionary = rec_v
+		if not recipe.is_empty():
+			_kv(card, "Produces", "%s %.1f" % [GameData.resource_name(str(recipe.get("output", ""))), float(recipe.get("amount", 0.0))])
+	var cost_v: Variant = def.get("cost")
+	if typeof(cost_v) == TYPE_DICTIONARY:
+		_kv(card, "Next level cost", _cost_text(cost_v))
+	if str(def.get("requires_tech", "")) != "":
+		_kv(card, "Requires", GameData.tech_name(str(def.get("requires_tech", ""))))
+	_section("Actions")
+	var acard: VBoxContainer = _card_vbox(10, 8)
+	var sid_copy: int = s.id
+	_list_button(acard, "Back to " + s.name, "Settlement panel with every building and store", func() -> void: app.set_selection({"type": "settlement", "id": sid_copy}), "Settlement")
+	var can_manage: bool = app.is_manage() and civ != null and app.player_civ() != null and app.player_civ().id == civ.id
+	if can_manage:
+		var chk: Dictionary = ConstructionSim.can_build(world, civ, s, bid)
+		var bid_copy: String = bid
+		_list_button(acard, "Upgrade " + GameData.building_name(bid), "Raise this building to level %d" % mini(lvl + 1, max_lvl), func() -> void: _do_build(sid_copy, bid_copy), "Upgrade", "primary" if bool(chk.get("ok", false)) else "secondary", not bool(chk.get("ok", false)), str(chk.get("reason", "")))
+	if civ != null:
+		var cid2: int = civ.id
+		_list_button(acard, civ.name, "Realm that owns this settlement", func() -> void: app.set_selection({"type": "civ", "id": cid2}), "Realm")
+
+
+# ------------------------------ RELIGION PANEL -----------------------------
+
+func _join_strings(src: Variant) -> String:
+	var out: Array[String] = []
+	if typeof(src) == TYPE_ARRAY:
+		for v: Variant in src:
+			out.append(str(v))
+	return ", ".join(out)
+
+
+func _build_religion(world: WorldState, rid: int) -> void:
+	var rel: Dictionary = ReligionSim.religion_by_id(world, rid)
+	if rel.is_empty():
+		_set_header("Faith", "Religion not found", "")
+		return
+	var rname: String = str(rel.get("name", "Faith"))
+	_set_header("Faith", rname, "%s · %s" % [ReligionSim.historical_origin(world, rel), str(rel.get("deity", "spiritual tradition"))])
+	var card: VBoxContainer = _card_vbox()
+	_kv(card, "Deity or ideal", str(rel.get("deity", "—")))
+	_kv(card, "Founder / prophet", str(rel.get("prophet", rel.get("founder_name", "Unknown"))))
+	var fc: CivilizationState = world.civ(int(rel.get("founder_civ_id", -1)))
+	if fc != null:
+		_kv(card, "Found among", "%s (Year %d)" % [fc.name, int(rel.get("founded_year", 1))])
+	_kv(card, "Clergy", str(rel.get("clergy_title", "Clergy")))
+	_kv(card, "Sacred text", str(rel.get("text", "Oral tradition")))
+	_bar_stat(card, "Tolerance", clampf(float(rel.get("tolerance", 0.5)), 0.0, 1.0), "%d%%" % int(round(float(rel.get("tolerance", 0.5)) * 100.0)), UITheme.value_color(float(rel.get("tolerance", 0.5))))
+	_bar_stat(card, "Zeal", clampf(float(rel.get("zeal", 0.5)), 0.0, 1.0), "%d%%" % int(round(float(rel.get("zeal", 0.5)) * 100.0)), UITheme.warn())
+	_bar_stat(card, "Religious influence", clampf(float(rel.get("influence", 0.0)) / 100.0, 0.0, 1.0), "%d" % int(round(float(rel.get("influence", 0.0)))), UITheme.accent())
+	_section("Doctrine and sacred traditions")
+	var dcard: VBoxContainer = _card_vbox()
+	var doctrines: Array = rel.get("doctrines", []) if typeof(rel.get("doctrines")) == TYPE_ARRAY else []
+	for d: Variant in doctrines:
+		dcard.add_child(UIKit.wrapped("• " + str(d), 12, UITheme.text()))
+	var rit_txt: String = _join_strings(rel.get("rituals", []))
+	if rit_txt != "":
+		_kv(dcard, "Rituals", rit_txt)
+	var fest_txt: String = _join_strings(rel.get("festivals", []))
+	if fest_txt != "":
+		_kv(dcard, "Festivals", fest_txt)
+	var sites: Array = rel.get("holy_sites", []) if typeof(rel.get("holy_sites")) == TYPE_ARRAY else []
+	if not sites.is_empty():
+		var snames: Array[String] = []
+		for sv: Variant in sites:
+			var hs: SettlementState = world.settlement(int(sv))
+			if hs != null:
+				snames.append(hs.name)
+		_kv(dcard, "Holy sites", ", ".join(snames))
+	var hist_sec: VBoxContainer = _section_follow(dcard, "Denominations")
+	var denoms: Array = rel.get("denominations", []) if typeof(rel.get("denominations")) == TYPE_ARRAY else []
+	if denoms.is_empty():
+		hist_sec.add_child(UIKit.dim_label("No denominations recorded."))
+	for dv: Variant in denoms:
+		if typeof(dv) == TYPE_DICTIONARY:
+			var dd: Dictionary = dv
+			hist_sec.add_child(UIKit.label("%s — founded Year %d" % [str(dd.get("name", "Denomination")), int(dd.get("founded_year", 1))], 12, UITheme.text()))
+			hist_sec.add_child(UIKit.wrapped(str(dd.get("summary", dd.get("doctrine", ""))), 11, UITheme.dim()))
+	_section("Realms that follow this faith")
+	var fcard: VBoxContainer = _card_vbox()
+	var followers: int = 0
+	for c: CivilizationState in world.alive_civs():
+		var share: float = float(c.religion_mix.get(str(rid), 0.0))
+		if share > 0.001:
+			var cid: int = c.id
+			_list_button(fcard, "%s — majority %s" % [str(c.name), ReligionSim.religion_name(world, c.religion_id)], "%d%% of the realm follows %s%s" % [int(round(share * 100.0)), rname, " · state religion" if c.state_religion_id == rid else ""], func() -> void: app.set_selection({"type": "civ", "id": cid}), "Realm")
+			followers += 1
+	if followers == 0:
+		fcard.add_child(UIKit.dim_label("No living realm follows this faith now. It survives only in memory."))
+	_section("History")
+	var hcard: VBoxContainer = _card_vbox()
+	var hist: Array = rel.get("history", []) if typeof(rel.get("history")) == TYPE_ARRAY else []
+	if hist.is_empty():
+		hcard.add_child(UIKit.dim_label("No history recorded."))
+	for i: int in range(hist.size() - 1, maxi(-1, hist.size() - 12), -1):
+		hcard.add_child(UIKit.wrapped("• " + str(hist[i]), 11, UITheme.dim()))
+
+
+func _section_follow(parent: Control, title_text: String) -> VBoxContainer:
+	parent.add_child(UIKit.section(title_text))
+	return parent
 
 
 # ------------------------------ WAR PANEL ----------------------------------

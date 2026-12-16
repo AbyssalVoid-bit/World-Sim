@@ -1,7 +1,8 @@
 class_name Effects
 extends RefCounted
-## Recomputes every civilization modifier from government, ruler, laws, and
-## technologies. All modifiers are additive fractions (0.1 = +10%).
+## Recomputes every civilization modifier from government, ruler, laws,
+## technologies, culture, religion and social structure. Effects are additive
+## fractions (0.1 = +10%).
 
 const TRACKED_KEYS: Array[String] = [
 	"farm_output", "orchard_output", "livestock_output", "soil_recovery",
@@ -28,15 +29,15 @@ static func refresh(civ: CivilizationState) -> Dictionary:
 	var mods: Dictionary = empty_mods()
 	if civ == null:
 		return mods
-	# Government structure
+	# Government structure.
 	var gov: Dictionary = civ.government_def()
 	_add_effects(mods, gov.get("modifiers", {}))
-	# Technologies
+	# Technologies.
 	for tid: String in civ.techs:
 		if bool(civ.techs[tid]):
 			var t: Dictionary = GameData.technologies.get(tid, {})
 			_add_effects(mods, t.get("effects", {}))
-	# Active laws
+	# Active laws.
 	for lid: String in civ.laws:
 		if bool(civ.laws[lid]):
 			var law: Dictionary = GameData.laws.get(lid, {})
@@ -46,7 +47,7 @@ static func refresh(civ: CivilizationState) -> Dictionary:
 		if bool(civ.great_works[wid]):
 			var work: Dictionary = GameData.great_works.get(wid, {})
 			_add_effects(mods, work.get("effects", {}))
-	# Ruler traits and personal skills
+	# Ruler traits and personal skills.
 	if civ.ruler != null:
 		for trait_id: String in civ.ruler.traits:
 			var tr: Dictionary = GameData.leader_traits.get(trait_id, {})
@@ -61,22 +62,111 @@ static func refresh(civ: CivilizationState) -> Dictionary:
 		mods["research_rate"] += learning
 		mods["stability"] += charm
 		mods["legitimacy"] += charm
-	# Court scholars and merchants add small, characterful bonuses.
+	# Court scholars and merchants add small, characterful bonuses. Count each
+	# notable once even if old-save or legacy roster data contains a duplicate.
+	var seen_notables: Dictionary = {}
 	for n: NotablePerson in civ.notables:
 		if not n.alive:
 			continue
+		if seen_notables.has(n.id):
+			continue
+		seen_notables[n.id] = true
 		if n.role == "scholar":
 			mods["research_rate"] += (n.skill("learning") - 0.4) * 0.08
 		elif n.role == "merchant":
 			mods["commerce"] += (n.skill("statecraft") - 0.4) * 0.06
 		elif n.role == "magistrate":
 			mods["stability"] += (n.skill("statecraft") - 0.4) * 0.03
+	# Living culture: values and openness shape learning, trade and cohesion.
+	_apply_culture_mods(mods, civ)
+	_apply_society_mods(mods, civ)
+	_apply_faith_mods(mods, civ)
 	if civ.stability < 0.3:
 		mods["tax_efficiency"] -= (0.3 - civ.stability) * 0.4
 	if civ.war_exhaustion > 0.5:
 		mods["stability"] -= (civ.war_exhaustion - 0.5) * 0.15
 	civ.modifiers = mods
 	return mods
+
+
+static func _apply_culture_mods(mods: Dictionary, civ: CivilizationState) -> void:
+	if civ.culture_identity.is_empty():
+		return
+	var ident: Dictionary = civ.culture_identity
+	var openness: float = clampf(float(ident.get("openness", 0.5)), 0.0, 1.0)
+	mods["culture_spread"] += (openness - 0.5) * 0.35
+	var values: Array = []
+	if typeof(ident.get("values")) == TYPE_ARRAY:
+		values = ident["values"] as Array
+	if values.has("Learning") or values.has("Ingenuity") or values.has("Curiosity"):
+		mods["research_rate"] += 0.04
+		mods["education"] += 0.03
+	if values.has("Enterprise") or values.has("Craft"):
+		mods["commerce"] += 0.04
+		mods["trade_capacity"] += 0.03
+	if values.has("Order") or values.has("Harmony") or values.has("Stewardship"):
+		mods["stability"] += 0.025
+	if values.has("Resolve") or values.has("Endurance") or values.has("Courage"):
+		mods["military"] += 0.03
+	mods["culture"] += clampf(CultureSim.total_admixture(ident) * 0.22, 0.0, 0.10)
+
+
+static func _apply_society_mods(mods: Dictionary, civ: CivilizationState) -> void:
+	match civ.society_type:
+		"tribal", "clan":
+			mods["stability"] += 0.03
+			mods["research_rate"] -= 0.04
+			mods["expansion"] += 0.05
+		"feudal":
+			mods["military"] += 0.05
+			mods["landowner_satisfaction"] += 0.05
+			mods["lower_satisfaction"] -= 0.03
+			mods["commerce"] -= 0.03
+		"merchant_republic":
+			mods["commerce"] += 0.08
+			mods["trade_capacity"] += 0.06
+			mods["merchant_satisfaction"] += 0.06
+		"industrial":
+			mods["industry_efficiency"] += 0.10
+			mods["research_rate"] += 0.05
+			mods["lower_satisfaction"] -= 0.04
+			mods["health"] -= 0.03
+		"centralized_empire":
+			mods["admin"] += 0.08
+			mods["military"] += 0.04
+			mods["tax_efficiency"] += 0.04
+		"federation":
+			mods["stability"] += 0.04
+			mods["culture"] += 0.04
+			mods["tax_efficiency"] -= 0.03
+		"theocratic":
+			mods["legitimacy"] += 0.06
+			mods["research_rate"] -= 0.05
+			mods["culture"] += 0.05
+		"democratic":
+			mods["research_rate"] += 0.06
+			mods["education"] += 0.04
+			mods["lower_satisfaction"] += 0.04
+		"aristocratic":
+			mods["landowner_satisfaction"] += 0.06
+			mods["military"] += 0.03
+			mods["lower_satisfaction"] -= 0.04
+		"nomadic":
+			mods["migration"] += 0.06
+			mods["livestock_output"] += 0.06
+	mods["lower_satisfaction"] += clampf((civ.social_mobility - 0.35) * 0.06, -0.02, 0.03)
+
+
+static func _apply_faith_mods(mods: Dictionary, civ: CivilizationState) -> void:
+	if civ.religion_mix.is_empty():
+		return
+	var unity: float = clampf(ReligionSim.majority_share(civ), 0.0, 1.0)
+	mods["stability"] += clampf((unity - 0.72) * 0.10, -0.045, 0.03)
+	mods["lower_satisfaction"] += clampf((0.45 - civ.religious_tolerance) * 0.10, -0.02, 0.05)
+	mods["research_rate"] += clampf((civ.religious_tolerance - 0.5) * 0.08, -0.04, 0.04)
+	mods["legitimacy"] += clampf((civ.clergy_power - 0.25) * 0.08, -0.02, 0.05)
+	mods["research_rate"] -= clampf(civ.clergy_power * 0.06, 0.0, 0.05)
+	mods["culture"] += clampf(civ.religious_tolerance * 0.04, 0.0, 0.04)
 
 
 static func _add_effects(mods: Dictionary, effects: Variant) -> void:

@@ -223,3 +223,29 @@ Industry and cut the spread to 14. The exact target stays **unresolved** without
 rules, and the measured trade-off is recorded in `docs/PLAYTESTING.md`. The tradition test group
 is table-driven (30 checks, down from 74 repeated loops) with the same per-branch coverage plus
 legacy mixed-completion and event-based work-metrics checks.
+
+## ADR-18 — Living-world transformation architecture and pacing (0.10.0)
+
+**Context:** The 0.10 transformation added deep culture, religion, society, government and God
+Mode systems, a rewritten painted map, and new UI without discarding the deterministic 0.9
+simulation. Adding seven governments to the data pack initially changed the weighted dawn
+government picks, which diverted long seeded histories; new deep effects and annual elections
+also shifted Great Work pacing and frontier borders.
+
+**Decision:** Keep one seeded simulation and add deep state in backward-compatible fields on
+existing state classes. Deep modules use independent RNG streams (`culture`, `religion`,
+`society`, `government`, `god`), so old streams keep their sequences. Worldgen dawn picks stay
+limited to the six founding constitutions (`WorldGen.DAWN_GOVERNMENTS`); the new constitutions
+arise from annual conditions and God Mode. Elections change rulers and refresh effects but do not
+drift realm personality. AI realms with two or more settlements, a working treasury and calm
+unrest absorb one adjacent unoccupied land district every second year (`CivilizationAI._claim_frontier`),
+so long campaigns keep living borders and wars remain reachable. Capstone Great Works cap the
+research-point term of monthly progress at 5.0, keeping final projects multi-decade efforts while
+common and branch works keep the original formula.
+
+**Consequences:** All 400-year soak profiles pass again with living borders (11–28 wars declared
+and concluded), all three traditions chosen in Small profiles, 2–3 traditions in Large, late
+Great Work completions after year 375, and active capstones through year 400. Older saves load
+with deep state backfilled by `ensure_world`; exact canonical save hashes round-trip. The four
+roles, twelve layers, God Tools and painted map stay presentation/control layers over the same
+simulation.

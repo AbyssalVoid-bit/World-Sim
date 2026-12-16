@@ -606,10 +606,19 @@ static func _pick_start_sites(world: WorldState, wanted: int, rng: RandomNumberG
 	return chosen
 
 
+const DAWN_GOVERNMENTS: Array[String] = ["tribal_confederation", "monarchy", "republic", "oligarchy", "theocracy", "city_state"]
+
+
 static func _pick_government(civ: CivilizationState, start_r: RegionState, rng: RandomNumberGenerator) -> String:
+	# Dawn choices use the six founding-era constitutions in their authored order so
+	# worlds generated before the 0.10 government expansion stay deterministic; the
+	# newer constitutions (feudal monarchy, merchant republic, clan chiefdom, etc.)
+	# emerge during play and are available in God Mode.
 	var weights: Array[float] = []
 	var ids: Array[String] = []
-	for gid: String in GameData.governments:
+	for gid: String in DAWN_GOVERNMENTS:
+		if not GameData.governments.has(gid):
+			continue
 		var g: Dictionary = GameData.governments[gid]
 		var score: float = 1.0
 		var bias: Dictionary = g.get("bias", {})
@@ -673,6 +682,10 @@ static func _initial_inventory(rng: RandomNumberGenerator, start_r: RegionState)
 
 
 static func _finish_foundation(world: WorldState) -> void:
+	# Deep civilization systems: living culture, religion, society and citizens.
+	CultureSim.initialize_world(world)
+	ReligionSim.initialize_world(world)
+	SocietySim.initialize_world(world)
 	# Prices start at base values.
 	for rid: String in GameData.resources:
 		world.prices[rid] = float(GameData.resources[rid].get("base_price", 1.0))
@@ -699,7 +712,7 @@ static func _finish_foundation(world: WorldState) -> void:
 		if s == null:
 			continue
 		var r: RegionState = world.region(s.region_id)
-		var text: String = "The %s people lit their first hearths at %s, among %s. %s leads as %s." % [c.culture_name, s.name, r.biome_display().to_lower() if r != null else "open land", c.ruler.name if c.ruler != null else "the council", c.ruler_title().to_lower()]
+		var text: String = "The %s people lit their first hearths at %s, among %s. %s leads as %s, and the realm follows %s." % [c.culture_name, s.name, r.biome_display().to_lower() if r != null else "open land", c.ruler.name if c.ruler != null else "the council", c.ruler_title().to_lower(), ReligionSim.religion_name(world, c.religion_id)]
 		world.record_event("civ", "%s is founded at %s" % [c.name, s.name], text, 2, {
 			"region_id": s.region_id, "settlement_id": s.id, "civ_ids": [c.id],
 			"causes": ["A favorable site with fertile soil and fresh water."],

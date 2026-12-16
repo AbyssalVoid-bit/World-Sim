@@ -263,6 +263,11 @@ static func start_work(world: WorldState, civ: CivilizationState, wid: String, p
 	return {"ok": true, "message": "Work begins on the %s in %s." % [str(def.get("name", wid)), loc], "event_id": eid}
 
 
+static func _is_capstone(wid: String) -> bool:
+	var def: Dictionary = GameData.great_works.get(wid, {})
+	return float(def.get("effort", 0.0)) >= 6000.0
+
+
 static func monthly_progress(world: WorldState, civ: CivilizationState) -> float:
 	# Research keeps its value after the last discovery: scholars and engineers
 	# now turn study into progress on the realm's active Great Work.
@@ -274,7 +279,14 @@ static func monthly_progress(world: WorldState, civ: CivilizationState) -> float
 			admin_eff += float(s.services.get("admin_efficiency", 1.0))
 			n += 1
 	admin_eff = admin_eff / float(maxi(1, n))
-	return 0.6 + TechnologySim.research_points(world, civ) * 0.10 + admin_eff * 0.7
+	var research_part: float = TechnologySim.research_points(world, civ) * 0.10
+	if _is_capstone(civ.active_great_work):
+		# Capstone projects are too large for scholarly output alone to accelerate
+		# without limit: after a point, extra research points give diminishing
+		# returns, so the final works of a tradition remain multi-decade efforts for
+		# even the most learned realms.
+		research_part = minf(research_part, 5.0)
+	return 0.6 + research_part + admin_eff * 0.7
 
 
 static func simulate_month(world: WorldState) -> void:

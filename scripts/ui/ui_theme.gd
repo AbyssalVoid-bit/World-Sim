@@ -19,12 +19,14 @@ const LAYER_SWATCHES: Dictionary = {
 	"terrain": "#8FA36B", "political": "#D9A441", "population": "#E07A5F",
 	"climate": "#5FA8D3", "resources": "#C9A227", "economy": "#7CC08A",
 	"infrastructure": "#9BA7B8", "trade": "#E0A458", "culture": "#C78EDB",
+	"religion": "#E7CE8A", "society": "#9CC7B5",
 	"environment": "#6FB98F"
 }
 const LAYER_NAMES: Dictionary = {
 	"terrain": "Terrain", "political": "Political", "population": "Population",
 	"climate": "Climate", "resources": "Resources", "economy": "Economy",
 	"infrastructure": "Infrastructure", "trade": "Trade", "culture": "Culture",
+	"religion": "Religion", "society": "Society",
 	"environment": "Environment"
 }
 const LAYER_DESCRIPTIONS: Dictionary = {
@@ -36,7 +38,9 @@ const LAYER_DESCRIPTIONS: Dictionary = {
 	"economy": "Settlement production, wealth, and market prices.",
 	"infrastructure": "Roads, bridges, and public works by district.",
 	"trade": "Active trade flows between settlements, sized by value.",
-	"culture": "Cultural families and the reach of each tradition.",
+	"culture": "Cultural identities, values, and the reach of each tradition.",
+	"religion": "Majority faiths, religious diversity, and sacred landscapes.",
+	"society": "Social structure, class balance, and the character of each realm.",
 	"environment": "Soil health, forest cover, pollution, and disasters."
 }
 

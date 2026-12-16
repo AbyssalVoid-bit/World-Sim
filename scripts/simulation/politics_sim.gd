@@ -541,6 +541,19 @@ static func _try_secession(world: WorldState, civ: CivilizationState, settlement
 	new_civ.culture_traditions = civ.culture_traditions.duplicate()
 	new_civ.culture_architecture = civ.culture_architecture
 	new_civ.language_family = civ.language_family
+	new_civ.culture_identity = civ.culture_identity.duplicate(true)
+	new_civ.culture_influence = civ.culture_influence
+	# The successor state inherits the parent's faith and social structure.
+	new_civ.religion_id = civ.religion_id
+	new_civ.state_religion_id = civ.state_religion_id
+	new_civ.religion_mix = civ.religion_mix.duplicate(true)
+	new_civ.denomination_id = civ.denomination_id
+	new_civ.religious_tolerance = civ.religious_tolerance
+	new_civ.secularism = civ.secularism
+	new_civ.clergy_power = civ.clergy_power
+	new_civ.society_type = civ.society_type
+	new_civ.social_mobility = civ.social_mobility
+	new_civ.class_wealth = civ.class_wealth.duplicate(true)
 	new_civ.color_hex = _fresh_color(world, new_civ.id)
 	new_civ.founded_year = world.year
 	var used_names: Dictionary = {}
@@ -591,6 +604,12 @@ static func _try_secession(world: WorldState, civ: CivilizationState, settlement
 	new_civ.notables.append(NotableFactory.courtier(world, new_civ, rng, "scholar"))
 	new_civ.notables.append(NotableFactory.courtier(world, new_civ, rng, "merchant"))
 	new_civ.notables.append(NotableFactory.courtier(world, new_civ, rng, "magistrate"))
+	# Settlements that joined the secession keep the faith they had.
+	for ns: SettlementState in world.civ_settlements(new_civ.id):
+		if ns.faith_mix.is_empty():
+			ns.faith_mix = new_civ.religion_mix.duplicate(true)
+		if ns.citizens.is_empty():
+			SocietySim._populate_citizens(world, new_civ, ns, rng)
 	# Acknowledge independence for the seed of a new state.
 	world.record_event("politics", "%s declares independence from %s" % [new_civ.name, civ.name],
 		"After months of unrest, %s has broken away from %s and proclaimed a %s. %s leads the new state from %s." % [rebel.name, civ.name, GameData.government_name(new_civ.government).to_lower(), new_civ.ruler.name, rebel.name],

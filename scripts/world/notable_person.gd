@@ -13,6 +13,16 @@ var background: String = ""
 var history: Array[String] = []
 var dynasty: String = ""
 var alive: bool = true
+# Deep individual fields: motivations, personality, faith, culture and family.
+var aspiration: String = ""
+var personality: Dictionary = {}
+var fears: Array[String] = []
+var values: Array[String] = []
+var loyalties: Array[String] = []
+var religion_id: int = -1
+var culture_name: String = ""
+var wealth: float = 0.0
+var family: Array[String] = []
 
 
 func skill(key: String) -> float:
@@ -44,7 +54,11 @@ func to_dict() -> Dictionary:
 	return {
 		"id": id, "name": name, "role": role, "age": age, "traits": traits.duplicate(),
 		"skills": skills.duplicate(true), "background": background,
-		"history": history.duplicate(), "dynasty": dynasty, "alive": alive
+		"history": history.duplicate(), "dynasty": dynasty, "alive": alive,
+		"aspiration": aspiration, "personality": personality.duplicate(true),
+		"fears": fears.duplicate(), "values": values.duplicate(),
+		"loyalties": loyalties.duplicate(), "religion_id": religion_id,
+		"culture_name": culture_name, "wealth": wealth, "family": family.duplicate()
 	}
 
 
@@ -66,4 +80,23 @@ static func from_dict(d: Dictionary) -> NotablePerson:
 		n.history.append(str(h))
 	n.dynasty = str(d.get("dynasty", ""))
 	n.alive = bool(d.get("alive", true))
+	n.aspiration = str(d.get("aspiration", ""))
+	n.personality = {}
+	for pk: Variant in d.get("personality", {}):
+		n.personality[str(pk)] = float(d["personality"][pk])
+	n.fears.clear()
+	for fv: Variant in d.get("fears", []):
+		n.fears.append(str(fv))
+	n.values.clear()
+	for vv: Variant in d.get("values", []):
+		n.values.append(str(vv))
+	n.loyalties.clear()
+	for lv: Variant in d.get("loyalties", []):
+		n.loyalties.append(str(lv))
+	n.religion_id = int(d.get("religion_id", -1))
+	n.culture_name = str(d.get("culture_name", ""))
+	n.wealth = float(d.get("wealth", 0.0))
+	n.family.clear()
+	for famv: Variant in d.get("family", []):
+		n.family.append(str(famv))
 	return n

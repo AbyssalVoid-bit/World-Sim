@@ -5,7 +5,8 @@
 WORLDSEED is a 2D civilization simulation built with **Godot 4.8 Stable** and **GDScript**.
 Nothing is scripted: every person, field, price, treaty, and feud comes from a deterministic
 seeded simulation. Watch civilizations rise and fall as an **Observer**, nudge a troubled world
-as a **Steward**, or govern a single realm as its ruler in **Manage** mode.
+as a **Steward**, govern a single realm as its ruler in **Manage** mode, or reshape land, faith,
+culture, governments and history directly in **God Mode**.
 
 ![WORLDSEED main menu](docs/screenshots/main-menu.png)
 
@@ -16,8 +17,21 @@ as a **Steward**, or govern a single realm as its ruler in **Manage** mode.
   prices; trade routes with cargo; taxes, treasuries, upkeep, and settlement wealth.
 - **People with lives.** Population by age cohort, class structure, needs, satisfaction,
   migration, epidemics, named rulers, governors, and notables with traits, skills, and histories.
-- **Politics that reacts.** 6 governments, 13 laws, legitimacy, stability, factions, reforms,
-  secessions, taxes, and administration capacity.
+  Representative citizens carry names, families, occupations, class, wealth, aspirations,
+  personalities, values, fears, loyalties, beliefs and personal histories.
+- **Living cultures.** Every realm develops its own language, traditions, customs, architecture,
+  clothing, cuisine, norms, family structure, education, art, music, values and historical
+  identity. Cultures evolve over generations and spread through trade, diplomacy, migration,
+  education, faith and conquest, with visible architecture and settlement differences.
+- **Religions that grow and split.** Faiths emerge from real conditions with founders, prophets,
+  deities, doctrines, texts, clergy, rituals, festivals and holy sites. They spread through trade,
+  migration, diplomacy and conquest, and can reform, syncretise, clash, tolerate minorities or
+  split into denominations. State faiths, theocracies and secular societies are all modeled.
+- **Deep societies.** Twelve society types — from tribal, clan and feudal to merchant republic,
+  centralized empire, federation, theocratic, democratic, aristocratic, agricultural, nomadic
+  and industrial — shape class wealth, mobility, stability, taxation and development.
+- **Politics that reacts.** 13 governments, 13 laws, legitimacy, stability, factions, reforms,
+  elections, coups, revolutions, successions, secessions, taxes, and administration capacity.
 - **Diplomacy with reasons.** Relations are explained line by line (borders, trade, culture,
   rulers, grudges). Gifts, non-aggression pacts, trade agreements, alliances, embargoes, unions,
   wars, truces, and absorption.
@@ -30,12 +44,29 @@ as a **Steward**, or govern a single realm as its ruler in **Manage** mode.
   and prestige totals.
 - **A causal chronicle.** Every event states what happened, where, when, who was involved, why
   it happened (with clickable earlier entries), what happened at once, and what followed.
-- **Ten map layers:** Terrain, Political, Population, Climate, Resources, Economy, Infrastructure,
-  Trade, Culture, and Environment.
-- **Three roles:** Observer, Steward (four world powers with cooldowns), and Manage (rule one realm).
+- **A living, painted world.** The custom-drawn map replaces flat hex fills with organic
+  coastlines and islands, layered biome texture, individual trees, mountain relief, animated
+  rivers, roads, bridges and trade routes, caravans, boats, birds, smoke, fields, ports and
+  settlements that change with population, tier, culture and buildings. Citizens visibly move
+  around their homes. Smooth zoom, pan, focus and follow camera. Quality presets and reduced-motion
+  support. Click or double-click citizens, buildings, settlements or districts to inspect or
+  focus; follow a citizen or settlement.
+- **Twelve map layers:** Terrain, Political, Population, Climate, Resources, Economy, Infrastructure,
+  Trade, Culture, Religion, Society, and Environment.
+- **Four roles:** Observer, Steward (four world powers with cooldowns), Manage (rule one realm),
+  and God Mode (direct creation and editing of realms, settlements, borders, populations,
+  resources, terrain, climate, faith, culture, governments, leaders, technology, laws, treaties,
+  wars and historical events without resetting the world).
+- **Condition-driven world events.** Schisms, new faiths, cultural movements, charismatic leaders,
+  dynasties ending, rebellions, government changes, golden ages, plagues, migrations, revivals,
+  discoveries and new realms from ruins all arise from simulation state and appear in the causal
+  chronicle.
 - **Reliable saves:** six slots plus autosave, atomic writes, automatic backup recovery,
-  exact-precision binary world copy, version rejection, and deterministic continuation.
-- **Accessibility:** high contrast, colorblind-safe realm palette, reduced motion, and text scaling.
+  exact-precision binary world copy, version rejection, deterministic continuation, and
+  backward-compatible loading of older saves (new deep systems are populated on load).
+- **Performance and accessibility:** graphics quality presets, adjustable simulation population
+  limits, animated-citizen and weather toggles, level-of-detail rendering, background work kept
+  off the draw path, high contrast, colorblind-safe realm palette, reduced motion and text scaling.
 - **Data-driven content:** resources, buildings, technologies, governments, laws, cultures,
   leader traits, disasters, and epidemic settings live in readable JSON under `data/`.
 
@@ -95,25 +126,27 @@ The main scene is `res://scenes/main/Main.tscn`.
 
 | Input | Action |
 | --- | --- |
-| Click settlement marker / district | Inspect that settlement or district |
+| Click citizen / building / settlement marker / district | Inspect that individual, structure, settlement or district |
+| Double-click citizen, building, settlement or district | Smoothly focus the camera there |
 | Drag / mouse wheel | Pan / zoom the map |
+| `G` | Open God Tools (God Mode only) |
 | `Space` | Pause or resume time |
 | `0`, `1`, `2`, `3` | Pause, slow, normal, fast speed |
 | `F` | Fit the map to the screen |
 | `T` | Open the chronicle |
 | `Esc` | Close an open window; otherwise return to the world overview; otherwise pause or resume time |
-| Top bar | Pause/speeds, + Month, + Year, Powers, Atlas, Save, Settings, Help, Menu |
-| Left rail | Switch between the ten map layers |
+| Top bar | Pause/speeds, + Month, + Year, + 10 Years, God Tools (God Mode), Powers, Atlas, Save, Settings, Help, Menu |
+| Left rail | Switch between the twelve map layers |
 
 Full instructions are in the [User Guide](docs/USER_GUIDE.md) and inside the game's **How to Play**
 window.
 
 ## Testing
 
-The repository ships two headless Godot test entry points:
+The repository ships four headless Godot test entry points:
 
 ```bash
-# 572 data, simulation, causality, economy, diplomacy, war, Great Works, save/load and 400-year soak checks
+# 574 data, simulation, causality, economy, diplomacy, war, Great Works, save/load and 400-year soak checks
 # (the soak runs three seeded 400-year worlds in parallel and takes about 3 minutes)
 godot --headless --path . --script res://tests/run_tests.gd
 
@@ -123,10 +156,19 @@ godot --headless --path . --script res://tests/run_tests.gd -- --no-soak
 # Boots the real Main scene in an isolated test save folder, opens every dialog, switches roles,
 # steps time, saves and loads, and invokes the Manage action handlers through the inspector
 godot --headless --path . --script res://tests/ui_smoke.gd
+
+# Deep-system tests: culture, religion, society, citizens, government, every God Mode
+# action, role guards, population limits, and deep/legacy save round-trips
+godot --headless --path . --script res://tests/deep_sim_tests.gd
+
+# God Mode UI smoke: God role/world creation, every God Tools card, citizen/building/religion
+# inspection, new layers, follow camera, settings, + Years
+godot --headless --path . --script res://tests/ui_god_smoke.gd
 ```
 
-Current result on Godot 4.8 Stable (Linux): **572 passed, 0 failed** (534 fast checks plus 38
-soak checks, about 3 minutes), UI smoke exits with **0 errors**. The suite covers:
+Current result on Godot 4.8 Stable (Linux): **574 passed, 0 failed** (536 fast checks plus 38
+soak checks, about 4–5 minutes), deep-system tests pass (**233 checks**), UI smoke and God UI smoke
+exit with **0 errors**. The suite covers:
 
 - data pack integrity and cross-references;
 - world generation validity (4 seeds: sizes, neighbours, biomes, deposits, capitals, rulers);
@@ -150,6 +192,10 @@ soak checks, about 3 minutes), UI smoke exits with **0 errors**. The suite cover
 - building, infrastructure upgrade, and founding a new settlement;
 - save/load round-trip equality, backup recovery, corruption/newer-version/truncated rejection,
   settings persistence, and deterministic continuation after loading;
+- culture identity, spread and transformation; religion founding, state faiths, reform, conversion,
+  syncretism, schisms and long-run religious evolution; society types, class wealth, citizens'
+  aspirations and personas; government changes; every God Mode action and role guard; population
+  limit behavior; deep save round-trips and legacy-save backfill; God Mode UI flows and panels;
 - a deterministic historical soak: three seeded 400-year worlds (small harsh, small gentle, and
   large harsh; four realms each) checked for finite and non-negative stocks, prices, treasuries,
   populations and needs; price bands around base values; population growth from founding bands to
@@ -188,9 +234,11 @@ scripts/
   civilizations/       Notable person factory
   simulation/          Simulation orchestrator + development, economy, population,
                        environment, technology, politics, diplomacy, conflict,
-                       construction, civilization AI, effects
+                       construction, civilization AI, effects, culture, religion,
+                       society, government, God Mode
   saving/              SaveManager (atomic JSON + exact binary blob, slots, settings)
-  map/                 WorldMap custom-drawn hex map with ten layers
+  map/                 WorldMap custom-drawn organic painted map with twelve layers,
+                       animated features, settlements, citizens and camera focus/follow
   ui/                  App shell, HUD, inspector, overlays, theme, kit, charts
 tests/                 Headless test suite, soak core/worker/entry, UI smoke test, developer probes
 docs/                  Design, technical, inspiration, decisions, playtesting, roadmap, guide
@@ -212,7 +260,7 @@ export_presets.cfg     Web (no-threads) export preset
 - [Playtesting](docs/PLAYTESTING.md) — automated results, browser verification notes, findings,
   balance probes, and a manual checklist.
 - [Roadmap](docs/ROADMAP.md) — near- and long-term plans.
-- [Changelog](CHANGELOG.md) — what is in 0.9.0 and what was fixed along the way.
+- [Changelog](CHANGELOG.md) — what is in 0.10.0, 0.9.0 and what was fixed along the way.
 
 ## Design principles
 

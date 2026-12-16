@@ -52,6 +52,10 @@ var last_migration_event_year: int = -99
 var history: Array[Dictionary] = []
 var log: Array[String] = []
 var event_ids: Array[int] = []
+# Living community fields: representative citizens, local faith and cultural mix.
+var citizens: Array = []
+var faith_mix: Dictionary = {}
+var culture_mix: Dictionary = {}
 
 
 func tier_for_population(pop: float) -> String:
@@ -118,7 +122,9 @@ func to_dict() -> Dictionary:
 		"unrest": unrest, "food_crisis_cooldown": food_crisis_cooldown,
 		"last_food_crisis_event": last_food_crisis_event,
 		"last_migration_event_year": last_migration_event_year,
-		"history": history.duplicate(true), "log": log.duplicate(), "event_ids": event_ids.duplicate()
+		"history": history.duplicate(true), "log": log.duplicate(), "event_ids": event_ids.duplicate(),
+		"citizens": citizens.duplicate(true), "faith_mix": faith_mix.duplicate(true),
+		"culture_mix": culture_mix.duplicate(true)
 	}
 
 
@@ -185,6 +191,14 @@ static func from_dict(d: Dictionary) -> SettlementState:
 	s.event_ids.clear()
 	for e: Variant in d.get("event_ids", []):
 		s.event_ids.append(int(e))
+	s.citizens = []
+	var raw_cit: Variant = d.get("citizens", [])
+	if typeof(raw_cit) == TYPE_ARRAY:
+		for ce: Variant in raw_cit:
+			if typeof(ce) == TYPE_DICTIONARY:
+				s.citizens.append((ce as Dictionary).duplicate(true))
+	s.faith_mix = _float_dict(d.get("faith_mix", {}))
+	s.culture_mix = _float_dict(d.get("culture_mix", {}))
 	return s
 
 

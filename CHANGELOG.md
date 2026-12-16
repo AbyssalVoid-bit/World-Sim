@@ -8,6 +8,11 @@ All notable changes to WORLDSEED are recorded here. The format follows
 
 ### Fixed
 
+- **Toast fade callbacks:** toast notifications now capture only the panel instance id and kill
+  any replaced toast's tween, removing freed-lambda errors during rapid God Mode and Manage actions.
+- **Settlement faith and culture mixes at dawn:** `CultureSim.initialize_world` and
+  `ReligionSim.initialize_world` populate local settlement mixes immediately, so new worlds and
+  their saved copies match exactly from year 1.
 - **Preview server entry point:** `dev_server.py` now serves the Web export as the project's single
   preview command. It binds `0.0.0.0` (honoring `PORT`/`HOST`), resolves paths from the repository
   root, answers `/healthz`, and auto-exports `build/web` when it is missing or older than the game
@@ -20,6 +25,67 @@ All notable changes to WORLDSEED are recorded here. The format follows
 
 ### Added
 
+- **Living-world transformation (0.10.0):**
+  - **Painted living map:** `WorldMap` was rebuilt as a custom-drawn organic world: blob-polygon
+    islands and coastlines with shallow-water halos, biome shading, individual trees, mountain
+    relief, hills, snow, wetlands, agricultural fields, animated rivers, curved roads and
+    bridges, trade routes, caravans, boats, birds, smoke, weather clouds and ocean waves.
+    Settlements render distinct clusters for tribal camps, villages, towns, cities, capitals,
+    fortified, coastal, industrial, scholarly and religious centers, with architecture tinted
+    by culture and visible growth from housing, walls, temples, markets, workshops, civic keeps,
+    barracks, docks and mills. Animated representative citizens move around settlements.
+    Smooth zoom, pan, focus on double-click, focus/follow camera, tooltips, selection highlights,
+    quality presets, LOD, reduced motion and animated-citizen/weather toggles.
+  - **Deep culture simulation (`CultureSim`):** realm culture identities track language,
+    traditions, customs, architecture, clothing, cuisine, norms, family structure, education,
+    art, music, values and historical identity, evolve over generations and spread through trade,
+    diplomacy, migration, faith, education and conquest. Cultures can be transformed in God Mode.
+  - **Deep religion simulation (`ReligionSim`):** natural emergence with founders, prophets,
+    deities, doctrines, texts, clergy, rituals, festivals, holy sites and influence; spread via
+    trade, migration, diplomacy and conquest; reforms, tolerance, secularism, state religions,
+    theocracies, syncretism, religious conflict, conversion and denominational schisms.
+  - **Society and individuals (`SocietySim`):** twelve society types (tribal, feudal, clan,
+    merchant republic, agricultural, nomadic, industrial, centralized empire, federation,
+    theocratic, democratic, aristocratic), class wealth, social mobility, and representative
+    citizens with names, ages, families, occupations, class, wealth, aspirations, personalities,
+    values, fears, loyalties, beliefs, culture, faith, relationships and personal histories.
+    Rulers, governors and notables gain personas independent of the original worldgen stream.
+  - **Government evolution (`GovernmentSim`):** thirteen governments (six original plus feudal
+    monarchy, merchant republic, clan chiefdom, centralized empire, federation, democratic
+    republic, dictatorship), with successions, elections, coups, revolutions and reforms driven
+    by stability, ruler traits, society and faith. `effects.gd` applies culture, society and
+    faith modifiers, and religious institutions influence laws and politics.
+  - **Complete God Mode:** fourth role `god` with guarded `GodMode` actions and a `GodToolsPanel`
+    modal covering realm creation/destruction, settlement founding, district claims, population
+    and resource editing, terrain and climate reshaping, planting/reforming faiths, transforming
+    cultures, government changes by decree/election/coup/revolution, ruler replacement,
+    inspiration and charisma, technology and law granting/repealing, forced treaties and wars,
+    and triggered golden age, plague, migration wave, revival, rebellion and discovery events.
+    Actions record chronicle entries and validate targets; God Tools button, `G` shortcut and
+    draft state that persists while the modal is rebuilt.
+  - **Living UI:** Religion and Society layers (twelve total) with layer swatches, legend and
+    tooltips; citizen, building and religion inspector panels; Follow buttons; deep Culture,
+    Faith, Society, classes and citizens sections in realm and settlement inspectors; notable
+    persona display; `+ 10 Years`; chronicle Religion/Society filters; rewritten Help; new
+    settings for graphics quality, animated citizens/traffic, clouds/weather and soft population
+    limits; version bumped to 0.10.0.
+  - **Compatibility and safety:** deep fields are serialized and normalized, old saves gain
+    cultures, faiths, societies and citizens on load via `ensure_world`, population limits slow
+    births without removing people, and save round-trips preserve the exact state hash.
+  - **Simulation pacing and stability:** frontier growth (`CivilizationAI._claim_frontier`)
+    absorbs adjacent unoccupied districts slowly once a realm is settled, so long campaigns keep
+    living borders; dawn government selection keeps the six founding-era constitutions so older
+    deterministic worldgen expectations hold while new constitutions emerge in play and God Mode;
+    elections no longer drift realm personality toward one temperament; capstone Great Works use
+    diminishing returns on research points so final projects remain multi-decade efforts.
+  - **State-consistency fixes:** settlement faith mixes follow realm faith changes; God
+    population edits keep citizen rosters at 2–6; former rulers are not duplicated in notables;
+    constitutional change records one event; follow targets clear when their target disappears;
+    settlement layouts and buildings refresh on the painted map when settlements or buildings
+    change; loaded saves re-link a ruler's court entry to the ruler object so mid-campaign
+    continuation stays deterministic.
+  - **Tests:** new `tests/deep_sim_tests.gd` (233 checks) and `tests/ui_god_smoke.gd`; README,
+    User Guide, Roadmap and Changelog updated.
 - **Late-game Great Works with exclusive traditions:** mastering all 37 sciences records a
   mastery milestone event and opens 13 Great Works (`data/works/great_works.json`): four common
   works (Grand Trunk Railway, Agricultural College, Public Health Institute, National Academy of

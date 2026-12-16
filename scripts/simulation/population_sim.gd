@@ -12,6 +12,13 @@ const CLASS_BASE_SHARES: Dictionary = {"farmers": 0.37, "laborers": 0.23, "artis
 
 
 static func simulate_month(world: WorldState) -> void:
+	var total_pop: float = 0.0
+	for ps: SettlementState in world.settlements:
+		total_pop += ps.population
+	var pop_cap: int = int(world.settings.get("population_limit", 0))
+	var growth_factor: float = 1.0
+	if pop_cap > 0 and total_pop > float(pop_cap):
+		growth_factor = clampf(1.0 - (total_pop - float(pop_cap)) / float(pop_cap) * 4.0, 0.03, 1.0)
 	# 1. Needs, class moods, and overall satisfaction.
 	for s: SettlementState in world.settlements:
 		if s.population < 1.0:
@@ -27,7 +34,7 @@ static func simulate_month(world: WorldState) -> void:
 		var civ: CivilizationState = world.civ(s.civ_id)
 		if civ == null or not civ.alive:
 			continue
-		_demography_month(world, civ, s)
+		_demography_month(world, civ, s, growth_factor)
 	# 3. Migration between connected settlements.
 	if world.tick_count % 2 == 0:
 		_migration_step(world)
@@ -128,7 +135,7 @@ static func _update_needs(world: WorldState, civ: CivilizationState, s: Settleme
 	s.unrest = clampf(s.unrest * 0.94 + maxf(0.0, 0.38 - s.satisfaction) * 0.12, 0.0, 1.0)
 
 
-static func _demography_month(world: WorldState, civ: CivilizationState, s: SettlementState) -> void:
+static func _demography_month(world: WorldState, civ: CivilizationState, s: SettlementState, growth_factor: float = 1.0) -> void:
 	var children: float = float(s.cohorts.get("children", s.population * 0.29))
 	var adults: float = float(s.cohorts.get("adults", s.population * 0.61))
 	var elders: float = float(s.cohorts.get("elders", s.population * 0.10))
@@ -151,6 +158,7 @@ static func _demography_month(world: WorldState, civ: CivilizationState, s: Sett
 	if s.epidemic_months > 0:
 		fertility -= 0.25 * s.epidemic_severity
 	fertility = clampf(fertility, 0.22, 1.65)
+	fertility *= maxf(0.05, growth_factor)
 	var births: float = adults * 0.0055 * fertility
 	# Mortality rises with hunger, bad water, epidemic, crowding, and war.
 	var hunger: float = maxf(0.0, 1.0 - food)

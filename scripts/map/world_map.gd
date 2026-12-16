@@ -1,18 +1,23 @@
 class_name WorldMap
 extends Control
-## Hand-drawn hexagonal map with ten thematic layers, pan and zoom, hover
-## tooltips, settlement markers, and selection highlighting.
+## Living, hand-painted world map. Organic coastlines, textured biomes, forests,
+## mountains, flowing rivers, farm fields, roads, bridges, detailed settlements
+## that grow with population, animated citizens, caravans, boats and weather.
+## Twelve thematic layers, smooth pan/zoom, follow camera, hover tooltips and
+## click selection for regions, settlements, buildings and individual citizens.
 
 signal region_clicked(rid: int)
 signal settlement_clicked(sid: int)
+signal citizen_clicked(sid: int, cid: int)
+signal building_clicked(sid: int, bid: String)
 
 const R: float = 16.0
 const SQ3: float = 1.7320508
 const BIOME_COLORS: Dictionary = {
-	"grassland": "#6f8f50", "temperate_forest": "#3e6a45", "taiga": "#47665b",
-	"tundra": "#8b9489", "desert": "#c2a468", "savanna": "#a79a54",
-	"mediterranean": "#8b9a55", "tropical_rainforest": "#2e6e4f",
-	"wetland": "#4e7a74", "mountains": "#7c7f86"
+	"grassland": "#7fa356", "temperate_forest": "#3f7147", "taiga": "#46695c",
+	"tundra": "#98a79e", "desert": "#d8b97a", "savanna": "#b3a154",
+	"mediterranean": "#93a55b", "tropical_rainforest": "#2f7a56",
+	"wetland": "#56877a", "mountains": "#8b8c92"
 }
 const RESOURCE_COLORS: Dictionary = {
 	"stone": "#bcc4cc", "clay": "#c97f58", "iron_ore": "#8297c2",
@@ -21,9 +26,18 @@ const RESOURCE_COLORS: Dictionary = {
 const ANOMALY_COLORS: Dictionary = {
 	"drought": "#f0a03c", "flood": "#4aa3d9", "storm": "#a4b2d4", "wildfire": "#e4572e", "blight": "#b58cd9"
 }
-const OCEAN_DEEP: Color = Color("#0e2131")
-const OCEAN_SHALLOW: Color = Color("#1c4058")
-const LAKE_COLOR: Color = Color("#2a6680")
+const OCEAN_DEEP: Color = Color("#0d2a38")
+const OCEAN_SHALLOW: Color = Color("#226072")
+const LAKE_COLOR: Color = Color("#3a8ea1")
+const SAND_COLOR: Color = Color("#dcc48c")
+const SOCIETY_COLORS: Dictionary = {
+	"tribal": "#c98d5b", "feudal": "#a66b5a", "clan": "#b58a58",
+	"merchant_republic": "#d9b24c", "agricultural": "#8fb45e", "nomadic": "#c7ae6f",
+	"industrial": "#8d96a3", "centralized_empire": "#b98255", "federation": "#6fae9e",
+	"theocratic": "#d8c37e", "democratic": "#76a9d1", "aristocratic": "#9a7ab5",
+	"monarchical": "#b98255"
+}
+const RELIGION_PALETTE: Array[String] = ["#e7ce8a", "#82c4c9", "#d99a8a", "#b7a3df", "#9fd08a", "#e0b46f", "#dba8c4", "#8fb0e0"]
 
 var world: WorldState = null
 var layer: String = "political"
@@ -32,18 +46,41 @@ var interactive: bool = true
 var zoom: float = 1.0
 var fit_zoom: float = 1.0
 var pan: Vector2 = Vector2.ZERO
-var chrome: Rect2 = Rect2(156, 74, 404, 42) # left, top, right, bottom covered by HUD
+var chrome: Rect2 = Rect2(156, 74, 404, 42)
+var quality: String = "high"
+var show_citizens: bool = true
+var show_weather: bool = true
+var reduced_motion: bool = false
 var _pressing: bool = false
 var _press_pos: Vector2 = Vector2.ZERO
 var _last_mouse: Vector2 = Vector2.ZERO
 var _drag_total: float = 0.0
+var _last_click_ms: int = -10000
+var _last_click_pos: Vector2 = Vector2.ZERO
 var _mouse_pos: Vector2 = Vector2.ZERO
 var _mouse_inside: bool = false
 var _hover_region: int = -1
 var _hover_settlement: int = -1
+var _hover_citizen_sid: int = -1
+var _hover_citizen_id: int = -1
+var _hover_building_sid: int = -1
+var _hover_building_id: String = ""
 var _max_pop: float = 1.0
 var _max_prod: float = 1.0
 var _label_ids: Dictionary = {}
+var _time: float = 0.0
+var _redraw_accum: float = 0.0
+var _cam_target_zoom: float = -1.0
+var _cam_target_pan: Vector2 = Vector2.ZERO
+var _cam_easing: bool = false
+var _follow_target: Dictionary = {}
+var _features: Dictionary = {}
+var _settle_feat: Dictionary = {}
+var _water_dirs: Dictionary = {}
+var _road_segments: Array = []
+var _select_pulse: float = 0.0
+var _settle_sig: String = ""
+var _feat_check_accum: float = 0.0
 
 
 func _ready() -> void:
@@ -59,6 +96,16 @@ func _on_resized() -> void:
 		queue_redraw()
 
 
+func apply_settings(settings: Dictionary) -> void:
+	quality = str(settings.get("graphics_quality", "high"))
+	if not quality in ["low", "medium", "high"]:
+		quality = "high"
+	show_citizens = bool(settings.get("show_citizens", true))
+	show_weather = bool(settings.get("show_weather", true))
+	reduced_motion = bool(settings.get("reduced_motion", false))
+	queue_redraw()
+
+
 func set_chrome(visible_hud: bool) -> void:
 	chrome = Rect2(156, 74, 404, 42) if visible_hud else Rect2(0, 0, 0, 0)
 	fit_view()
@@ -69,6 +116,11 @@ func set_world(new_world: WorldState) -> void:
 	world = new_world
 	_hover_region = -1
 	_hover_settlement = -1
+	_hover_citizen_sid = -1
+	_hover_building_sid = -1
+	_cam_easing = false
+	_cam_target_zoom = -1.0
+	_build_features()
 	call_deferred("_deferred_fit")
 
 
@@ -88,7 +140,13 @@ func set_selection(sel: Dictionary) -> void:
 	queue_redraw()
 
 
+func set_follow_target(sel: Dictionary) -> void:
+	_follow_target = sel.duplicate(true) if sel != null else {}
+	queue_redraw()
+
+
 func refresh() -> void:
+	_check_settlement_features()
 	queue_redraw()
 
 
@@ -96,6 +154,14 @@ func _map_base_size() -> Vector2:
 	if world == null:
 		return Vector2.ONE
 	return Vector2((float(world.width) + 0.5) * SQ3 * R, (float(world.height) * 1.5 + 0.7) * R)
+
+
+func _view_center() -> Vector2:
+	var avail_pos: Vector2 = Vector2(chrome.position.x, chrome.position.y)
+	var avail_size: Vector2 = Vector2(size.x - chrome.position.x - chrome.size.x, size.y - chrome.position.y - chrome.size.y)
+	avail_size.x = maxf(avail_size.x, 120.0)
+	avail_size.y = maxf(avail_size.y, 120.0)
+	return avail_pos + avail_size * 0.5
 
 
 func fit_view() -> void:
@@ -109,6 +175,53 @@ func fit_view() -> void:
 	fit_zoom = minf(avail_size.x / base_size.x, avail_size.y / base_size.y) * 0.97
 	zoom = fit_zoom
 	pan = avail_pos + avail_size * 0.5 - base_size * 0.5 * zoom
+	_cam_target_zoom = fit_zoom
+	_cam_target_pan = pan
+	_cam_easing = false
+
+
+func focus_on_region(rid: int) -> void:
+	var r: RegionState = world.region(rid) if world != null else null
+	if r == null:
+		return
+	_focus_world_point(_base_center(r))
+
+
+func focus_on_settlement(sid: int) -> void:
+	var s: SettlementState = world.settlement(sid) if world != null else null
+	if s == null:
+		return
+	var r: RegionState = world.region(s.region_id)
+	if r != null:
+		_focus_world_point(_base_center(r))
+
+
+func _focus_world_point(world_pt: Vector2) -> void:
+	var target_z: float = maxf(zoom, fit_zoom * 2.2)
+	_cam_target_zoom = target_z
+	_cam_target_pan = _view_center() - world_pt * target_z
+	_cam_easing = true
+	if reduced_motion:
+		zoom = _cam_target_zoom
+		pan = _cam_target_pan
+		_cam_easing = false
+		queue_redraw()
+
+
+func focus_on_citizen(sid: int, cid: int) -> void:
+	var s: SettlementState = world.settlement(sid) if world != null else null
+	if s == null:
+		return
+	var r: RegionState = world.region(s.region_id)
+	if r == null:
+		return
+	var rad: float = R * maxf(zoom, fit_zoom * 2.4)
+	var off: Vector2 = Vector2.ZERO
+	for i: int in range(s.citizens.size()):
+		if typeof(s.citizens[i]) == TYPE_DICTIONARY and int((s.citizens[i] as Dictionary).get("id", -1)) == cid:
+			off = _citizen_offset(i, s.citizens[i] as Dictionary, rad) / maxf(zoom, 0.001)
+			break
+	_focus_world_point(_base_center(r) + off)
 
 
 func _base_center(r: RegionState) -> Vector2:
@@ -137,6 +250,180 @@ func _alpha(c: Color, a: float) -> Color:
 	return Color(c.r, c.g, c.b, clampf(a, 0.0, 1.0))
 
 
+func _hash01(a: int, b: int = 0) -> float:
+	var h: int = absi(hash("%d:%d:%d" % [a, b, 7919]))
+	return float(h % 10000) / 10000.0
+
+
+# ----------------------------- FEATURES -----------------------------------
+
+func _build_features() -> void:
+	_features.clear()
+	_settle_feat.clear()
+	_water_dirs.clear()
+	if world == null:
+		return
+	for r: RegionState in world.regions:
+		var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+		rng.seed = hash("wmap:%d:%d:%d" % [world.seed_value, r.x, r.y])
+		var blob: Array = []
+		for i: int in range(11):
+			blob.append(rng.randf_range(0.9, 1.1))
+		var trees: Array = []
+		var kinds: Array = ["broad", "conifer", "palm", "acacia"]
+		var kind_weights: Array = [0.35, 0.35, 0.08, 0.22]
+		match r.biome:
+			"taiga", "tundra", "mountains":
+				kind_weights = [0.05, 0.85, 0.0, 0.1]
+			"tropical_rainforest", "wetland":
+				kind_weights = [0.42, 0.08, 0.5, 0.0]
+			"desert":
+				kind_weights = [0.0, 0.0, 0.75, 0.25]
+			"savanna", "mediterranean":
+				kind_weights = [0.3, 0.15, 0.2, 0.35]
+		for _i: int in range(10):
+			var pick: float = rng.randf()
+			var acc: float = 0.0
+			var kind: String = "broad"
+			for ki: int in range(kinds.size()):
+				acc += float(kind_weights[ki])
+				if pick <= acc:
+					kind = str(kinds[ki])
+					break
+			trees.append({
+				"a": rng.randf_range(0.0, TAU), "d": sqrt(rng.randf()) * 0.7,
+				"s": rng.randf_range(0.68, 1.16), "kind": kind, "tone": rng.randf(),
+				"ph": rng.randf_range(0.0, TAU)
+			})
+		var peaks: Array = []
+		for _i: int in range(3):
+			peaks.append({"a": rng.randf_range(0.0, TAU), "d": rng.randf_range(0.05, 0.5), "h": rng.randf_range(0.55, 0.95), "w": rng.randf_range(0.3, 0.46)})
+		var tufts: Array = []
+		for _i: int in range(7):
+			tufts.append({"a": rng.randf_range(0.0, TAU), "d": sqrt(rng.randf()) * 0.8, "c": rng.randf(), "s": rng.randf_range(0.7, 1.25)})
+		_features[r.id] = {"blob": blob, "trees": trees, "peaks": peaks, "tufts": tufts, "variant": rng.randf()}
+	# Nearest water direction for every land region.
+	for r2: RegionState in world.regions:
+		if not r2.land:
+			continue
+		var best_dir: Vector2 = Vector2.ZERO
+		var best_d: float = 999.0
+		for nid: int in r2.neighbors:
+			var n: RegionState = world.region(nid)
+			if n != null and not n.land and not n.lake:
+				var d: float = _base_center(n).distance_to(_base_center(r2))
+				if d < best_d:
+					best_d = d
+					best_dir = (_base_center(n) - _base_center(r2)).normalized()
+		_water_dirs[r2.id] = best_dir
+	_build_settlement_features()
+
+
+func _settlement_signature() -> String:
+	if world == null:
+		return ""
+	var parts: PackedStringArray = []
+	for s: SettlementState in world.settlements:
+		var bh: int = 0
+		if s.buildings is Dictionary:
+			for bid: Variant in s.buildings:
+				var lvl: int = int(s.buildings[bid])
+				if lvl > 0:
+					bh += (absi(str(bid).hash()) % 1000003 + 1) * lvl
+		parts.append("%d:%d:%d" % [s.id, s.civ_id, bh])
+	return ",".join(parts)
+
+
+func _check_settlement_features(force: bool = false) -> void:
+	if world == null:
+		return
+	var sig: String = _settlement_signature()
+	if force or sig != _settle_sig:
+		_settle_sig = sig
+		_build_settlement_features()
+		queue_redraw()
+
+
+func _build_settlement_features() -> void:
+	_settle_feat.clear()
+	if world == null:
+		return
+	# Settlement layouts (rebuilt when settlements or their buildings change).
+	for s: SettlementState in world.settlements:
+		var srng: RandomNumberGenerator = RandomNumberGenerator.new()
+		srng.seed = hash("wsettle:%d:%d" % [world.seed_value, s.id])
+		var civ: CivilizationState = world.civ(s.civ_id)
+		var houses: Array = []
+		for _i: int in range(26):
+			houses.append({
+				"a": srng.randf_range(0.0, TAU), "d": srng.randf_range(0.24, 0.86),
+				"s": srng.randf_range(0.72, 1.16), "tone": srng.randf(), "floor": srng.randf(),
+				"roof": srng.randf(), "kind": srng.randf()
+			})
+		houses.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["d"]) < float(b["d"]))
+		var structures: Array = []
+		var owned: Array = []
+		if s.buildings is Dictionary:
+			for bid: Variant in s.buildings:
+				if int(s.buildings[bid]) > 0:
+					owned.append([str(bid), int(s.buildings[bid])])
+		owned.sort_custom(func(a: Array, b: Array) -> bool: return int(a[1]) * 10 + str(a[0]).length() > int(b[1]) * 10 + str(b[0]).length())
+		var shown: int = 0
+		for item: Array in owned:
+			if shown >= 11:
+				break
+			var bid2: String = str(item[0])
+			var kind2: String = _building_kind(bid2)
+			if kind2 == "house":
+				continue
+			var ang: float = -PI * 0.5 + float(shown) * 2.399 + srng.randf_range(-0.25, 0.25)
+			structures.append({
+				"bid": bid2, "kind": kind2, "level": int(item[1]),
+				"a": ang, "d": 0.34 + 0.07 * float(shown % 3) + srng.randf_range(0.0, 0.06),
+				"s": srng.randf_range(0.86, 1.16), "tone": srng.randf()
+			})
+			shown += 1
+		var stalls: Array = []
+		for i: int in range(4):
+			stalls.append({"a": float(i) * 1.7 + srng.randf_range(-0.2, 0.2), "d": 0.62, "c": srng.randf()})
+		var fields: Array = []
+		for i: int in range(7):
+			fields.append({"a": float(i) * TAU / 7.0 + srng.randf_range(-0.2, 0.2), "d": srng.randf_range(0.92, 1.28), "w": srng.randf_range(0.2, 0.34), "h": srng.randf_range(0.7, 1.1), "c": srng.randf()})
+		var has_water: bool = false
+		var r_s: RegionState = world.region(s.region_id)
+		if r_s != null:
+			for nid2: int in r_s.neighbors:
+				var nn: RegionState = world.region(nid2)
+				if nn != null and not nn.land and not nn.lake:
+					has_water = true
+					break
+		_settle_feat[s.id] = {"houses": houses, "structures": structures, "stalls": stalls, "fields": fields, "coastal": has_water, "seed": srng.randi()}
+	_settle_sig = _settlement_signature()
+
+
+func _building_kind(bid: String) -> String:
+	var low: String = bid.to_lower()
+	if low.contains("temple") or low.contains("shrine") or low.contains("church") or low.contains("cathedral") or low.contains("monaster") or low.contains("chapel") or low.contains("mosque") or low.contains("altar"):
+		return "temple"
+	if low.contains("market") and low != "market_garden":
+		return "market"
+	if low.contains("council") or low.contains("palace") or low.contains("keep") or low.contains("hall") or low.contains("court") or low.contains("capitol"):
+		return "civic"
+	if low.contains("barrack") or low.contains("fort") or low.contains("garrison") or low.contains("castle") or low.contains("armory") or low.contains("wall"):
+		return "military"
+	if low.contains("dock") or low.contains("harbor") or low.contains("harbour") or low.contains("port") or low.contains("shipyard") or low.contains("fisher"):
+		return "port"
+	if low.contains("workshop") or low.contains("forge") or low.contains("smelter") or low.contains("mill") or low.contains("factory") or low.contains("kiln") or low.contains("foundry") or low.contains("weaver") or low.contains("potter") or low.contains("brew") or low.contains("blacksmith"):
+		return "industry"
+	if low.contains("library") or low.contains("school") or low.contains("university") or low.contains("academy") or low.contains("scriptor") or low.contains("observ"):
+		return "scholar"
+	if low.contains("cropland") or low.contains("pasture") or low.contains("orchard") or low.contains("farm") or low.contains("garden"):
+		return "farm"
+	if low.contains("well") or low.contains("waterwork") or low.contains("aqueduct"):
+		return "well"
+	return "house"
+
+
 # ----------------------------- INPUT --------------------------------------
 
 func _gui_input(event: InputEvent) -> void:
@@ -145,16 +432,25 @@ func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event
 		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
-			_zoom_at(mb.position, 1.12)
+			_zoom_at(mb.position, 1.14)
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
-			_zoom_at(mb.position, 1.0 / 1.12)
+			_zoom_at(mb.position, 1.0 / 1.14)
 		elif mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
+				var now_ms: int = Time.get_ticks_msec()
+				var is_double: bool = mb.double_click or (now_ms - _last_click_ms < 380 and mb.position.distance_to(_last_click_pos) < 10.0)
+				if is_double:
+					_last_click_ms = -10000
+					_pressing = false
+					_focus_at(mb.position)
+					return
+				_last_click_ms = now_ms
+				_last_click_pos = mb.position
 				_pressing = true
 				_press_pos = mb.position
 				_last_mouse = mb.position
 				_drag_total = 0.0
-				_hover_settlement = -1
+				_cam_easing = false
 			else:
 				if _pressing and _drag_total < 6.0:
 					_handle_click(mb.position)
@@ -164,6 +460,7 @@ func _gui_input(event: InputEvent) -> void:
 			_press_pos = mb.position
 			_last_mouse = mb.position
 			_drag_total = 99.0
+			_cam_easing = false
 		elif mb.button_index == MOUSE_BUTTON_MIDDLE and not mb.pressed:
 			_pressing = false
 	elif event is InputEventMouseMotion:
@@ -172,15 +469,39 @@ func _gui_input(event: InputEvent) -> void:
 		_mouse_inside = true
 		if _pressing:
 			pan += mm.relative
+			_cam_target_pan = pan
 			_drag_total += mm.relative.length()
 			queue_redraw()
 		else:
-			var sid: int = _settlement_at(mm.position)
-			var rid: int = -1 if sid >= 0 else _region_at(mm.position)
-			if sid != _hover_settlement or rid != _hover_region:
-				_hover_settlement = sid
-				_hover_region = rid
-			queue_redraw()
+			_update_hover(mm.position)
+
+
+func _update_hover(pos: Vector2) -> void:
+	var cs: int = _citizen_at(pos)
+	var csid: int = -1
+	var cid: int = -1
+	if cs >= 0:
+		cid = cs
+		for s: SettlementState in world.settlements:
+			for c: Variant in s.citizens:
+				if typeof(c) == TYPE_DICTIONARY and int((c as Dictionary).get("id", -1)) == cid:
+					csid = s.id
+					break
+			if csid >= 0:
+				break
+	var bld: Array = _building_at(pos)
+	var bsid: int = int(bld[0]) if not bld.is_empty() else -1
+	var bid: String = str(bld[1]) if not bld.is_empty() else ""
+	var sid: int = _settlement_at(pos) if (csid < 0 and bsid < 0) else (bsid if bsid >= 0 else csid)
+	var rid: int = -1 if sid >= 0 else _region_at(pos)
+	if sid != _hover_settlement or rid != _hover_region or csid != _hover_citizen_sid or cid != _hover_citizen_id or bsid != _hover_building_sid or bid != _hover_building_id:
+		_hover_settlement = sid
+		_hover_region = rid
+		_hover_citizen_sid = csid
+		_hover_citizen_id = cid
+		_hover_building_sid = bsid
+		_hover_building_id = bid
+		queue_redraw()
 
 
 func _on_mouse_exited() -> void:
@@ -188,24 +509,66 @@ func _on_mouse_exited() -> void:
 	if not _pressing:
 		_hover_region = -1
 		_hover_settlement = -1
+		_hover_citizen_sid = -1
+		_hover_citizen_id = -1
+		_hover_building_sid = -1
+		_hover_building_id = ""
 		queue_redraw()
 
 
 func _zoom_at(pos: Vector2, factor: float) -> void:
-	var old_zoom: float = zoom
+	var base_zoom: float = _cam_target_zoom if _cam_easing and _cam_target_zoom > 0.0 else zoom
+	var base_pan: Vector2 = _cam_target_pan if _cam_easing else pan
 	var min_zoom: float = fit_zoom * 0.72
-	var max_zoom: float = fit_zoom * 5.0
-	var new_zoom: float = clampf(zoom * factor, min_zoom, max_zoom)
-	if absf(new_zoom - old_zoom) < 0.0001:
+	var max_zoom: float = fit_zoom * 6.0
+	var new_zoom: float = clampf(base_zoom * factor, min_zoom, max_zoom)
+	if absf(new_zoom - base_zoom) < 0.0001:
 		return
-	# Keep the world point under the cursor fixed while zooming.
-	var world_pt: Vector2 = (pos - pan) / old_zoom
-	zoom = new_zoom
-	pan = pos - world_pt * zoom
-	queue_redraw()
+	var world_pt: Vector2 = (pos - base_pan) / base_zoom
+	_cam_target_zoom = new_zoom
+	_cam_target_pan = pos - world_pt * new_zoom
+	_cam_easing = true
+	_follow_target = {}
+	if reduced_motion:
+		zoom = _cam_target_zoom
+		pan = _cam_target_pan
+		_cam_easing = false
+		queue_redraw()
+
+
+func _focus_at(pos: Vector2) -> void:
+	var cid: int = _citizen_at(pos)
+	if cid >= 0:
+		for s: SettlementState in world.settlements:
+			for c: Variant in s.citizens:
+				if typeof(c) == TYPE_DICTIONARY and int((c as Dictionary).get("id", -1)) == cid:
+					focus_on_citizen(s.id, cid)
+					return
+	var bld: Array = _building_at(pos)
+	if not bld.is_empty():
+		focus_on_settlement(int(bld[0]))
+		return
+	var sid: int = _settlement_at(pos)
+	if sid >= 0:
+		focus_on_settlement(sid)
+		return
+	var rid: int = _region_at(pos)
+	if rid >= 0:
+		focus_on_region(rid)
 
 
 func _handle_click(pos: Vector2) -> void:
+	var cid: int = _citizen_at(pos)
+	if cid >= 0:
+		for s: SettlementState in world.settlements:
+			for c: Variant in s.citizens:
+				if typeof(c) == TYPE_DICTIONARY and int((c as Dictionary).get("id", -1)) == cid:
+					citizen_clicked.emit(s.id, cid)
+					return
+	var bld: Array = _building_at(pos)
+	if not bld.is_empty():
+		building_clicked.emit(int(bld[0]), str(bld[1]))
+		return
 	var sid: int = _settlement_at(pos)
 	if sid >= 0:
 		settlement_clicked.emit(sid)
@@ -215,17 +578,90 @@ func _handle_click(pos: Vector2) -> void:
 		region_clicked.emit(rid)
 
 
-func _settlement_at(pos: Vector2) -> int:
-	if world == null:
+func _detail_zoom() -> bool:
+	return zoom >= fit_zoom * 1.12 and quality != "low"
+
+
+func _citizens_visible(rad: float) -> bool:
+	return interactive and show_citizens and quality != "low" and rad >= 6.5 and zoom >= fit_zoom * 0.92
+
+
+func _citizen_offset(idx: int, c: Dictionary, rad: float) -> Vector2:
+	var look: float = float(c.get("look", idx * 37 + 11))
+	var dir: float = 1.0 if idx % 2 == 0 else -1.0
+	var ang: float = look * 1.7 + _time * (0.24 + 0.045 * fmod(look, 5.0)) * dir
+	var orbit: float = 0.38 + 0.11 * fmod(look, 4.0)
+	var bob: float = sin(_time * 3.1 + look) * 0.04
+	return Vector2(cos(ang) * orbit, sin(ang) * 0.56 * orbit + bob)
+
+
+func _citizen_screen_pos(s: SettlementState, c: Dictionary, idx: int, c_screen: Vector2, rad: float) -> Vector2:
+	var sr: float = _settle_radius(s, rad)
+	return c_screen + Vector2(0, rad * 0.08) + _citizen_offset(idx, c, sr)
+
+
+func _citizen_at(pos: Vector2) -> int:
+	if world == null or not _citizens_visible(R * zoom):
 		return -1
 	var best: int = -1
-	var best_d: float = maxf(13.0, R * zoom * 0.85)
+	var best_d: float = 10.0
 	for s: SettlementState in world.settlements:
 		var r: RegionState = world.region(s.region_id)
 		if r == null:
 			continue
-		var d: float = pos.distance_to(_screen_center(r))
-		if d < best_d:
+		var c_screen: Vector2 = _screen_center(r)
+		if c_screen.distance_to(pos) > R * zoom * 1.6:
+			continue
+		var rad: float = R * zoom
+		for i: int in range(s.citizens.size()):
+			if typeof(s.citizens[i]) != TYPE_DICTIONARY:
+				continue
+			var c: Dictionary = s.citizens[i]
+			var cp: Vector2 = _citizen_screen_pos(s, c, i, c_screen, rad)
+			var d: float = cp.distance_to(pos)
+			if d < best_d:
+				best_d = d
+				best = int(c.get("id", -1))
+	return best
+
+
+func _building_at(pos: Vector2) -> Array:
+	if world == null or not _detail_zoom():
+		return []
+	var rad: float = R * zoom
+	for s: SettlementState in world.settlements:
+		var feat: Dictionary = _settle_feat.get(s.id, {})
+		if feat.is_empty():
+			continue
+		var r: RegionState = world.region(s.region_id)
+		if r == null:
+			continue
+		var cs: Vector2 = _screen_center(r)
+		if cs.distance_to(pos) > rad * 1.9:
+			continue
+		var sr: float = _settle_radius(s, rad)
+		for st_v: Variant in feat.get("structures", []):
+			var st: Dictionary = st_v
+			var p: Vector2 = cs + _polar(float(st["a"]), float(st["d"]) * sr * 0.92)
+			if p.distance_to(pos) < maxf(11.0, sr * 0.34):
+				return [s.id, str(st["bid"])]
+	return []
+
+
+func _settlement_at(pos: Vector2) -> int:
+	if world == null:
+		return -1
+	var best: int = -1
+	var best_d: float = 1e9
+	var rad: float = R * zoom
+	for s: SettlementState in world.settlements:
+		var r: RegionState = world.region(s.region_id)
+		if r == null:
+			continue
+		var c: Vector2 = _screen_center(r)
+		var sr: float = maxf(13.0, _settle_radius(s, rad) * 1.15)
+		var d: float = pos.distance_to(c)
+		if d < sr and d < best_d:
 			best_d = d
 			best = s.id
 	return best
@@ -260,34 +696,111 @@ func _region_at(pos: Vector2) -> int:
 	return best
 
 
+func _process(delta: float) -> void:
+	if world == null:
+		return
+	_feat_check_accum += delta
+	if _feat_check_accum >= 0.75:
+		_feat_check_accum = 0.0
+		_check_settlement_features()
+	if not reduced_motion:
+		_time += delta
+		_select_pulse = 0.5 + 0.5 * sin(_time * 3.0)
+		# Follow camera or focus easing.
+		if not _follow_target.is_empty():
+			var wp: Vector2 = _follow_world_point()
+			if _follow_target.has("type"):
+				var desired: Vector2 = _view_center() - wp * zoom
+				pan = pan.lerp(desired, clampf(delta * 5.0, 0.0, 1.0))
+				_cam_target_pan = pan
+				_cam_target_zoom = zoom
+				_cam_easing = false
+		elif _cam_easing:
+			zoom = lerpf(zoom, _cam_target_zoom, clampf(delta * 10.0, 0.0, 1.0))
+			pan = pan.lerp(_cam_target_pan, clampf(delta * 10.0, 0.0, 1.0))
+			if absf(zoom - _cam_target_zoom) < 0.001 and pan.distance_to(_cam_target_pan) < 0.6:
+				zoom = _cam_target_zoom
+				pan = _cam_target_pan
+				_cam_easing = false
+		_redraw_accum += delta
+		var interval: float = 0.05 if quality == "high" else (0.08 if quality == "medium" else 0.14)
+		if _redraw_accum >= interval:
+			_redraw_accum = 0.0
+			queue_redraw()
+
+
+func _follow_world_point() -> Vector2:
+	if world == null:
+		return Vector2.ZERO
+	var t: String = str(_follow_target.get("type", ""))
+	var id: int = int(_follow_target.get("id", -1))
+	if t == "settlement":
+		var s: SettlementState = world.settlement(id)
+		if s != null:
+			var r: RegionState = world.region(s.region_id)
+			if r != null:
+				return _base_center(r)
+	elif t == "citizen":
+		var s2: SettlementState = world.settlement(int(_follow_target.get("sid", -1)))
+		if s2 != null:
+			var r2: RegionState = world.region(s2.region_id)
+			if r2 != null:
+				return _base_center(r2)
+	elif t == "civ":
+		var c: CivilizationState = world.civ(id)
+		if c != null and c.alive:
+			var cap: SettlementState = world.settlement(c.capital_id)
+			if cap != null:
+				var r3: RegionState = world.region(cap.region_id)
+				if r3 != null:
+					return _base_center(r3)
+	elif t == "notable":
+		var c2: CivilizationState = world.civ(int(_follow_target.get("civ_id", -1)))
+		if c2 != null and c2.alive:
+			var r4: RegionState = null
+			for s3: SettlementState in world.settlements:
+				if s3.governor != null and s3.governor.id == id:
+					r4 = world.region(s3.region_id)
+					break
+			if r4 == null:
+				var cap2: SettlementState = world.settlement(c2.capital_id)
+				if cap2 != null:
+					r4 = world.region(cap2.region_id)
+			if r4 != null:
+				return _base_center(r4)
+	return (_view_center() - pan) / maxf(zoom, 0.001)
+
+
 # ----------------------------- DRAWING ------------------------------------
 
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), UITheme.bg_deep())
 	if world == null:
+		draw_rect(Rect2(Vector2.ZERO, size), UITheme.bg_deep())
 		return
-	var rad: float = R * zoom
 	_prepare_stats()
-	# Soft drop shadow under the whole board.
-	var base_size: Vector2 = _map_base_size() * zoom
-	draw_rect(Rect2(pan + Vector2(10, 12), base_size), Color(0, 0, 0, 0.25))
-	# 1. Hex fills.
-	for r: RegionState in world.regions:
-		var c: Vector2 = _screen_center(r)
-		if c.x < -rad * 2.0 or c.y < -rad * 2.0 or c.x > size.x + rad * 2.0 or c.y > size.y + rad * 2.0:
-			continue
-		draw_colored_polygon(_hex_points(c, rad + 0.4), _fill_color(r))
-	# 2. Layer-specific marks below settlements.
+	var rad: float = R * zoom
+	var view: Rect2 = Rect2(Vector2(-rad * 3.0, -rad * 3.0), size + Vector2(rad * 6.0, rad * 6.0))
+	_draw_ocean(view, rad)
+	_road_segments.clear()
+	_draw_land(view, rad)
 	_draw_layer_marks(rad)
-	# 3. Coast and border outlines.
+	_draw_rivers(rad, 0.92 if not _is_data_layer() else 0.62)
+	_draw_roads(rad)
+	_draw_bridges(rad)
+	if layer == "trade" or layer == "economy":
+		_draw_trade_routes(rad)
 	_draw_outlines(rad)
-	# 4. Selection and hover outlines.
 	_draw_selection(rad)
-	# 5. Settlement markers and labels.
 	_draw_settlements(rad)
-	# 6. Hover tooltip.
-	if _mouse_inside and not _pressing and (_hover_region >= 0 or _hover_settlement >= 0):
+	if not _is_data_layer() and quality != "low":
+		_draw_traffic(rad)
+	_draw_atmosphere(rad)
+	if _mouse_inside and not _pressing and (_hover_region >= 0 or _hover_settlement >= 0 or _hover_citizen_id >= 0 or _hover_building_sid >= 0):
 		_draw_tooltip()
+
+
+func _is_data_layer() -> bool:
+	return layer in ["population", "resources", "economy", "infrastructure", "trade", "environment", "climate"]
 
 
 func _prepare_stats() -> void:
@@ -300,23 +813,23 @@ func _prepare_stats() -> void:
 		_max_prod = maxf(_max_prod, s.production_value)
 		ranked.append([s.population, s.id])
 	ranked.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) > float(b[0]))
-	var keep_n: int = 18
+	var keep_n: int = 18 if quality != "low" else 11
 	for i: int in range(mini(keep_n, ranked.size())):
 		_label_ids[int(ranked[i][1])] = true
 
 
 func _biome_col(r: RegionState) -> Color:
 	if not r.land:
+		if r.lake:
+			return LAKE_COLOR.lightened(0.06) if UITheme.high_contrast else LAKE_COLOR
 		var depth: float = clampf(1.0 - r.elevation * 2.4, 0.0, 1.0)
 		var oc: Color = OCEAN_SHALLOW.lerp(OCEAN_DEEP, depth)
 		return oc.lightened(0.12) if UITheme.high_contrast else oc
-	if r.lake:
-		return LAKE_COLOR.lightened(0.08) if UITheme.high_contrast else LAKE_COLOR
 	var col: Color = Color(str(BIOME_COLORS.get(r.biome, "#667a5a")))
-	# Forest cover and relief add texture.
-	col = col.lerp(Color("#285936"), clampf(r.forest * 0.42, 0.0, 0.42))
+	col = col.lerp(Color("#2f6e47"), clampf(r.forest * 0.32, 0.0, 0.32))
 	if r.biome == "mountains" or r.elevation > 0.66:
-		col = col.lightened(clampf((r.elevation - 0.66) * 0.8, 0.0, 0.22))
+		col = col.lerp(Color("#b9b3a6"), clampf((r.elevation - 0.58) * 1.1, 0.0, 0.42))
+	col = col.lightened(clampf((r.elevation - 0.42) * 0.22, 0.0, 0.10))
 	if UITheme.high_contrast:
 		col = col.lightened(0.12)
 	return col
@@ -349,12 +862,12 @@ func _fill_color(r: RegionState) -> Color:
 			return col.lightened(0.1) if UITheme.high_contrast else col
 		"political":
 			if water:
-				return _biome_col(r).lerp(Color("#0d1a26"), 0.35)
+				return _biome_col(r).lerp(Color("#0d1a26"), 0.18)
 			if r.owner >= 0:
 				var civ: CivilizationState = world.civ(r.owner)
-				var col: Color = UITheme.civ_color(civ)
-				return col.lerp(_biome_col(r), 0.24).darkened(0.06)
-			return _biome_col(r).lerp(Color("#2e3c49"), 0.62).darkened(0.12)
+				var col2: Color = UITheme.civ_color(civ)
+				return _biome_col(r).lerp(col2, 0.46).darkened(0.02)
+			return _biome_col(r).lerp(Color("#3a4a53"), 0.38).darkened(0.08)
 		"population":
 			if water:
 				return _biome_col(r).lerp(Color("#0c1620"), 0.5)
@@ -365,7 +878,6 @@ func _fill_color(r: RegionState) -> Color:
 					pop = s.population
 			if pop <= 0.0:
 				return Color("#17242e").lerp(_biome_col(r), 0.12)
-			# Spread settlement population across owned neighboring districts a little.
 			var heat: float = pow(clampf(pop / _max_pop, 0.0, 1.0), 0.55)
 			return _heat(heat, Color("#1b3a55"), Color("#c7b14b"), Color("#ef6a45"))
 		"resources":
@@ -396,19 +908,35 @@ func _fill_color(r: RegionState) -> Color:
 			return Color("#111a23")
 		"trade":
 			if water:
-				return _biome_col(r).lerp(Color("#091420"), 0.55)
+				return _biome_col(r).lerp(Color("#091420"), 0.45)
 			if r.owner >= 0:
 				var civ3: CivilizationState = world.civ(r.owner)
-				return _biome_col(r).lerp(Color("#0f1a25"), 0.55).lerp(UITheme.civ_color(civ3), 0.16)
-			return _biome_col(r).lerp(Color("#0d1620"), 0.68)
+				return _biome_col(r).lerp(Color("#0f1a25"), 0.45).lerp(UITheme.civ_color(civ3), 0.20)
+			return _biome_col(r).lerp(Color("#0d1620"), 0.58)
 		"culture":
 			if water:
-				return _biome_col(r).lerp(Color("#0b141d"), 0.55)
+				return _biome_col(r).lerp(Color("#0b141d"), 0.30)
 			if r.owner >= 0:
 				var civ4: CivilizationState = world.civ(r.owner)
 				if civ4 != null:
-					return UITheme.culture_color(civ4.culture_id, civ4.id).lerp(_biome_col(r), 0.22).darkened(0.05)
-			return _biome_col(r).lerp(Color("#2c3945"), 0.6).darkened(0.15)
+					return _biome_col(r).lerp(UITheme.culture_color(civ4.culture_id, civ4.id), 0.58).darkened(0.02)
+			return _biome_col(r).lerp(Color("#2c3945"), 0.5).darkened(0.1)
+		"religion":
+			if water:
+				return _biome_col(r).lerp(Color("#0b141d"), 0.30)
+			if r.owner >= 0:
+				var civ5: CivilizationState = world.civ(r.owner)
+				if civ5 != null:
+					return _biome_col(r).lerp(_religion_color(civ5), 0.58).darkened(0.02)
+			return _biome_col(r).lerp(Color("#39424a"), 0.5).darkened(0.1)
+		"society":
+			if water:
+				return _biome_col(r).lerp(Color("#0b141d"), 0.30)
+			if r.owner >= 0:
+				var civ6: CivilizationState = world.civ(r.owner)
+				if civ6 != null:
+					return _biome_col(r).lerp(Color(str(SOCIETY_COLORS.get(civ6.society_type, "#b98255"))), 0.58).darkened(0.02)
+			return _biome_col(r).lerp(Color("#39424a"), 0.5).darkened(0.1)
 		"environment":
 			if water:
 				var wcol: Color = _biome_col(r)
@@ -419,33 +947,365 @@ func _fill_color(r: RegionState) -> Color:
 			soil = soil.lerp(Color("#1f5a38"), clampf(r.forest, 0.0, 1.0) * 0.5)
 			soil = soil.lerp(Color("#7a5f8f"), clampf(r.pollution * 1.8, 0.0, 0.65))
 			return soil
-	# Fallback
 	return _biome_col(r)
 
 
+func _religion_color(civ: CivilizationState) -> Color:
+	var rel: Dictionary = ReligionSim.religion_by_id(world, civ.religion_id)
+	if not rel.is_empty():
+		var col_v: Variant = rel.get("color", "")
+		if typeof(col_v) == TYPE_STRING and str(col_v) != "":
+			var cc: Color = Color(str(col_v))
+			if cc.a > 0.1:
+				return cc
+	var key: String = str(civ.religion_id)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = hash("faith:" + key)
+	var idx: int = rng.randi_range(0, RELIGION_PALETTE.size() - 1)
+	return Color(RELIGION_PALETTE[idx])
+
+
+func _polar(angle: float, radius: float) -> Vector2:
+	return Vector2(cos(angle), sin(angle) * 0.66) * radius
+
+
+func _blob_points(rid: int, c: Vector2, rad: float) -> PackedVector2Array:
+	var feat: Dictionary = _features.get(rid, {})
+	var pts: PackedVector2Array = PackedVector2Array()
+	if feat.is_empty():
+		return _hex_points(c, rad)
+	var blob: Array = feat.get("blob", [])
+	var n: int = 10
+	for i: int in range(n):
+		var ang: float = -PI * 0.5 + TAU * float(i) / float(n)
+		var f: float = float(blob[i % blob.size()]) if not blob.is_empty() else 1.0
+		pts.append(c + Vector2(cos(ang), sin(ang)) * rad * f)
+	return pts
+
+
+func _blob_loop(rid: int, c: Vector2, rad: float) -> PackedVector2Array:
+	var pts: PackedVector2Array = _blob_points(rid, c, rad)
+	if not pts.is_empty():
+		pts.append(pts[0])
+	return pts
+
+
+func _has_water_neighbor(r: RegionState) -> bool:
+	for nid: int in r.neighbors:
+		var n: RegionState = world.region(nid)
+		if n != null and not n.land and not n.lake:
+			return true
+	return false
+
+
+func _draw_ocean(view: Rect2, rad: float) -> void:
+	# Deep sea gradient backdrop.
+	draw_rect(view, Color("#0c2532"))
+	var bands: int = 10
+	for i: int in range(bands):
+		var t: float = float(i) / float(bands - 1)
+		var col: Color = Color("#0c2532").lerp(Color("#123b4a"), t * 0.6)
+		var y0: float = view.position.y + view.size.y * float(i) / float(bands)
+		draw_rect(Rect2(Vector2(view.position.x, y0), Vector2(view.size.x, view.size.y / float(bands) + 1.0)), col)
+	# Animated wave strokes.
+	if not reduced_motion and quality != "low":
+		var wave_n: int = 34 if quality == "high" else 18
+		for i: int in range(wave_n):
+			var wx: float = fmod(float(i) * 197.3 + _time * (6.0 + float(i % 5) * 2.0), size.x + 180.0) - 90.0
+			var wy: float = fmod(float(i) * 113.7 + sin(_time * 0.4 + float(i)) * 14.0, size.y + 60.0) - 30.0
+			var len_w: float = 14.0 + float(i % 4) * 6.0
+			draw_arc(Vector2(wx, wy), len_w, PI * 1.12, PI * 1.88, 8, Color(0.65, 0.9, 0.95, 0.13), 1.4, true)
+	# Shallow water halos around land.
+	for r: RegionState in world.regions:
+		if not r.land:
+			continue
+		var c: Vector2 = _screen_center(r)
+		if c.x < -rad * 2.5 or c.y < -rad * 2.5 or c.x > size.x + rad * 2.5 or c.y > size.y + rad * 2.5:
+			continue
+		var shallow: Color = Color("#3d8c96")
+		if layer == "political" or layer == "culture" or layer == "religion" or layer == "society":
+			shallow = Color("#2e7b8a")
+		draw_colored_polygon(_blob_points(r.id, c + Vector2(rad * 0.06, rad * 0.1), rad * 1.56), _alpha(shallow, 0.22 if quality != "low" else 0.16))
+		draw_colored_polygon(_blob_points(r.id, c, rad * 1.32), _alpha(Color("#57a3a5"), 0.16))
+	# Lakes and water-region layer tint.
+	if _is_data_layer():
+		for r2: RegionState in world.regions:
+			if r2.land:
+				continue
+			if r2.lake:
+				var cl: Vector2 = _screen_center(r2)
+				if cl.x < -rad * 2.0 or cl.y < -rad * 2.0 or cl.x > size.x + rad * 2.0 or cl.y > size.y + rad * 2.0:
+					continue
+				draw_colored_polygon(_blob_points(r2.id, cl, rad * 1.08), _alpha(_fill_color(r2), 0.72))
+	for r3: RegionState in world.regions:
+		if r3.land or not r3.lake:
+			continue
+		var cl2: Vector2 = _screen_center(r3)
+		if cl2.x < -rad * 2.0 or cl2.y < -rad * 2.0 or cl2.x > size.x + rad * 2.0 or cl2.y > size.y + rad * 2.0:
+			continue
+		if not _is_data_layer():
+			draw_colored_polygon(_blob_points(r3.id, cl2, rad * 1.2), _alpha(SAND_COLOR, 0.5))
+			draw_colored_polygon(_blob_points(r3.id, cl2, rad * 1.06), LAKE_COLOR)
+			draw_arc(cl2, rad * 0.72, 0.0, TAU, 14, Color(0.75, 0.93, 0.95, 0.22), 1.6, true)
+			if quality == "high":
+				draw_arc(cl2 + Vector2(rad * 0.15, rad * 0.1), rad * 0.42, 0.2, 2.4, 9, Color(1, 1, 1, 0.16), 1.3, true)
+
+
+func _draw_land(view: Rect2, rad: float) -> void:
+	var art: bool = not _is_data_layer()
+	var detail: int = 2 if quality == "high" else (1 if quality == "medium" else 0)
+	var rad_cull: float = rad * 1.7
+	# Pass 1: landmass underlay and base blobs.
+	for r: RegionState in world.regions:
+		if not r.land:
+			continue
+		var c: Vector2 = _screen_center(r)
+		if c.x < -rad_cull or c.y < -rad_cull or c.x > size.x + rad_cull or c.y > size.y + rad_cull:
+			continue
+		var coastal: bool = _has_water_neighbor(r)
+		if art:
+			# Warm sand rim and subtle ink shadow under the landmass.
+			draw_colored_polygon(_blob_points(r.id, c + Vector2(rad * 0.05, rad * 0.12), rad * 1.18), _alpha(Color(0.02, 0.10, 0.14), 0.28))
+			draw_colored_polygon(_blob_points(r.id, c, rad * (1.16 if coastal else 1.08)), SAND_COLOR if coastal else _fill_color(r).darkened(0.08))
+			draw_colored_polygon(_blob_points(r.id, c, rad * (1.02 if coastal else 1.07)), _fill_color(r))
+		else:
+			draw_colored_polygon(_blob_points(r.id, c, rad * 1.05), _fill_color(r))
+		# Soft sunlit highlight and cool shade for volume.
+		if detail > 0:
+			var varn: float = float(_features.get(r.id, {}).get("variant", 0.5))
+			draw_colored_polygon(_blob_points(r.id, c + Vector2(-rad * 0.14, -rad * 0.16), rad * 0.68), _alpha(Color(1.0, 0.98, 0.82), 0.055 + varn * 0.035))
+			draw_colored_polygon(_blob_points(r.id, c + Vector2(rad * 0.16, rad * 0.2), rad * 0.72), _alpha(Color(0.02, 0.08, 0.12), 0.08))
+	# Pass 2: terrain details.
+	for r2: RegionState in world.regions:
+		if not r2.land:
+			continue
+		var c2: Vector2 = _screen_center(r2)
+		if c2.x < -rad_cull or c2.y < -rad_cull or c2.x > size.x + rad_cull or c2.y > size.y + rad_cull:
+			continue
+		if art:
+			_draw_region_terrain(r2, c2, rad, detail)
+		else:
+			# Light texture on data layers keeps land readable without hiding data.
+			if detail > 0 and r2.forest > 0.35:
+				var fcol: Color = Color("#1f5237")
+				draw_colored_polygon(_blob_points(r2.id, c2 + Vector2(rad * 0.04, rad * 0.08), rad * 0.55), _alpha(fcol, 0.10 + r2.forest * 0.10))
+	# Settlements' farm fields sit under buildings.
+	if art and detail > 0:
+		for s: SettlementState in world.settlements:
+			var rs: RegionState = world.region(s.region_id)
+			if rs == null:
+				continue
+			var cs: Vector2 = _screen_center(rs)
+			if cs.x < -rad_cull or cs.y < -rad_cull or cs.x > size.x + rad_cull or cs.y > size.y + rad_cull:
+				continue
+			_draw_fields(s, cs, rad, detail)
+
+
+func _draw_region_terrain(r: RegionState, c: Vector2, rad: float, detail: int) -> void:
+	var feat: Dictionary = _features.get(r.id, {})
+	if feat.is_empty() or rad < 3.0:
+		return
+	var tufts: Array = feat.get("tufts", [])
+	var base_col: Color = _fill_color(r)
+	var dry: bool = r.biome in ["desert", "savanna", "mediterranean"]
+	# Grass tufts, flowers, sand ripples or snow specks.
+	if detail > 0 and rad >= 5.0:
+		var tuft_count: int = clampi(int(r.forest * 2.0) + (3 if detail == 2 else 1), 1, 6)
+		for i: int in range(mini(tuft_count, tufts.size())):
+			var t: Dictionary = tufts[i]
+			var p: Vector2 = c + _polar(float(t["a"]), float(t["d"]) * rad * 0.92)
+			var sz: float = (1.7 + float(t["s"]) * 1.6) * clampf(rad / 20.0, 0.55, 1.5)
+			if r.biome == "desert":
+				draw_arc(p, sz * 3.2, PI * 0.08, PI * 0.92, 8, _alpha(Color("#b8965c"), 0.42), maxf(1.0, sz * 0.5), true)
+			elif r.biome == "tundra":
+				draw_circle(p, sz * 1.3, _alpha(Color("#e6efec"), 0.3))
+			elif r.biome == "wetland":
+				draw_line(p, p + Vector2(0, -sz * 3.4), _alpha(Color("#4a7d58"), 0.65), maxf(1.0, sz * 0.35), true)
+				draw_circle(p + Vector2(0, -sz * 3.4), sz * 0.45, _alpha(Color("#7b5a3c"), 0.75))
+			else:
+				var gcol: Color = Color("#5d8a3f") if not dry else Color("#c7ae5f")
+				if base_col.v > 0.32:
+					gcol = gcol.lightened(0.08)
+				draw_line(p, p + Vector2(-sz * 0.9, -sz * 2.1), _alpha(gcol, 0.65), maxf(1.0, sz * 0.42), true)
+				draw_line(p + Vector2(sz * 0.4, 0), p + Vector2(sz * 0.9, -sz * 2.4), _alpha(gcol.lightened(0.1), 0.65), maxf(1.0, sz * 0.42), true)
+				draw_line(p + Vector2(sz * 0.9, 0), p + Vector2(sz * 1.5, -sz * 1.7), _alpha(gcol, 0.6), maxf(1.0, sz * 0.38), true)
+				if detail == 2 and float(t["c"]) > 0.72 and not dry:
+					draw_circle(p + Vector2(sz * 1.2, -sz * 2.7), maxf(0.9, sz * 0.42), _alpha(Color("#f2df8e"), 0.8))
+	# Hills for mid elevation.
+	if detail > 0 and rad >= 8.0 and r.biome != "mountains" and r.elevation > 0.52 and r.elevation <= 0.72:
+		var hp: Vector2 = c + Vector2(-rad * 0.1, rad * 0.05)
+		draw_arc(hp, rad * 0.34, PI * 1.08, PI * 1.92, 10, _alpha(base_col.darkened(0.25), 0.55), maxf(1.2, rad * 0.07), true)
+		draw_arc(hp + Vector2(rad * 0.13, -rad * 0.02), rad * 0.22, PI * 1.1, PI * 1.9, 8, _alpha(base_col.lightened(0.25), 0.5), maxf(1.0, rad * 0.055), true)
+	# Forests: individual trees in several species.
+	if r.forest > 0.1 and detail > 0:
+		var max_trees: int = 10 if detail == 2 else 5
+		var tree_n: int = clampi(int(round(r.forest * float(max_trees))), 1, max_trees)
+		var trees: Array = feat.get("trees", [])
+		if rad >= 5.0:
+			for i2: int in range(mini(tree_n, trees.size())):
+				var tr: Dictionary = trees[i2]
+				var tp: Vector2 = c + _polar(float(tr["a"]), float(tr["d"]) * rad * 0.9 + rad * 0.04)
+				var tsize: float = clampf(rad * 0.20, 2.6, 10.5) * float(tr["s"])
+				_draw_tree(tp, tsize, str(tr["kind"]), float(tr["tone"]), r, float(tr["ph"]))
+		else:
+			# Distant canopy blobs.
+			for i3: int in range(mini(tree_n, 4)):
+				var tr2: Dictionary = trees[i3] if i3 < trees.size() else {}
+				var tp2: Vector2 = c + _polar(float(tr2.get("a", float(i3))) * 0.5, rad * 0.35 * float(i3 % 2) + rad * 0.1)
+				draw_circle(tp2, rad * 0.34, _alpha(Color("#285f43"), 0.6))
+				draw_circle(tp2 + Vector2(-rad * 0.08, -rad * 0.1), rad * 0.2, _alpha(Color("#4f8a56"), 0.5))
+	# Mountain peaks.
+	if r.biome == "mountains" or r.elevation > 0.68:
+		var peaks: Array = feat.get("peaks", [])
+		var count: int = 3 if r.biome == "mountains" else 2
+		if detail == 1:
+			count = 2
+		for i4: int in range(mini(count, peaks.size())):
+			var pk: Dictionary = peaks[i4]
+			var pp: Vector2 = c + _polar(float(pk["a"]), float(pk["d"]) * rad * 0.72)
+			var hgt: float = rad * (0.62 + float(pk["h"]) * 0.55)
+			var wid: float = rad * float(pk["w"]) * 0.9
+			_draw_peak(pp, wid, hgt, r, i4)
+	# Reeds / pools in wetlands.
+	if r.biome == "wetland" and detail == 2 and rad >= 8.0:
+		var wp: Vector2 = c + Vector2(rad * 0.22, rad * 0.14)
+		draw_colored_polygon(_hex_points(wp, rad * 0.2), _alpha(Color("#3d8894"), 0.52))
+		draw_arc(wp, rad * 0.16, 0.4, 2.6, 8, _alpha(Color("#bfe3dc"), 0.32), 1.2, true)
+
+
+func _draw_tree(p: Vector2, s: float, kind: String, tone: float, r: RegionState, phase: float) -> void:
+	var snow: bool = r.biome in ["taiga", "tundra"] or r.temperature < 0.0
+	var sway: float = 0.0
+	if not reduced_motion:
+		sway = sin(_time * 1.3 + phase) * s * 0.08
+	# Ground shadow.
+	draw_circle(p + Vector2(s * 0.42, s * 0.3), s * 0.72, Color(0.03, 0.12, 0.1, 0.22))
+	if kind == "conifer":
+		draw_rect(Rect2(p.x - s * 0.1, p.y - s * 0.05, s * 0.2, s * 0.55), Color("#5d4630"))
+		var g1: Color = Color("#2d6147").lerp(Color("#3b7651"), tone)
+		var g2: Color = g1.lightened(0.14)
+		if snow:
+			g2 = g2.lerp(Color("#d9e6e2"), 0.35)
+		for layer_i: int in range(3):
+			var w: float = s * (1.0 - float(layer_i) * 0.24)
+			var y0: float = p.y - s * (0.25 + float(layer_i) * 0.55)
+			var tip: Vector2 = Vector2(p.x + sway * float(layer_i + 1), y0 - s * 0.95)
+			draw_colored_polygon(PackedVector2Array([tip, Vector2(p.x - w * 0.7, y0), Vector2(p.x + w * 0.7, y0)]), g1 if layer_i < 2 else g2)
+			if snow and layer_i == 2:
+				draw_colored_polygon(PackedVector2Array([tip, tip + Vector2(-w * 0.28, s * 0.3), tip + Vector2(w * 0.2, s * 0.24)]), Color(0.92, 0.97, 0.96, 0.85))
+	elif kind == "palm":
+		var trunk_col: Color = Color("#8a6b45")
+		draw_line(p, p + Vector2(sway * 2.2, -s * 1.35), trunk_col, maxf(1.2, s * 0.18), true)
+		var top: Vector2 = p + Vector2(sway * 2.2, -s * 1.35)
+		for fi: int in range(5):
+			var ang: float = -PI * 0.95 + float(fi) * 0.52
+			var tip2: Vector2 = top + Vector2(cos(ang), sin(ang) * 0.75) * s * 0.95
+			draw_line(top, tip2, Color("#4c8a50").lerp(Color("#7aad58"), tone), maxf(1.2, s * 0.16), true)
+		draw_circle(top, s * 0.15, Color("#6b8e45"))
+	elif kind == "acacia":
+		draw_line(p, p + Vector2(sway, -s * 0.95), Color("#6d5036"), maxf(1.2, s * 0.16), true)
+		var crown: Vector2 = p + Vector2(sway, -s * 1.12)
+		draw_colored_polygon(PackedVector2Array([crown + Vector2(-s * 1.1, s * 0.1), crown + Vector2(-s * 0.55, -s * 0.34), crown + Vector2(0.0, -s * 0.24), crown + Vector2(s * 0.65, -s * 0.34), crown + Vector2(s * 1.15, s * 0.08), crown + Vector2(s * 0.4, s * 0.24), crown + Vector2(-s * 0.4, s * 0.22)]), Color("#7f9150").lerp(Color("#a2a85e"), tone))
+		draw_line(crown + Vector2(-s * 0.7, -s * 0.1), crown + Vector2(s * 0.7, -s * 0.15), _alpha(Color("#c4c074"), 0.5), maxf(1.0, s * 0.1), true)
+	else:
+		draw_rect(Rect2(p.x - s * 0.11, p.y - s * 0.05, s * 0.22, s * 0.6), Color("#654a33"))
+		var crown2: Vector2 = p + Vector2(sway, -s * 0.55)
+		var base_g: Color = Color("#3b7a4b").lerp(Color("#5d9b57"), tone)
+		draw_circle(crown2 + Vector2(-s * 0.28, s * 0.12), s * 0.55, base_g.darkened(0.15))
+		draw_circle(crown2 + Vector2(s * 0.32, s * 0.08), s * 0.5, base_g.darkened(0.05))
+		draw_circle(crown2 + Vector2(0.0, -s * 0.16), s * 0.64, base_g)
+		draw_circle(crown2 + Vector2(-s * 0.2, -s * 0.32), s * 0.34, base_g.lightened(0.16))
+		if snow:
+			draw_circle(crown2 + Vector2(0.0, -s * 0.42), s * 0.3, Color(0.9, 0.96, 0.95, 0.72))
+
+
+func _draw_peak(p: Vector2, w: float, h: float, r: RegionState, idx: int) -> void:
+	var base_y: float = p.y + h * 0.25
+	var tip: Vector2 = p + Vector2(0, -h * 0.75)
+	var left: Vector2 = Vector2(p.x - w, base_y)
+	var right: Vector2 = Vector2(p.x + w, base_y)
+	# Shadow side and light side.
+	draw_colored_polygon(PackedVector2Array([tip, left, Vector2(p.x - w * 0.15, base_y)]), Color("#6d7078"))
+	draw_colored_polygon(PackedVector2Array([tip, Vector2(p.x - w * 0.15, base_y), right]), Color("#a8a49b"))
+	draw_colored_polygon(PackedVector2Array([tip, Vector2(p.x - w * 0.52, p.y - h * 0.08), Vector2(p.x - w * 0.2, p.y - h * 0.18), Vector2(p.x + w * 0.14, p.y - h * 0.02)]), Color("#e9ece7"))
+	draw_colored_polygon(PackedVector2Array([tip, Vector2(p.x - w * 0.2, p.y - h * 0.18), Vector2(p.x - w * 0.02, p.y + h * 0.02)]), Color("#8c9aa6"))
+	if r.temperature < 2.0 or r.biome == "mountains":
+		draw_line(tip, Vector2(p.x - w * 0.42, p.y - h * 0.18), Color(1, 1, 1, 0.4), maxf(1.0, w * 0.06), true)
+	if idx == 0:
+		draw_line(Vector2(p.x + w * 0.12, base_y - h * 0.12), right, Color(0, 0, 0, 0.18), maxf(1.0, w * 0.06), true)
+
+
+func _draw_fields(s: SettlementState, c: Vector2, rad: float, detail: int) -> void:
+	var feat: Dictionary = _settle_feat.get(s.id, {})
+	if feat.is_empty():
+		return
+	var fields: Array = feat.get("fields", [])
+	var crop_lvl: int = int(s.buildings.get("cropland", 0)) + int(s.buildings.get("orchard", 0)) + int(s.buildings.get("pasture", 0)) + int(s.buildings.get("market_garden", 0))
+	if crop_lvl <= 0:
+		return
+	var sr: float = _settle_radius(s, rad)
+	var count: int = clampi(2 + crop_lvl, 2, 7)
+	if detail == 1:
+		count = mini(count, 4)
+	var grain: float = 0.5 + 0.5 * sin(float(world.month) / 12.0 * TAU + float(s.id))
+	var base_gold: Color = Color("#d7b65a").lerp(Color("#b89d4d"), grain * 0.4)
+	for i: int in range(mini(count, fields.size())):
+		var f: Dictionary = fields[i]
+		var center: Vector2 = c + _polar(float(f["a"]), float(f["d"]) * sr * 1.22 + sr * 0.35)
+		var w: float = sr * float(f["w"]) * 1.1
+		var h: float = sr * float(f["h"]) * 0.48
+		var ang: float = float(f["a"]) + 0.35
+		var ux: Vector2 = Vector2(cos(ang), sin(ang) * 0.55)
+		var uy: Vector2 = Vector2(-sin(ang) * 0.55, cos(ang))
+		var pts: PackedVector2Array = PackedVector2Array([
+			center - ux * w - uy * h, center + ux * w - uy * h,
+			center + ux * w + uy * h, center - ux * w + uy * h
+		])
+		var fcol: Color = base_gold.lerp(Color("#8fb24f"), float(f["c"]) * 0.65)
+		draw_colored_polygon(pts, _alpha(fcol, 0.86))
+		draw_polyline(PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]]), Color(0.25, 0.2, 0.1, 0.4), maxf(1.0, sr * 0.035), true)
+		if detail == 2:
+			var rows: int = 3
+			for row_i: int in range(1, rows):
+				var t: float = float(row_i) / float(rows)
+				draw_line(center - ux * w + uy * h * (t * 2.0 - 1.0), center + ux * w + uy * h * (t * 2.0 - 1.0), _alpha(fcol.darkened(0.3), 0.5), maxf(1.0, sr * 0.03), true)
+
+
+# ----------------------------- RIVERS & ROADS -----------------------------
+
 func _draw_layer_marks(rad: float) -> void:
-	if layer in ["terrain", "climate", "environment", "political"]:
-		_draw_rivers(rad, 0.55 if layer == "political" else 0.85)
 	if layer == "resources":
 		_draw_deposits(rad)
 	elif layer == "environment":
 		_draw_anomalies(rad)
-	elif layer == "infrastructure":
-		_draw_roads(rad)
-	elif layer == "trade":
-		_draw_trade_routes(rad)
-	elif layer == "economy":
-		_draw_market_links(rad)
+	# Disasters remain visible as subtle markers on the living map.
+	if not _is_data_layer() and quality != "low":
+		_draw_anomaly_tints(rad)
+
+
+func _draw_anomaly_tints(rad: float) -> void:
+	for r: RegionState in world.regions:
+		if r.anomaly == "":
+			continue
+		var c: Vector2 = _screen_center(r)
+		if c.x < -rad * 2.0 or c.y < -rad * 2.0 or c.x > size.x + rad * 2.0 or c.y > size.y + rad * 2.0:
+			continue
+		var col: Color = Color(str(ANOMALY_COLORS.get(r.anomaly, "#f0a03c")))
+		draw_colored_polygon(_blob_points(r.id, c, rad * 1.06), _alpha(col, 0.2))
+		var glyph: String = {"drought": "☀", "flood": "≈", "storm": "ϟ", "wildfire": "▲", "blight": "✿"}.get(r.anomaly, "!")
+		var font: Font = UITheme.body_font()
+		var fs: int = clampi(int(rad * 0.85), 9, 18)
+		var tw: float = font.get_string_size(glyph, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		draw_string(font, c + Vector2(-tw * 0.5, rad * 0.9), glyph, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 
 
 func _draw_rivers(rad: float, opacity: float) -> void:
-	var river_col: Color = _alpha(Color("#57b0e2"), opacity)
-	var w: float = maxf(1.2, rad * 0.11)
+	var flow: float = _time if not reduced_motion else 0.0
 	for r: RegionState in world.regions:
 		if not r.river:
 			continue
 		var c: Vector2 = _screen_center(r)
-		if c.x < -rad or c.y < -rad or c.x > size.x + rad or c.y > size.y + rad:
+		if c.x < -rad * 3.0 or c.y < -rad * 3.0 or c.x > size.x + rad * 3.0 or c.y > size.y + rad * 3.0:
 			continue
 		var target: Vector2 = c
 		if r.flow_to >= 0:
@@ -455,16 +1315,261 @@ func _draw_rivers(rad: float, opacity: float) -> void:
 		else:
 			for nid: int in r.neighbors:
 				var n2: RegionState = world.region(nid)
-				if n2 != null and not n2.land:
+				if n2 != null and not n2.land and not n2.lake:
 					target = _screen_center(n2)
 					break
-		if target != c:
-			# Slightly curve the river so it does not look like a road.
-			var mid: Vector2 = (c + target) * 0.5 + (target - c).orthogonal() * 0.12
-			draw_polyline(PackedVector2Array([c, mid, target]), river_col, w, true)
-		else:
-			draw_circle(c, w * 0.9, river_col)
+		if target == c:
+			draw_circle(c, maxf(2.0, rad * 0.16), _alpha(Color("#3f93b5"), opacity))
+			draw_circle(c, maxf(1.2, rad * 0.10), _alpha(Color("#8dd3e8"), opacity * 0.7))
+			continue
+		var delta: Vector2 = target - c
+		var side: Vector2 = delta.orthogonal().normalized()
+		var bend: float = sin(float(r.x) * 1.3 + float(r.y) * 0.7) * rad * 0.34
+		var mid: Vector2 = c + delta * 0.5 + side * bend
+		var pts: PackedVector2Array = PackedVector2Array()
+		var steps: int = 7
+		for i: int in range(steps + 1):
+			var t: float = float(i) / float(steps)
+			pts.append(c.lerp(mid, t).lerp(mid.lerp(target, t), t))
+		# Wide shaded bank, dark river body, bright inner current.
+		draw_polyline(pts, _alpha(Color(0.12, 0.22, 0.18), opacity * 0.36), maxf(4.0, rad * 0.24), true)
+		draw_polyline(pts, _alpha(Color("#2a7191"), opacity * 0.95), maxf(2.6, rad * 0.16), true)
+		draw_polyline(pts, _alpha(Color("#59b1d2"), opacity), maxf(1.5, rad * 0.09), true)
+		if not reduced_motion and quality != "low" and rad >= 9.0:
+			var phase: float = fmod(flow * 0.55 + float(r.id) * 0.37, 1.0)
+			var idx_f: float = phase * float(pts.size() - 1)
+			var i0: int = clampi(int(idx_f), 0, pts.size() - 2)
+			var a: Vector2 = pts[i0].lerp(pts[i0 + 1], idx_f - float(i0))
+			var b: Vector2 = pts[min(i0 + 1, pts.size() - 1)].lerp(pts[mini(i0 + 2, pts.size() - 1)], 0.35)
+			draw_line(a, b, _alpha(Color("#d8f2f8"), 0.72), maxf(1.2, rad * 0.055), true)
 
+
+func _draw_roads(rad: float) -> void:
+	var strong: bool = layer in ["infrastructure", "trade", "economy"]
+	var art: bool = not _is_data_layer()
+	if not strong and not art:
+		return
+	_road_segments.clear()
+	var alpha_base: float = 0.58 if strong else 0.42
+	var scale_f: float = clampf(rad / (R * maxf(fit_zoom, 0.01)), 0.7, 2.2)
+	for civ: CivilizationState in world.civs:
+		if not civ.alive:
+			continue
+		var pts: Array = []
+		for sid: int in civ.settlement_ids:
+			var s: SettlementState = world.settlement(sid)
+			if s != null and s.civ_id == civ.id:
+				var r: RegionState = world.region(s.region_id)
+				if r != null:
+					pts.append({"c": _screen_center(r), "infra": s.infrastructure, "id": s.id})
+		for i: int in range(pts.size()):
+			var a: Dictionary = pts[i]
+			var best_d: float = 1e9
+			var best_j: int = -1
+			for j: int in range(pts.size()):
+				if i == j:
+					continue
+				var d: float = (a["c"] as Vector2).distance_to((pts[j] as Dictionary)["c"] as Vector2)
+				if d < best_d:
+					best_d = d
+					best_j = j
+			if best_j < 0 or best_j < i:
+				continue
+			var b: Dictionary = pts[best_j]
+			var infra: float = clampf((float(a["infra"]) + float(b["infra"])) / 200.0, 0.0, 1.0)
+			var width: float = (1.2 + infra * 2.4) * scale_f
+			var pa: Vector2 = a["c"]
+			var pb: Vector2 = b["c"]
+			var dist: float = pa.distance_to(pb)
+			if dist < 2.0:
+				continue
+			var bend: float = minf(rad * 1.4, dist * 0.12) * (1.0 if int(a["id"]) < int(b["id"]) else -1.0)
+			var mid: Vector2 = (pa + pb) * 0.5 + (pb - pa).orthogonal().normalized() * bend
+			var seg: PackedVector2Array = PackedVector2Array()
+			var steps: int = 10 if quality != "low" else 5
+			for k: int in range(steps + 1):
+				var t: float = float(k) / float(steps)
+				seg.append(pa.lerp(mid, t).lerp(mid.lerp(pb, t), t))
+			var road_col: Color = Color("#d8bd8a") if not strong else Color("#f0d6a0")
+			draw_polyline(seg, _alpha(Color(0.22, 0.16, 0.1), alpha_base * 0.7), width + maxf(1.6, width * 0.65), true)
+			draw_polyline(seg, _alpha(road_col, alpha_base + (0.16 if strong else 0.0)), width, true)
+			if quality == "high" and art and strong == false:
+				# Pale wheel-rut highlight.
+				draw_polyline(seg, _alpha(Color(1, 0.95, 0.8), 0.25), maxf(0.8, width * 0.35), true)
+			_road_segments.append({"pts": seg, "width": width, "infra": infra, "civ": civ.id})
+
+
+
+func _draw_bridges(rad: float) -> void:
+	if quality == "low" or _is_data_layer() or _road_segments.is_empty():
+		return
+	for r: RegionState in world.regions:
+		if not r.river:
+			continue
+		var c: Vector2 = _screen_center(r)
+		var target: Vector2 = c
+		if r.flow_to >= 0:
+			var n: RegionState = world.region(r.flow_to)
+			if n != null:
+				target = _screen_center(n)
+		if target == c:
+			continue
+		var mid: Vector2 = (c + target) * 0.5
+		for rs_v: Variant in _road_segments:
+			var rs: Dictionary = rs_v
+			var seg: PackedVector2Array = rs["pts"]
+			var hit: bool = false
+			var hit_pt: Vector2 = mid
+			for k: int in range(seg.size() - 1):
+				var cp: Vector2 = Geometry2D.get_closest_point_to_segment(mid, seg[k], seg[k + 1])
+				if cp.distance_to(mid) < maxf(7.0, rad * 0.55):
+					hit = true
+					hit_pt = cp
+					break
+			if hit:
+				var dir: Vector2 = (target - c).normalized()
+				var side: Vector2 = dir.orthogonal()
+				var bw: float = maxf(6.0, rad * 0.34)
+				var bh: float = maxf(3.0, rad * 0.16)
+				var pts: PackedVector2Array = PackedVector2Array([
+					hit_pt - dir * bw * 0.5 - side * bh, hit_pt + dir * bw * 0.5 - side * bh,
+					hit_pt + dir * bw * 0.5 + side * bh, hit_pt - dir * bw * 0.5 + side * bh
+				])
+				draw_colored_polygon(pts, Color("#9a7047"))
+				draw_polyline(PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]]), Color("#5c3f27"), maxf(1.0, rad * 0.04), true)
+				draw_line(hit_pt - dir * bw * 0.5, hit_pt + dir * bw * 0.5, Color("#c79b68"), maxf(1.2, rad * 0.055), true)
+				break
+
+
+func _draw_trade_routes(rad: float) -> void:
+	var active: Array = []
+	for rt: TradeRouteState in world.trade_routes:
+		if rt.active and (rt.a_civ != rt.b_civ or rt.value >= 0.8):
+			active.append(rt)
+	active.sort_custom(func(a: TradeRouteState, b: TradeRouteState) -> bool: return a.value < b.value)
+	for rt2: TradeRouteState in active:
+		_draw_route_curve(rt2, rad, 0.86, true)
+
+
+func _draw_route_geometry(rt: TradeRouteState, rad: float) -> Dictionary:
+	var sa: SettlementState = world.settlement(rt.a_settlement)
+	var sb: SettlementState = world.settlement(rt.b_settlement)
+	if sa == null or sb == null:
+		return {}
+	var ra: RegionState = world.region(sa.region_id)
+	var rb: RegionState = world.region(sb.region_id)
+	if ra == null or rb == null:
+		return {}
+	var a: Vector2 = _screen_center(ra)
+	var b: Vector2 = _screen_center(rb)
+	var dist: float = a.distance_to(b)
+	if dist < 1.0:
+		return {}
+	var bend: float = minf(rad * 3.6, dist * 0.16) * (1.0 if rt.a_settlement < rt.b_settlement else -1.0)
+	var mid: Vector2 = (a + b) * 0.5 + (b - a).orthogonal().normalized() * bend
+	return {"a": a, "b": b, "mid": mid, "dist": dist}
+
+
+func _bezier_pts(a: Vector2, mid: Vector2, b: Vector2, steps: int = 14) -> PackedVector2Array:
+	var pts: PackedVector2Array = PackedVector2Array()
+	for i: int in range(steps + 1):
+		var t: float = float(i) / float(steps)
+		pts.append(a.lerp(mid, t).lerp(mid.lerp(b, t), t))
+	return pts
+
+
+func _draw_route_curve(rt: TradeRouteState, rad: float, alpha: float, strong: bool) -> void:
+	var g: Dictionary = _draw_route_geometry(rt, rad)
+	if g.is_empty():
+		return
+	var a: Vector2 = g["a"]
+	var b: Vector2 = g["b"]
+	var mid: Vector2 = g["mid"]
+	var col: Color = Color("#f2b85c") if rt.a_civ != rt.b_civ else Color("#8fd0c8")
+	if rt.a_civ != rt.b_civ:
+		var ca: CivilizationState = world.civ(rt.a_civ)
+		if ca != null:
+			col = col.lerp(UITheme.civ_color(ca), 0.25)
+	var width: float = clampf(0.9 + sqrt(maxf(rt.value, 0.0)) * 0.32, 1.2, 5.0) * clampf(rad / (R * maxf(fit_zoom, 0.01)), 0.75, 1.7)
+	var pts: PackedVector2Array = _bezier_pts(a, mid, b, 14)
+	draw_polyline(pts, _alpha(Color(0.02, 0.05, 0.07), alpha * 0.45), width + 2.2, true)
+	draw_polyline(pts, _alpha(col, alpha), width, true)
+	# Animated flow dashes along the route.
+	if not reduced_motion and strong:
+		var phase: float = fmod(_time * 0.35 + float(rt.id) * 0.21, 1.0)
+		var n: int = 3
+		for k: int in range(n):
+			var tt: float = fmod(phase + float(k) / float(n), 1.0)
+			var p1: Vector2 = a.lerp(mid, tt).lerp(mid.lerp(b, tt), tt)
+			var tt2: float = minf(1.0, tt + 0.045)
+			var p2: Vector2 = a.lerp(mid, tt2).lerp(mid.lerp(b, tt2), tt2)
+			draw_line(p1, p2, _alpha(Color(1.0, 0.96, 0.78), 0.62), maxf(1.2, width * 0.5), true)
+	if strong and rt.value >= 6.0:
+		var prev: Vector2 = pts[pts.size() - 2]
+		var dir: Vector2 = (pts[pts.size() - 1] - prev).normalized()
+		var side: Vector2 = dir.orthogonal()
+		var tip: Vector2 = pts[pts.size() - 1]
+		var sz: float = clampf(3.0 + width * 1.4, 4.0, 9.0)
+		draw_colored_polygon(PackedVector2Array([tip, tip - dir * sz + side * sz * 0.6, tip - dir * sz - side * sz * 0.6]), _alpha(col, alpha))
+
+
+func _draw_traffic(rad: float) -> void:
+	if reduced_motion or quality == "low":
+		return
+	# Trade caravans and ships moving along active routes.
+	var idx: int = 0
+	for rt: TradeRouteState in world.trade_routes:
+		if not rt.active or rt.value < 1.0:
+			continue
+		var g: Dictionary = _draw_route_geometry(rt, rad)
+		if g.is_empty():
+			continue
+		var a: Vector2 = g["a"]
+		var b: Vector2 = g["b"]
+		var mid: Vector2 = g["mid"]
+		var sa: SettlementState = world.settlement(rt.a_settlement)
+		var sb: SettlementState = world.settlement(rt.b_settlement)
+		var sea: bool = _settle_feat.get(sa.id if sa != null else -1, {}).get("coastal", false) and _settle_feat.get(sb.id if sb != null else -1, {}).get("coastal", false) and rt.a_civ != rt.b_civ
+		var t: float = fmod(_time * (0.055 if not sea else 0.04) + float(idx) * 0.37 + float(rt.id) * 0.11, 1.0)
+		if idx % 2 == 1:
+			t = 1.0 - t
+		var p: Vector2 = a.lerp(mid, t).lerp(mid.lerp(b, t), t)
+		var p2: Vector2 = a.lerp(mid, minf(1.0, t + 0.02)).lerp(mid.lerp(b, minf(1.0, t + 0.02)), minf(1.0, t + 0.02))
+		var dir: Vector2 = (p2 - p).normalized()
+		if dir == Vector2.ZERO:
+			dir = Vector2.RIGHT
+		var sz: float = clampf(rad * 0.14, 2.6, 6.0)
+		if sea:
+			# Small sailing boat with pale sail.
+			var side: Vector2 = dir.orthogonal()
+			var hull: PackedVector2Array = PackedVector2Array([p - dir * sz * 1.6, p - dir * sz * 0.6 + side * sz * 0.6, p + dir * sz * 0.7 + side * sz * 0.55, p + dir * sz * 1.7, p + dir * sz * 0.7 - side * sz * 0.55, p - dir * sz * 0.6 - side * sz * 0.6])
+			draw_colored_polygon(hull, Color("#7a5638"))
+			draw_colored_polygon(PackedVector2Array([p - dir * sz * 0.1, p + Vector2(0, -sz * 2.0), p + dir * sz * 1.1 - Vector2(0, sz * 0.4)]), Color("#f1e6cf"))
+			draw_line(p - dir * sz * 0.2, p + Vector2(0, -sz * 2.2), Color("#4d3523"), maxf(1.0, sz * 0.16), true)
+		else:
+			# Pack animal with rider and cargo.
+			var side2: Vector2 = dir.orthogonal()
+			draw_circle(p + Vector2(sz * 0.3, sz * 0.7), sz * 0.95, Color(0.05, 0.08, 0.08, 0.22))
+			var body_col: Color = Color("#a6805b") if idx % 3 != 0 else Color("#d9c7a3")
+			draw_line(p - dir * sz * 0.6 + side2 * sz * 0.3, p - dir * sz * 0.7 + side2 * sz * 1.2, Color("#4a3423"), maxf(1.1, sz * 0.28), true)
+			draw_line(p + dir * sz * 0.7 + side2 * sz * 0.3, p + dir * sz * 0.75 + side2 * sz * 1.2, Color("#4a3423"), maxf(1.1, sz * 0.28), true)
+			draw_circle(p, sz, body_col)
+			draw_circle(p + dir * sz * 1.15 - side2 * sz * 0.25, sz * 0.55, body_col.lightened(0.08))
+			draw_circle(p - side2 * sz * 0.55, sz * 0.55, Color("#8c5d40"))
+			draw_circle(p + Vector2(0, -sz * 0.75), sz * 0.42, Color("#e0c49a"))
+		idx += 1
+		if idx > 42:
+			break
+	# A few birds gliding over forests.
+	if quality == "high" and rad > 5.0:
+		for i: int in range(5):
+			var bx: float = fmod(float(i) * 263.0 + _time * (9.0 + float(i) * 2.0), size.x + 120.0) - 60.0
+			var by: float = 150.0 + float(i) * 96.0 + sin(_time * 0.7 + float(i)) * 16.0
+			var flap: float = sin(_time * 5.0 + float(i) * 1.7) * 4.0
+			draw_polyline(PackedVector2Array([Vector2(bx - 7, by - flap), Vector2(bx, by), Vector2(bx + 7, by - flap)]), Color(0.96, 0.95, 0.88, 0.6), 1.4, true)
+
+
+# ----------------------------- LAYER MARKS --------------------------------
 
 func _draw_deposits(rad: float) -> void:
 	for r: RegionState in world.regions:
@@ -488,11 +1593,14 @@ func _draw_deposits(rad: float) -> void:
 			var ang: float = -PI * 0.5 + TAU * float(i) / float(maxi(n, 1))
 			var offset: float = rad * (0.0 if n == 1 else 0.38)
 			var p: Vector2 = c + Vector2(cos(ang), sin(ang)) * offset
-			var dot_r: float = clampf(2.0 + rich * rad * 0.32, 2.2, 9.0)
+			var dot_r: float = clampf(2.0 + rich * rad * 0.30, 2.2, 9.0)
 			var col: Color = Color(str(RESOURCE_COLORS.get(key, "#b0b7c3")))
-			draw_circle(p, dot_r + 1.6, Color(0.02, 0.03, 0.05, 0.9))
-			draw_circle(p, dot_r, col)
-			draw_circle(p + Vector2(-dot_r * 0.3, -dot_r * 0.3), maxf(0.8, dot_r * 0.3), _alpha(Color.WHITE, 0.4))
+			draw_circle(p + Vector2(1.0, 1.8), dot_r + 1.8, Color(0.02, 0.03, 0.05, 0.55))
+			if key == "iron_ore" or key == "copper_ore":
+				draw_colored_polygon(PackedVector2Array([p + Vector2(0, -dot_r), p + Vector2(dot_r * 0.8, 0), p + Vector2(0, dot_r), p + Vector2(-dot_r * 0.8, 0)]), col)
+			else:
+				draw_circle(p, dot_r, col)
+			draw_circle(p + Vector2(-dot_r * 0.3, -dot_r * 0.3), maxf(0.8, dot_r * 0.28), _alpha(Color.WHITE, 0.45))
 
 
 func _draw_anomalies(rad: float) -> void:
@@ -500,167 +1608,163 @@ func _draw_anomalies(rad: float) -> void:
 		if r.anomaly == "":
 			continue
 		var c: Vector2 = _screen_center(r)
+		if c.x < -rad or c.y < -rad or c.x > size.x + rad or c.y > size.y + rad:
+			continue
 		var col: Color = Color(str(ANOMALY_COLORS.get(r.anomaly, "#f0a03c")))
-		draw_arc(c, rad * 0.56, 0.0, TAU, 22, col, maxf(2.0, rad * 0.13), true)
+		draw_colored_polygon(_blob_points(r.id, c, rad * 1.02), _alpha(col, 0.25))
+		draw_arc(c, rad * 0.58, 0.0, TAU, 22, col, maxf(2.0, rad * 0.12), true)
 		draw_circle(c, maxf(2.0, rad * 0.12), col)
 
 
-func _draw_roads(rad: float) -> void:
-	for civ: CivilizationState in world.civs:
-		if not civ.alive:
-			continue
-		var pts: Array = []
-		for sid: int in civ.settlement_ids:
-			var s: SettlementState = world.settlement(sid)
-			if s != null and s.civ_id == civ.id:
-				var r: RegionState = world.region(s.region_id)
-				if r != null:
-					pts.append({"c": _screen_center(r), "infra": s.infrastructure})
-		var col: Color = Color(0.98, 0.9, 0.72, 0.5) if not UITheme.high_contrast else Color(1.0, 0.95, 0.75, 0.75)
-		for i: int in range(pts.size()):
-			var a: Dictionary = pts[i]
-			var best_d: float = 1e9
-			var best_j: int = -1
-			var second_d: float = 1e9
-			var second_j: int = -1
-			for j: int in range(pts.size()):
-				if i == j:
-					continue
-				var d: float = (a["c"] as Vector2).distance_to((pts[j] as Dictionary)["c"] as Vector2)
-				if d < best_d:
-					second_d = best_d
-					second_j = best_j
-					best_d = d
-					best_j = j
-				elif d < second_d:
-					second_d = d
-					second_j = j
-			for jj: int in [best_j, second_j]:
-				if jj < 0 or jj < i:
-					continue
-				var b: Dictionary = pts[jj]
-				var infra: float = clampf((float(a["infra"]) + float(b["infra"])) / 200.0, 0.0, 1.0)
-				var width: float = (1.0 + infra * 2.2) * clampf(rad / (R * maxf(fit_zoom, 0.01)), 0.7, 2.2)
-				draw_line(a["c"], b["c"], col, width, true)
-
-
-func _draw_market_links(rad: float) -> void:
-	# On the economy layer, draw faint links between trading partners with value colour.
-	var active: Array = []
-	for rt: TradeRouteState in world.trade_routes:
-		if rt.active and rt.value > 0.8:
-			active.append(rt)
-	active.sort_custom(func(a: TradeRouteState, b: TradeRouteState) -> bool: return a.value < b.value)
-	for rt2: TradeRouteState in active:
-		_draw_route_curve(rt2, rad, 0.35, false)
-
-
-func _draw_trade_routes(rad: float) -> void:
-	var active: Array = []
-	for rt: TradeRouteState in world.trade_routes:
-		if rt.active and (rt.a_civ != rt.b_civ or rt.value >= 0.8):
-			active.append(rt)
-	active.sort_custom(func(a: TradeRouteState, b: TradeRouteState) -> bool: return a.value < b.value)
-	for rt2: TradeRouteState in active:
-		_draw_route_curve(rt2, rad, 0.82, true)
-
-
-func _draw_route_curve(rt: TradeRouteState, rad: float, alpha: float, strong: bool) -> void:
-	var sa: SettlementState = world.settlement(rt.a_settlement)
-	var sb: SettlementState = world.settlement(rt.b_settlement)
-	if sa == null or sb == null:
-		return
-	var ra: RegionState = world.region(sa.region_id)
-	var rb: RegionState = world.region(sb.region_id)
-	if ra == null or rb == null:
-		return
-	var a: Vector2 = _screen_center(ra)
-	var b: Vector2 = _screen_center(rb)
-	var col: Color = Color("#f0b45a") if rt.a_civ != rt.b_civ else Color("#8fd0c8")
-	if rt.a_civ != rt.b_civ:
-		var ca: CivilizationState = world.civ(rt.a_civ)
-		if ca != null:
-			col = col.lerp(UITheme.civ_color(ca), 0.28)
-	col = _alpha(col, alpha if strong else alpha * 0.7)
-	var dist: float = a.distance_to(b)
-	if dist < 1.0:
-		return
-	var bend: float = minf(rad * 3.6, dist * 0.16) * (1.0 if rt.a_settlement < rt.b_settlement else -1.0)
-	var mid: Vector2 = (a + b) * 0.5 + (b - a).orthogonal().normalized() * bend
-	var width: float = 1.1
-	if strong:
-		width = clampf(0.9 + sqrt(maxf(rt.value, 0.0)) * 0.32, 1.1, 5.2) * clampf(rad / (R * maxf(fit_zoom, 0.01)), 0.75, 1.7)
-	var pts: PackedVector2Array = PackedVector2Array()
-	var steps: int = 12
-	for i: int in range(steps + 1):
-		var t: float = float(i) / float(steps)
-		var p: Vector2 = a.lerp(mid, t).lerp(mid.lerp(b, t), t)
-		pts.append(p)
-	draw_polyline(pts, col, width, true)
-	# Small arrowhead at the destination end for the strongest routes.
-	if strong and rt.value >= 6.0:
-		var prev: Vector2 = pts[pts.size() - 2]
-		var dir: Vector2 = (pts[pts.size() - 1] - prev).normalized()
-		var side: Vector2 = dir.orthogonal()
-		var tip: Vector2 = pts[pts.size() - 1]
-		var sz: float = clampf(3.0 + width * 1.4, 4.0, 9.0)
-		draw_colored_polygon(PackedVector2Array([tip, tip - dir * sz + side * sz * 0.6, tip - dir * sz - side * sz * 0.6]), col)
-
+# ----------------------------- OUTLINES -----------------------------------
 
 func _draw_outlines(rad: float) -> void:
-	var dark_line: Color = Color(0.02, 0.03, 0.05, 0.32 if not UITheme.high_contrast else 0.6)
-	var light_border: Color = Color(1, 1, 1, 0.55) if UITheme.high_contrast else Color(0.96, 0.9, 0.78, 0.4)
-	for r: RegionState in world.regions:
-		var c: Vector2 = _screen_center(r)
-		if c.x < -rad * 1.5 or c.y < -rad * 1.5 or c.x > size.x + rad * 1.5 or c.y > size.y + rad * 1.5:
-			continue
-		if not r.land:
-			continue
-		if layer in ["political", "culture"] and r.owner >= 0:
+	if layer in ["political", "culture", "religion", "society"]:
+		var shown: Dictionary = {}
+		for r: RegionState in world.regions:
+			if not r.land or r.owner < 0:
+				continue
+			var tag: int = r.owner
+			if tag <= 0 and r.owner >= 0:
+				tag = r.owner * 4 + 1
+			var my_val: int = _border_value(r)
 			var boundary: bool = false
 			for nid: int in r.neighbors:
 				var n: RegionState = world.region(nid)
-				if n != null and n.land and n.owner != r.owner:
+				if n == null or not n.land:
+					boundary = true
+					break
+				if _border_value(n) != my_val:
 					boundary = true
 					break
 			if boundary:
-				var col_b: Color = light_border
-				if layer == "political":
-					var civ: CivilizationState = world.civ(r.owner)
-					col_b = _alpha(UITheme.civ_color(civ).lightened(0.35), 0.9)
-				draw_polyline(_hex_loop(c, rad), col_b, maxf(1.6, rad * 0.09), true)
-			else:
-				draw_polyline(_hex_loop(c, rad), dark_line, 1.0, true)
-		else:
-			draw_polyline(_hex_loop(c, rad), dark_line, 1.0, true)
+				var c: Vector2 = _screen_center(r)
+				if c.x < -rad * 2.0 or c.y < -rad * 2.0 or c.x > size.x + rad * 2.0 or c.y > size.y + rad * 2.0:
+					continue
+				var col: Color = _border_color(r)
+				draw_polyline(_blob_loop(r.id, c, rad * 0.94), _alpha(Color(0.04, 0.07, 0.09), 0.28), maxf(2.0, rad * 0.12), true)
+				draw_polyline(_blob_loop(r.id, c, rad * 0.93), _alpha(col, 0.8), maxf(1.6, rad * 0.085), true)
+		return
+	# Coast ink lines on natural layers.
+	var coast: Color = _alpha(Color(0.09, 0.17, 0.18), 0.5 if not UITheme.high_contrast else 0.8)
+	for r2: RegionState in world.regions:
+		if not r2.land:
+			continue
+		var c2: Vector2 = _screen_center(r2)
+		if c2.x < -rad * 2.0 or c2.y < -rad * 2.0 or c2.x > size.x + rad * 2.0 or c2.y > size.y + rad * 2.0:
+			continue
+		if _has_water_neighbor(r2):
+			draw_polyline(_blob_loop(r2.id, c2, rad * 1.14), coast, maxf(1.2, rad * 0.075), true)
 
+
+func _border_value(r: RegionState) -> int:
+	if layer == "political":
+		return r.owner
+	if layer == "culture":
+		var c: CivilizationState = world.civ(r.owner) if r.owner >= 0 else null
+		return absi(hash(c.culture_id)) % 997 if c != null else -1
+	if layer == "religion":
+		var c2: CivilizationState = world.civ(r.owner) if r.owner >= 0 else null
+		return (c2.religion_id * 2 + c2.denomination_id) if c2 != null else -1
+	if layer == "society":
+		var c3: CivilizationState = world.civ(r.owner) if r.owner >= 0 else null
+		return absi(hash(c3.society_type)) % 997 if c3 != null else -1
+	return r.owner
+
+
+func _border_color(r: RegionState) -> Color:
+	var c: CivilizationState = world.civ(r.owner) if r.owner >= 0 else null
+	if c == null:
+		return Color("#9faab5")
+	if layer == "political":
+		return UITheme.civ_color(c).lightened(0.28)
+	if layer == "culture":
+		return UITheme.culture_color(c.culture_id, c.id).lightened(0.2)
+	if layer == "religion":
+		return _religion_color(c).lightened(0.2)
+	if layer == "society":
+		return Color(str(SOCIETY_COLORS.get(c.society_type, "#b98255"))).lightened(0.2)
+	return UITheme.accent()
+
+
+# ----------------------------- SELECTION ----------------------------------
 
 func _draw_selection(rad: float) -> void:
-	if _hover_region >= 0 and layer != "political":
+	var pulse: float = 0.5 + 0.5 * sin(_select_pulse * TAU) if not reduced_motion else 0.6
+	if _hover_region >= 0:
 		var hr: RegionState = world.region(_hover_region)
 		if hr != null:
-			draw_polyline(_hex_loop(_screen_center(hr), rad * 0.98), Color(1, 1, 1, 0.38), maxf(1.5, rad * 0.08), true)
+			draw_polyline(_blob_loop(hr.id, _screen_center(hr), rad * 1.04), Color(1, 1, 1, 0.5), maxf(1.6, rad * 0.085), true)
 	var st: String = str(selected.get("type", ""))
 	if st == "region":
 		var rr: RegionState = world.region(int(selected.get("id", -1)))
 		if rr != null:
 			var c: Vector2 = _screen_center(rr)
-			draw_polyline(_hex_loop(c, rad * 1.0), Color(0, 0, 0, 0.7), maxf(4.5, rad * 0.24), true)
-			draw_polyline(_hex_loop(c, rad * 1.0), UITheme.accent(), maxf(2.4, rad * 0.12), true)
+			draw_polyline(_blob_loop(rr.id, c, rad * 1.06), Color(0, 0, 0, 0.65), maxf(4.8, rad * 0.25), true)
+			draw_polyline(_blob_loop(rr.id, c, rad * (1.03 + 0.025 * pulse)), UITheme.accent(), maxf(2.4, rad * 0.13), true)
 	elif st == "settlement":
 		var s: SettlementState = world.settlement(int(selected.get("id", -1)))
 		if s != null:
 			var rs: RegionState = world.region(s.region_id)
 			if rs != null:
 				var cs: Vector2 = _screen_center(rs)
-				draw_polyline(_hex_loop(cs, rad), _alpha(UITheme.accent(), 0.75), maxf(1.8, rad * 0.08), true)
-				draw_arc(cs, maxf(9.0, rad * 0.62), 0.0, TAU, 30, Color(0, 0, 0, 0.7), maxf(5.0, rad * 0.2), true)
-				draw_arc(cs, maxf(9.0, rad * 0.62), 0.0, TAU, 30, UITheme.accent(), maxf(2.4, rad * 0.1), true)
+				var sr: float = _settle_radius(s, rad)
+				draw_polyline(_blob_loop(rs.id, cs, rad * 1.02), _alpha(UITheme.accent(), 0.7), maxf(1.8, rad * 0.08), true)
+				draw_arc(cs + Vector2(0, rad * 0.06), sr * 1.42 + pulse * 2.0, 0.0, TAU, 32, Color(0, 0, 0, 0.55), maxf(5.0, rad * 0.18), true)
+				draw_arc(cs + Vector2(0, rad * 0.06), sr * 1.42 + pulse * 2.0, 0.0, TAU, 32, UITheme.accent(), maxf(2.2, rad * 0.09), true)
 	elif st == "civ":
 		var cid: int = int(selected.get("id", -1))
 		for r2: RegionState in world.regions:
 			if r2.owner == cid and r2.land:
-				draw_polyline(_hex_loop(_screen_center(r2), rad * 0.97), _alpha(UITheme.accent(), 0.66), maxf(1.4, rad * 0.07), true)
+				var c2: Vector2 = _screen_center(r2)
+				if c2.x < -rad * 2.0 or c2.y < -rad * 2.0 or c2.x > size.x + rad * 2.0 or c2.y > size.y + rad * 2.0:
+					continue
+				draw_polyline(_blob_loop(r2.id, c2, rad * 1.0), _alpha(UITheme.accent(), 0.55 + 0.25 * pulse), maxf(1.6, rad * 0.075), true)
+	elif st == "citizen":
+		var cs2: SettlementState = world.settlement(int(selected.get("sid", -1)))
+		if cs2 != null:
+			var rcit: RegionState = world.region(cs2.region_id)
+			if rcit != null:
+				var c_screen: Vector2 = _screen_center(rcit)
+				for i: int in range(cs2.citizens.size()):
+					if typeof(cs2.citizens[i]) != TYPE_DICTIONARY:
+						continue
+					var cd: Dictionary = cs2.citizens[i]
+					if int(cd.get("id", -1)) == int(selected.get("id", -2)):
+						var cp: Vector2 = _citizen_screen_pos(cs2, cd, i, c_screen, rad)
+						draw_arc(cp, maxf(7.0, rad * 0.22) + pulse * 1.5, 0.0, TAU, 20, Color(0, 0, 0, 0.7), 4.0, true)
+						draw_arc(cp, maxf(7.0, rad * 0.22) + pulse * 1.5, 0.0, TAU, 20, UITheme.accent(), 2.2, true)
+						break
+	elif st == "building":
+		var bs: SettlementState = world.settlement(int(selected.get("sid", -1)))
+		if bs != null:
+			var rb: RegionState = world.region(bs.region_id)
+			if rb != null:
+				var c_bs: Vector2 = _screen_center(rb)
+				var sr_b: float = _settle_radius(bs, rad)
+				for st_v: Variant in _settle_feat.get(bs.id, {}).get("structures", []):
+					var sd: Dictionary = st_v
+					if str(sd["bid"]) == str(selected.get("id", "")):
+						var p: Vector2 = c_bs + _polar(float(sd["a"]), float(sd["d"]) * sr_b * 0.92)
+						draw_arc(p, maxf(10.0, sr_b * 0.32), 0.0, TAU, 22, Color(0, 0, 0, 0.7), 4.0, true)
+						draw_arc(p, maxf(10.0, sr_b * 0.32), 0.0, TAU, 22, UITheme.accent(), 2.2, true)
+						break
+	elif st == "religion":
+		var rid_rel: int = int(selected.get("id", -1))
+		var rel_col: Color = Color("#e7ce8a")
+		for c_def: Variant in world.religions:
+			if typeof(c_def) == TYPE_DICTIONARY and int((c_def as Dictionary).get("id", -1)) == rid_rel:
+				var col_v: Variant = (c_def as Dictionary).get("color", "#e7ce8a")
+				if typeof(col_v) == TYPE_STRING and str(col_v) != "":
+					rel_col = Color(str(col_v))
+				break
+		for r3: RegionState in world.regions:
+			if r3.owner >= 0 and r3.land:
+				var c3: CivilizationState = world.civ(r3.owner)
+				if c3 != null and (c3.religion_id == rid_rel or float(c3.religion_mix.get(str(rid_rel), 0.0)) > 0.2):
+					var c3s: Vector2 = _screen_center(r3)
+					if c3s.x > -rad * 2.0 and c3s.y > -rad * 2.0 and c3s.x < size.x + rad * 2.0 and c3s.y < size.y + rad * 2.0:
+						draw_polyline(_blob_loop(r3.id, c3s, rad * 1.0), _alpha(rel_col.lightened(0.2), 0.7 + 0.2 * pulse), maxf(1.8, rad * 0.08), true)
 	elif st == "war":
 		var war: WarState = null
 		for w: WarState in world.wars:
@@ -676,31 +1780,62 @@ func _draw_selection(rad: float) -> void:
 				if cap != null:
 					var rc: RegionState = world.region(cap.region_id)
 					if rc != null:
-						draw_polyline(_hex_loop(_screen_center(rc), rad), _alpha(UITheme.bad(), 0.85), maxf(2.0, rad * 0.09), true)
+						draw_polyline(_blob_loop(rc.id, _screen_center(rc), rad * 1.02), _alpha(UITheme.bad(), 0.85), maxf(2.0, rad * 0.09), true)
 	elif st == "route":
 		for rt: TradeRouteState in world.trade_routes:
 			if rt.id == int(selected.get("id", -1)):
-				var sa: SettlementState = world.settlement(rt.a_settlement)
-				var sb: SettlementState = world.settlement(rt.b_settlement)
-				if sa != null and sb != null:
-					var ra: RegionState = world.region(sa.region_id)
-					var rb: RegionState = world.region(sb.region_id)
-					if ra != null and rb != null:
-						var a: Vector2 = _screen_center(ra)
-						var b: Vector2 = _screen_center(rb)
-						var mid: Vector2 = (a + b) * 0.5 + (b - a).orthogonal().normalized() * minf(rad * 3.6, a.distance_to(b) * 0.16)
-						var pts: PackedVector2Array = PackedVector2Array()
-						for i: int in range(17):
-							var t: float = float(i) / 16.0
-							pts.append(a.lerp(mid, t).lerp(mid.lerp(b, t), t))
-						draw_polyline(pts, Color(0, 0, 0, 0.7), maxf(5.0, rad * 0.24), true)
-						draw_polyline(pts, UITheme.accent(), maxf(2.2, rad * 0.11), true)
+				var g: Dictionary = _draw_route_geometry(rt, rad)
+				if not g.is_empty():
+					var pts: PackedVector2Array = _bezier_pts(g["a"], g["mid"], g["b"], 16)
+					draw_polyline(pts, Color(0, 0, 0, 0.6), maxf(5.0, rad * 0.24), true)
+					draw_polyline(pts, UITheme.accent(), maxf(2.2, rad * 0.11), true)
 				break
 
 
+# ----------------------------- SETTLEMENTS --------------------------------
+
+func _tier_rank(tier: String) -> int:
+	match tier:
+		"Village": return 1
+		"Large Village": return 2
+		"Town": return 3
+		"City": return 4
+		"Metropolis": return 5
+	return 1
+
+
+func _settle_radius(s: SettlementState, rad: float) -> float:
+	var rank: int = _tier_rank(s.tier)
+	var base: float = rad * (0.34 + 0.085 * float(rank))
+	base *= clampf(0.82 + log(maxf(1.0, s.population)) * 0.045, 0.8, 1.32)
+	return clampf(base, 6.0, rad * 1.04)
+
+
+func _civ_roof_palette(civ: CivilizationState) -> Array:
+	# Derived from culture architecture name so each culture looks distinct.
+	var cult_id: String = civ.culture_id if civ != null else ""
+	var arch: String = civ.culture_architecture.to_lower() if civ != null else ""
+	var palette: Array = [Color("#b8653f"), Color("#8e4b38"), Color("#c58a4a")] # warm terracotta default
+	if arch.contains("tier") or arch.contains("pagoda") or arch.contains("silk") or arch.contains("east"):
+		palette = [Color("#a94f38"), Color("#c7773c"), Color("#7e3b2e")]
+	elif arch.contains("marble") or arch.contains("column") or arch.contains("dome") or arch.contains("classical") or arch.contains("citadel"):
+		palette = [Color("#b8a98a"), Color("#c47a55"), Color("#8d988f")]
+	elif arch.contains("tent") or arch.contains("tribal") or arch.contains("thatch") or arch.contains("wood"):
+		palette = [Color("#b99a63"), Color("#9e7a4b"), Color("#7f6a4c")]
+	elif arch.contains("mud") or arch.contains("sand") or arch.contains("desert") or arch.contains("adobe"):
+		palette = [Color("#c9a06f"), Color("#b88a5c"), Color("#a77a52")]
+	elif arch.contains("steppe") or arch.contains("yurt") or arch.contains("nomad"):
+		palette = [Color("#c4b28a"), Color("#a88e5f"), Color("#8d7555")]
+	elif arch.contains("stone") or arch.contains("slate") or arch.contains("gothic") or arch.contains("north"):
+		palette = [Color("#6e7f8a"), Color("#8c6b58"), Color("#58646e")]
+	elif arch.contains("coral") or arch.contains("tropical") or arch.contains("bamboo") or arch.contains("stilt"):
+		palette = [Color("#c98b54"), Color("#a86b42"), Color("#d4b071")]
+	return palette
+
+
 func _draw_settlements(rad: float) -> void:
-	var zoom_ratio: float = clampf(zoom / maxf(fit_zoom, 0.001), 0.8, 1.9)
-	var fs: int = clampi(int(round(10.5 * pow(zoom_ratio, 0.35) * UITheme.font_scale)), 9, 16)
+	var zoom_ratio: float = zoom / maxf(fit_zoom, 0.001)
+	var fs: int = clampi(int(round(11.0 * pow(zoom_ratio, 0.32) * UITheme.font_scale)), 9, 17)
 	var font: Font = UITheme.body_font()
 	var show_all: bool = world.settlements.size() <= 30 or zoom >= fit_zoom * 1.22
 	var war_civs: Dictionary = {}
@@ -709,38 +1844,33 @@ func _draw_settlements(rad: float) -> void:
 			war_civs[w.attacker] = true
 			war_civs[w.defender] = true
 	var sel_sid: int = int(selected.get("id", -1)) if str(selected.get("type", "")) == "settlement" else -1
+	if str(selected.get("type", "")) == "building":
+		sel_sid = int(selected.get("sid", -1))
+	var detail: bool = _detail_zoom() and quality != "low" and rad >= 8.0
 	for s: SettlementState in world.settlements:
 		var r: RegionState = world.region(s.region_id)
 		if r == null:
 			continue
 		var c: Vector2 = _screen_center(r)
-		if c.x < -40.0 or c.y < -40.0 or c.x > size.x + 40.0 or c.y > size.y + 40.0:
+		if c.x < -rad * 3.0 or c.y < -rad * 3.0 or c.x > size.x + rad * 3.0 or c.y > size.y + rad * 3.0:
 			continue
 		var civ: CivilizationState = world.civ(s.civ_id)
-		var col: Color = UITheme.civ_color(civ)
-		var is_cap: bool = civ != null and civ.capital_id == s.id
-		var mr: float = clampf(rad * (0.34 if is_cap else 0.27), 3.4, 9.0)
-		# Halo and marker.
-		draw_circle(c, mr + 2.6, Color(0.02, 0.03, 0.05, 0.88))
-		if is_cap:
-			var d: float = mr * 1.55
-			var diamond: PackedVector2Array = PackedVector2Array([
-				c + Vector2(0, -d), c + Vector2(d, 0), c + Vector2(0, d), c + Vector2(-d, 0), c + Vector2(0, -d)
-			])
-			draw_colored_polygon(PackedVector2Array([diamond[0], diamond[1], diamond[2], diamond[3]]), col)
-			draw_polyline(diamond, Color(1.0, 0.96, 0.86, 0.95), 1.6, true)
-			draw_circle(c, mr * 0.42, Color(0.05, 0.06, 0.08, 0.95))
+		var sr: float = _settle_radius(s, rad)
+		if detail:
+			_draw_settlement_cluster(s, c, rad, sr, civ)
 		else:
-			draw_circle(c, mr + 1.0, Color(0.96, 0.93, 0.86, 0.92))
-			draw_circle(c, mr, col)
-			draw_circle(c + Vector2(-mr * 0.28, -mr * 0.28), maxf(0.8, mr * 0.26), Color(1, 1, 1, 0.38))
-		# Distress or war indicators.
-		var starving: bool = s.last_food_ratio < 0.8 or s.epidemic_months > 0
-		if starving:
-			draw_circle(c + Vector2(mr + 2.6, -mr - 1.8), 3.0, UITheme.bad())
-			draw_circle(c + Vector2(mr + 2.6, -mr - 1.8), 1.2, Color(1, 1, 1, 0.85))
+			_draw_settlement_icon(s, c, rad, sr, civ)
+		# Animated citizens wandering the settlement.
+		if _citizens_visible(rad) and (detail or zoom >= fit_zoom * 0.9):
+			_draw_citizens(s, c, rad, sr, civ)
+		# War indicator.
+		var is_cap: bool = civ != null and civ.capital_id == s.id
 		if is_cap and war_civs.has(s.civ_id) and civ != null:
-			draw_arc(c, mr + 6.5, 0.0, TAU, 26, UITheme.bad(), 2.0, true)
+			draw_arc(c, sr * 1.34 + 4.0, 0.0, TAU, 28, _alpha(UITheme.bad(), 0.85), maxf(2.0, rad * 0.075), true)
+		if s.last_food_ratio < 0.8 or s.epidemic_months > 0:
+			var warn_p: Vector2 = c + Vector2(sr * 1.1 + 3.0, -sr * 0.95 - 2.0)
+			draw_circle(warn_p, maxf(3.4, sr * 0.16), Color(0.1, 0.04, 0.04, 0.85))
+			draw_circle(warn_p, maxf(2.4, sr * 0.11), UITheme.bad() if s.epidemic_months > 0 else UITheme.warn())
 		# Label.
 		var show_label: bool = show_all or is_cap or _label_ids.has(s.id) or s.id == sel_sid or s.id == _hover_settlement
 		if not show_label:
@@ -758,18 +1888,422 @@ func _draw_settlements(rad: float) -> void:
 			"environment":
 				if r.anomaly != "":
 					txt = "%s · %s" % [s.name, r.anomaly_display()]
+			"religion":
+				if civ != null:
+					txt = "%s · %s" % [s.name, ReligionSim.religion_name(world, civ.religion_id)]
+			"society":
+				if civ != null:
+					txt = "%s · %s" % [s.name, SocietySim.society_name(civ.society_type)]
 		var tsize: Vector2 = font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
-		var label_y: float = c.y + mr + 6.0 + float(fs)
+		var label_y: float = c.y + sr * 1.08 + 7.0
 		var lx: float = c.x - tsize.x * 0.5
-		var ly: float = c.y + mr + 6.0
-		var pill: Rect2 = Rect2(lx - 5.0, ly, tsize.x + 10.0, float(fs) + 6.0)
+		var ly: float = label_y + float(fs)
+		var pill: Rect2 = Rect2(lx - 6.0, label_y, tsize.x + 12.0, float(fs) + 7.0)
 		var is_sel: bool = s.id == sel_sid
-		var pill_bg: Color = Color(0.04, 0.06, 0.09, 0.9) if not UITheme.high_contrast else Color(0.0, 0.0, 0.0, 0.95)
+		var pill_bg: Color = Color(0.045, 0.07, 0.09, 0.86) if not UITheme.high_contrast else Color(0.0, 0.0, 0.0, 0.95)
 		if is_sel:
 			pill_bg = Color(UITheme.accent().r * 0.22, UITheme.accent().g * 0.2, UITheme.accent().b * 0.15, 0.95)
-		draw_style_box(UIKit.sb(pill_bg, UITheme.accent() if is_sel else Color(1, 1, 1, 0.12), 5, 1), pill)
-		draw_string(font, Vector2(lx, label_y - 2.0 + float(fs) * 0.1), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, UITheme.accent() if is_sel else UITheme.text())
+		# Soft label shadow then pill.
+		draw_style_box(UIKit.sb(Color(0, 0, 0, 0.25), Color(0, 0, 0, 0), 6, 0), Rect2(pill.position + Vector2(1.5, 2.0), pill.size))
+		draw_style_box(UIKit.sb(pill_bg, UITheme.accent() if is_sel else Color(1, 1, 1, 0.14), 6, 1), pill)
+		if is_cap:
+			# Tiny star before capital names.
+			draw_circle(Vector2(pill.position.x + 8.0, label_y + 4.0), 2.6, UITheme.accent() if not is_sel else UITheme.text())
+		draw_string(font, Vector2(lx, ly - 1.2), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, UITheme.accent() if is_sel else UITheme.text())
 
+
+func _draw_settlement_icon(s: SettlementState, c: Vector2, rad: float, sr: float, civ: CivilizationState) -> void:
+	var col: Color = UITheme.civ_color(civ)
+	var is_cap: bool = civ != null and civ.capital_id == s.id
+	draw_circle(c + Vector2(1.5, 3.0), sr * 0.95 + 2.0, Color(0.04, 0.07, 0.08, 0.35))
+	var roof: Color = _civ_roof_palette(civ)[0]
+	var wall: Color = Color("#e7d7b6")
+	# Clearing.
+	draw_circle(c, sr * 1.05, _alpha(Color("#c9b586"), 0.7))
+	# A few little roofs.
+	var count: int = clampi(1 + _tier_rank(s.tier), 2, 5)
+	for i: int in range(count):
+		var ang: float = -PI * 0.9 + float(i) * 1.2
+		var p: Vector2 = c + _polar(ang, sr * 0.42)
+		var bw: float = sr * 0.34
+		var bh: float = sr * 0.3
+		draw_rect(Rect2(p.x - bw * 0.5, p.y - bh * 0.2, bw, bh), wall)
+		draw_colored_polygon(PackedVector2Array([Vector2(p.x - bw * 0.62, p.y - bh * 0.2), Vector2(p.x, p.y - bh * 0.95), Vector2(p.x + bw * 0.62, p.y - bh * 0.2)]), roof.lerp(col, 0.2))
+	if is_cap:
+		var d: float = sr * 0.62
+		draw_colored_polygon(PackedVector2Array([c + Vector2(0, -d), c + Vector2(d, 0), c + Vector2(0, d), c + Vector2(-d, 0)]), col)
+		draw_polyline(PackedVector2Array([c + Vector2(0, -d), c + Vector2(d, 0), c + Vector2(0, d), c + Vector2(-d, 0), c + Vector2(0, -d)]), Color(1.0, 0.96, 0.86, 0.95), 1.6, true)
+		draw_circle(c, d * 0.32, Color(0.05, 0.06, 0.08, 0.95))
+	else:
+		draw_circle(c, sr * 0.22, Color(1, 0.95, 0.82, 0.9))
+		draw_circle(c, sr * 0.12, col.darkened(0.15))
+
+
+func _draw_settlement_cluster(s: SettlementState, c: Vector2, rad: float, sr: float, civ: CivilizationState) -> void:
+	var feat: Dictionary = _settle_feat.get(s.id, {})
+	if feat.is_empty():
+		_draw_settlement_icon(s, c, rad, sr, civ)
+		return
+	var col: Color = UITheme.civ_color(civ)
+	var palette: Array = _civ_roof_palette(civ)
+	var roof_col: Color = palette[0]
+	var roof_col2: Color = palette[1]
+	var wall_col: Color = Color("#ead9b8")
+	var is_cap: bool = civ != null and civ.capital_id == s.id
+	var rank: int = _tier_rank(s.tier)
+	var tribal: bool = civ != null and (civ.society_type in ["tribal", "clan", "nomadic"] or civ.government in ["tribal_confederation", "clan_chiefdom"])
+	var fortified: bool = rank >= 4 or s.infrastructure >= 68.0 or (civ != null and civ.society_type == "feudal" and rank >= 3)
+	var religious_center: bool = civ != null and (civ.government == "theocracy" or civ.clergy_power > 0.48) or s.buildings.has("temple") or s.buildings.has("cathedral") or s.buildings.has("church") or s.buildings.has("shrine")
+	var industrial: bool = civ != null and (civ.society_type == "industrial" or s.buildings.has("workshop") and s.buildings.has("smelter") or s.buildings.has("factory") or s.buildings.has("foundry"))
+	# Clearing and soft shadow.
+	draw_circle(c + Vector2(rad * 0.08, rad * 0.16), sr * 1.2, Color(0.05, 0.09, 0.09, 0.22))
+	draw_colored_polygon(_hex_points(c + Vector2(0, rad * 0.08), sr * 1.14), Color("#c8b17d"))
+	draw_colored_polygon(_hex_points(c + Vector2(0, rad * 0.08) + Vector2(rad * 0.08, rad * 0.13), sr * 1.04), Color(0.1, 0.08, 0.04, 0.18))
+	draw_colored_polygon(_hex_points(c + Vector2(0, rad * 0.06), sr), Color("#d6c08b"))
+	draw_circle(c + Vector2(-sr * 0.1, -sr * 0.06), sr * 0.72, _alpha(Color("#e1cc98"), 0.5))
+	# Fortification walls behind buildings.
+	if fortified and not tribal:
+		var wall_r: float = sr * 1.04
+		draw_arc(c + Vector2(0, rad * 0.05), wall_r, 0.0, TAU, 30, Color("#7f7463"), maxf(2.4, sr * 0.1), true)
+		draw_arc(c + Vector2(0, rad * 0.05), wall_r, PI * 0.85, PI * 2.15, 26, Color("#a99c84"), maxf(1.5, sr * 0.045), true)
+		var towers: int = 8 if rank >= 4 else 6
+		for i: int in range(towers):
+			var ang: float = float(i) * TAU / float(towers) + 0.2
+			if absf(ang - PI * 0.5) < 0.5:
+				continue
+			var tp: Vector2 = c + Vector2(cos(ang), sin(ang)) * wall_r + Vector2(0, rad * 0.05)
+			draw_rect(Rect2(tp.x - sr * 0.07, tp.y - sr * 0.11, sr * 0.14, sr * 0.16), Color("#958873"))
+			draw_circle(tp + Vector2(0, -sr * 0.1), sr * 0.085, Color("#b3a58c"))
+		# Gatehouse at the south.
+		var gate: Vector2 = c + Vector2(0, rad * 0.05 + wall_r)
+		draw_rect(Rect2(gate.x - sr * 0.16, gate.y - sr * 0.15, sr * 0.32, sr * 0.2), Color("#a3947d"))
+		draw_rect(Rect2(gate.x - sr * 0.07, gate.y - sr * 0.09, sr * 0.14, sr * 0.14), Color("#4d3b2a"))
+	# Fields inside the clearing ring (cropland color patches).
+	var fields: Array = feat.get("fields", [])
+	if int(s.buildings.get("cropland", 0)) + int(s.buildings.get("orchard", 0)) + int(s.buildings.get("market_garden", 0)) > 0:
+		for i2: int in range(mini(3, fields.size())):
+			var f: Dictionary = fields[i2]
+			var fp: Vector2 = c + _polar(float(f["a"]) + 0.9, sr * 0.86)
+			draw_circle(fp, sr * 0.16, _alpha(Color("#d6b65e") if float(f["c"]) > 0.4 else Color("#91b253"), 0.55))
+	# Houses count grows with tier and housing level.
+	var house_count: int = clampi(3 + rank * 3 + int(s.buildings.get("house", 0)), 3, 20)
+	if s.population < 150.0:
+		house_count = mini(house_count, 3)
+	if tribal:
+		house_count = clampi(2 + rank * 2, 2, 12)
+	var houses: Array = feat.get("houses", [])
+	for i3: int in range(mini(house_count, houses.size())):
+		var h: Dictionary = houses[i3]
+		var hp: Vector2 = c + _polar(float(h["a"]), float(h["d"]) * sr * 0.82) + Vector2(0, rad * 0.04)
+		var hsize: float = sr * 0.23 * float(h["s"])
+		if tribal:
+			_draw_tent(hp, hsize * 1.25, roof_col.lerp(wall_col, 0.35), float(h["tone"]), col)
+		else:
+			_draw_house(hp, hsize, roof_col if float(h["roof"]) > 0.45 else roof_col2, wall_col, float(h["tone"]), float(h["floor"]) > 0.7, col)
+	# Market stalls around the plaza.
+	var stalls: Array = feat.get("stalls", [])
+	if s.buildings.has("market") or s.population >= 500.0:
+		for i4: int in range(mini(3, stalls.size())):
+			var stl: Dictionary = stalls[i4]
+			var sp: Vector2 = c + _polar(float(stl["a"]) + 0.6, sr * 0.44) + Vector2(0, rad * 0.04)
+			_draw_stall(sp, sr * 0.14, col, float(stl["c"]))
+	# Signature buildings from real owned buildings.
+	for sv: Variant in feat.get("structures", []):
+		var sd: Dictionary = sv
+		var bid: String = str(sd["bid"])
+		var kind: String = str(sd["kind"])
+		if kind == "farm" or kind == "house":
+			continue
+		var bp: Vector2 = c + _polar(float(sd["a"]), float(sd["d"]) * sr * 0.9) + Vector2(0, rad * 0.03)
+		var bscale: float = sr * 0.28 * float(sd["s"]) * (1.0 + 0.08 * float(int(sd["level"]) - 1))
+		_draw_structure(bp, bscale, kind, int(sd["level"]), roof_col, roof_col2, wall_col, col, is_cap and kind == "civic", float(sd["tone"]))
+	# Capital keep / council hall at the heart.
+	if is_cap or s.buildings.has("council_hall") or rank >= 3:
+		var keep_size: float = sr * (0.34 if is_cap else 0.27)
+		_draw_structure(c + Vector2(0, -sr * 0.02), keep_size, "civic", int(s.buildings.get("council_hall", 1)) + (1 if is_cap else 0), roof_col, roof_col2, Color("#eadfca"), col, true, 0.5)
+		# Banner flying from the keep.
+		var banner_x: float = c.x + keep_size * 0.2
+		var top_y: float = c.y - sr * 0.02 - keep_size * 1.75
+		var wave: float = 0.0 if reduced_motion else sin(_time * 2.2 + float(s.id)) * keep_size * 0.12
+		draw_line(Vector2(banner_x, top_y + keep_size * 0.5), Vector2(banner_x, top_y - keep_size * 0.42), Color("#5d4a36"), maxf(1.2, sr * 0.045), true)
+		draw_colored_polygon(PackedVector2Array([Vector2(banner_x, top_y - keep_size * 0.42), Vector2(banner_x + keep_size * 0.5 + wave, top_y - keep_size * 0.27), Vector2(banner_x, top_y - keep_size * 0.08)]), col.lightened(0.18))
+	# Port docks extending toward the water.
+	if bool(feat.get("coastal", false)) and (s.population >= 360.0 or s.buildings.has("dock") or s.buildings.has("harbor") or s.buildings.has("port")):
+		var dir: Vector2 = _water_dirs.get(r_id_from_settlement(s), Vector2.ZERO)
+		if dir == Vector2.ZERO:
+			dir = Vector2(0.7, 0.7).normalized()
+		var dock_start: Vector2 = c + dir * sr * 0.78
+		var dock_end: Vector2 = c + dir * sr * 1.55
+		var side_d: Vector2 = dir.orthogonal()
+		var dock_pts: PackedVector2Array = PackedVector2Array([dock_start - side_d * sr * 0.13, dock_end - side_d * sr * 0.1, dock_end + side_d * sr * 0.1, dock_start + side_d * sr * 0.13])
+		draw_colored_polygon(dock_pts, Color("#9c764c"))
+		for pi: int in range(4):
+			var t: float = float(pi) / 3.0
+			var p_a: Vector2 = dock_start.lerp(dock_end, t) - side_d * sr * 0.12
+			var p_b: Vector2 = dock_start.lerp(dock_end, t) + side_d * sr * 0.12
+			draw_line(p_a, p_b, Color("#6e5234"), maxf(1.0, sr * 0.035), true)
+		# Bobbing boat at the dock.
+		var bob: float = 0.0 if reduced_motion else sin(_time * 1.8 + float(s.id)) * sr * 0.045
+		var boat_p: Vector2 = dock_end + dir * sr * 0.16 + Vector2(0, bob)
+		var hull: PackedVector2Array = PackedVector2Array([boat_p - side_d * sr * 0.2, boat_p + side_d * sr * 0.16 - dir * sr * 0.05, boat_p + side_d * sr * 0.2 + dir * sr * 0.05, boat_p - side_d * sr * 0.14 + dir * sr * 0.13])
+		draw_colored_polygon(hull, Color("#7b5637"))
+		draw_colored_polygon(PackedVector2Array([boat_p - side_d * sr * 0.03, boat_p + Vector2(0, -sr * 0.34), boat_p + side_d * sr * 0.18 - Vector2(0, sr * 0.08)]), Color("#f3ead4"))
+	# Industrial smoke plumes.
+	if industrial and not reduced_motion:
+		for k: int in range(3):
+			var smoke_ph: float = fmod(_time * 0.42 + float(k) * 0.33 + float(s.id) * 0.17, 1.0)
+			var sp2: Vector2 = c + Vector2(sr * (0.3 + 0.12 * float(k)), -sr * (0.34 + 0.25 * smoke_ph))
+			draw_circle(sp2, sr * (0.08 + 0.11 * smoke_ph), Color(0.86, 0.84, 0.8, 0.28 * (1.0 - smoke_ph)))
+	# Religious glow for holy cities.
+	if religious_center:
+		var r_pulse: float = 0.0 if reduced_motion else sin(_time * 1.2 + float(s.id)) * 0.04
+		draw_arc(c + Vector2(0, rad * 0.04), sr * (1.13 + r_pulse), 0.0, TAU, 28, _alpha(Color("#f4df9a"), 0.3), maxf(1.6, sr * 0.05), true)
+
+
+func r_id_from_settlement(s: SettlementState) -> int:
+	return s.region_id
+
+
+func _draw_house(p: Vector2, sz: float, roof: Color, wall: Color, tone: float, two_floor: bool, accent: Color) -> void:
+	var w: float = sz * 1.35
+	var h: float = sz * (1.08 if two_floor else 0.78)
+	# Shadow.
+	draw_colored_polygon(PackedVector2Array([Vector2(p.x - w * 0.55, p.y + sz * 0.3), Vector2(p.x + w * 0.75, p.y + sz * 0.3), Vector2(p.x + w * 0.55, p.y + sz * 0.58), Vector2(p.x - w * 0.35, p.y + sz * 0.55)]), Color(0.04, 0.08, 0.08, 0.25))
+	# Side wall for a little depth.
+	draw_rect(Rect2(p.x + w * 0.32, p.y - h, w * 0.24, h + sz * 0.2), wall.darkened(0.18))
+	# Front wall.
+	draw_rect(Rect2(p.x - w * 0.45, p.y - h, w * 0.8, h + sz * 0.2), wall.lerp(Color("#d4c4a4"), tone * 0.4))
+	# Timber framing lines for temperate / northern styles.
+	draw_line(Vector2(p.x - w * 0.45, p.y - h * 0.45), Vector2(p.x + w * 0.35, p.y - h * 0.45), wall.darkened(0.25), maxf(1.0, sz * 0.055), true)
+	# Door and window.
+	draw_rect(Rect2(p.x - w * 0.1, p.y - h * 0.32, w * 0.22, h * 0.32 + sz * 0.18), Color("#5e4630"))
+	if two_floor:
+		draw_rect(Rect2(p.x - w * 0.28, p.y - h * 0.86, w * 0.16, sz * 0.22), Color("#f4d985"))
+		draw_rect(Rect2(p.x + w * 0.13, p.y - h * 0.86, w * 0.16, sz * 0.22), Color("#f4d985"))
+	else:
+		draw_rect(Rect2(p.x + w * 0.12, p.y - h * 0.66, w * 0.15, sz * 0.2), Color("#f4d985") if tone > 0.35 else Color("#4e5c63"))
+	# Roof: warm gabled roof with highlight edge.
+	var roof_top: Vector2 = Vector2(p.x - w * 0.02, p.y - h - sz * 0.66)
+	draw_colored_polygon(PackedVector2Array([Vector2(p.x - w * 0.58, p.y - h), roof_top, Vector2(p.x + w * 0.5, p.y - h)]), roof)
+	draw_colored_polygon(PackedVector2Array([Vector2(p.x + w * 0.32, p.y - h), roof_top, Vector2(p.x + w * 0.5, p.y - h)]), roof.darkened(0.18))
+	draw_polyline(PackedVector2Array([Vector2(p.x - w * 0.58, p.y - h), roof_top, Vector2(p.x + w * 0.5, p.y - h)]), Color(0.1, 0.07, 0.05, 0.45), maxf(1.0, sz * 0.055), true)
+	# Tiny chimney with hearth smoke.
+	draw_rect(Rect2(p.x + w * 0.18, roof_top.y + sz * 0.2, sz * 0.12, sz * 0.36), roof.darkened(0.28))
+	if not reduced_motion and tone > 0.45:
+		var t: float = fmod(_time * 0.35 + float(p.x + p.y) * 0.011, 1.0)
+		draw_circle(Vector2(p.x + w * 0.24 + t * sz * 0.25, roof_top.y + sz * 0.12 - t * sz * 0.65), sz * (0.07 + t * 0.09), Color(0.95, 0.93, 0.88, 0.2 * (1.0 - t)))
+	if accent.a > 0.0 and roof_top != Vector2.ZERO:
+		pass
+
+
+func _draw_tent(p: Vector2, sz: float, cloth: Color, tone: float, accent: Color) -> void:
+	var w: float = sz * 1.3
+	draw_circle(p + Vector2(sz * 0.25, sz * 0.42), sz * 0.8, Color(0.04, 0.08, 0.08, 0.22))
+	var tip: Vector2 = p + Vector2(0, -sz * 1.35)
+	draw_colored_polygon(PackedVector2Array([Vector2(p.x - w * 0.55, p.y + sz * 0.35), tip, Vector2(p.x + w * 0.55, p.y + sz * 0.35)]), cloth.lerp(Color("#d6b98c"), tone * 0.35))
+	draw_colored_polygon(PackedVector2Array([tip, Vector2(p.x + w * 0.2, p.y + sz * 0.35), Vector2(p.x + w * 0.55, p.y + sz * 0.35)]), cloth.darkened(0.18))
+	draw_line(tip, tip + Vector2(-w * 0.12, -sz * 0.18), Color("#69513a"), maxf(1.0, sz * 0.05), true)
+	draw_line(tip, tip + Vector2(w * 0.12, -sz * 0.16), Color("#69513a"), maxf(1.0, sz * 0.05), true)
+	# Painted band.
+	draw_line(Vector2(p.x - w * 0.30, p.y + sz * 0.02), Vector2(p.x + w * 0.30, p.y + sz * 0.02), _alpha(accent.lightened(0.2), 0.85), maxf(1.2, sz * 0.07), true)
+	draw_colored_polygon(PackedVector2Array([Vector2(p.x - w * 0.12, p.y + sz * 0.35), Vector2(p.x, p.y - sz * 0.08), Vector2(p.x + w * 0.12, p.y + sz * 0.35)]), Color("#4d3928"))
+
+
+func _draw_stall(p: Vector2, sz: float, accent: Color, tone: float) -> void:
+	draw_rect(Rect2(p.x - sz, p.y - sz * 0.2, sz * 2.0, sz * 0.8), Color("#7c5d3e"))
+	draw_line(Vector2(p.x - sz * 0.8, p.y - sz * 0.2), Vector2(p.x - sz * 0.8, p.y - sz * 1.1), Color("#5c432c"), maxf(1.0, sz * 0.15), true)
+	draw_line(Vector2(p.x + sz * 0.8, p.y - sz * 0.2), Vector2(p.x + sz * 0.8, p.y - sz * 1.1), Color("#5c432c"), maxf(1.0, sz * 0.15), true)
+	var c1: Color = accent.lightened(0.22)
+	var c2: Color = Color("#efe1c2")
+	var n: int = 4
+	for i: int in range(n):
+		var x0: float = p.x - sz * 1.05 + float(i) * sz * 2.1 / float(n)
+		var x1: float = x0 + sz * 2.1 / float(n)
+		var top_y: float = p.y - sz * 1.45
+		draw_colored_polygon(PackedVector2Array([Vector2(x0, p.y - sz * 0.85), Vector2(x1, p.y - sz * 0.85), Vector2(x1 + sz * 0.08, top_y), Vector2(x0 + sz * 0.08, top_y)]), c1 if i % 2 == 0 else c2)
+	# Tiny goods on the counter.
+	draw_circle(Vector2(p.x - sz * 0.4, p.y - sz * 0.1), sz * 0.16, Color("#d8a24b") if tone > 0.5 else Color("#84a957"))
+	draw_circle(Vector2(p.x + sz * 0.1, p.y - sz * 0.08), sz * 0.14, Color("#b65b42"))
+	draw_circle(Vector2(p.x + sz * 0.48, p.y - sz * 0.1), sz * 0.13, Color("#6b93b0"))
+
+
+func _draw_structure(p: Vector2, sz: float, kind: String, level: int, roof: Color, roof2: Color, wall: Color, accent: Color, grand: bool, tone: float) -> void:
+	match kind:
+		"temple":
+			var w: float = sz * 1.9
+			var h: float = sz * 1.1
+			draw_circle(p + Vector2(sz * 0.3, sz * 0.5), sz * 1.1, Color(0.04, 0.08, 0.08, 0.22))
+			# Stepped plinth.
+			draw_rect(Rect2(p.x - w * 0.62, p.y + sz * 0.22, w * 1.24, sz * 0.22), Color("#c8bda6"))
+			draw_rect(Rect2(p.x - w * 0.55, p.y - h * 0.05, w * 1.1, sz * 0.3), Color("#ddd2bc"))
+			# Columns.
+			draw_rect(Rect2(p.x - w * 0.42, p.y - h * 0.8, w * 0.84, h * 0.78), Color("#e8dfcc"))
+			for i: int in range(4):
+				var cx: float = p.x - w * 0.42 + float(i) * w * 0.28
+				draw_line(Vector2(cx, p.y - h * 0.78), Vector2(cx, p.y - h * 0.05), Color("#b8aa90"), maxf(1.2, sz * 0.09), true)
+			# Roof / dome / spire.
+			draw_colored_polygon(PackedVector2Array([Vector2(p.x - w * 0.62, p.y - h * 0.78), Vector2(p.x, p.y - h * 1.28), Vector2(p.x + w * 0.62, p.y - h * 0.78)]), roof2.lerp(Color("#e8d6a2"), 0.4))
+			if level >= 2 or grand:
+				draw_circle(Vector2(p.x, p.y - h * 1.2), w * 0.2, Color("#ecd58e"))
+				draw_line(Vector2(p.x, p.y - h * 1.2), Vector2(p.x, p.y - h * 1.75), Color("#d5b25e"), maxf(1.4, sz * 0.08), true)
+				draw_circle(Vector2(p.x, p.y - h * 1.78), sz * 0.14, Color("#f3df9a"))
+			else:
+				draw_line(Vector2(p.x, p.y - h * 1.28), Vector2(p.x, p.y - h * 1.55), Color("#d5b25e"), maxf(1.2, sz * 0.07), true)
+			draw_rect(Rect2(p.x - sz * 0.16, p.y - h * 0.3, sz * 0.32, h * 0.3), Color("#4f3c2a"))
+		"market":
+			_draw_stall(p, sz * 0.85, accent, tone)
+			_draw_stall(p + Vector2(sz * 1.15, sz * 0.28), sz * 0.62, roof2, 1.0 - tone)
+		"civic":
+			var w2: float = sz * (2.1 if grand else 1.65)
+			var h2: float = sz * (1.35 if grand else 1.0)
+			draw_circle(p + Vector2(sz * 0.3, sz * 0.55), sz * 1.15, Color(0.04, 0.08, 0.08, 0.24))
+			# Main hall.
+			draw_rect(Rect2(p.x - w2 * 0.5, p.y - h2 * 0.7, w2, h2 * 0.7 + sz * 0.3), wall)
+			draw_rect(Rect2(p.x + w2 * 0.22, p.y - h2 * 0.7, w2 * 0.28, h2 * 0.7 + sz * 0.3), wall.darkened(0.16))
+			# Roof.
+			draw_colored_polygon(PackedVector2Array([Vector2(p.x - w2 * 0.58, p.y - h2 * 0.7), Vector2(p.x, p.y - h2 * 1.15), Vector2(p.x + w2 * 0.58, p.y - h2 * 0.7)]), roof)
+			draw_colored_polygon(PackedVector2Array([Vector2(p.x + w2 * 0.12, p.y - h2 * 0.7), Vector2(p.x, p.y - h2 * 1.15), Vector2(p.x + w2 * 0.58, p.y - h2 * 0.7)]), roof.darkened(0.16))
+			# Tower.
+			var tw: float = sz * 0.55
+			var th: float = sz * (1.75 if grand else 1.3)
+			draw_rect(Rect2(p.x - tw * 0.5, p.y - th, tw, th + sz * 0.2), wall.lightened(0.05))
+			draw_colored_polygon(PackedVector2Array([Vector2(p.x - tw * 0.62, p.y - th), Vector2(p.x, p.y - th - sz * 0.62), Vector2(p.x + tw * 0.62, p.y - th)]), roof2)
+			# Windows and door.
+			draw_rect(Rect2(p.x - tw * 0.14, p.y - th * 0.74, tw * 0.28, tw * 0.44), Color("#f4d985"))
+			draw_rect(Rect2(p.x - w2 * 0.26, p.y - h2 * 0.12, w2 * 0.16, h2 * 0.42), Color("#5a422c"))
+			draw_rect(Rect2(p.x - w2 * 0.02, p.y - h2 * 0.46, w2 * 0.12, h2 * 0.16), Color("#f4d985"))
+		"military":
+			var w3: float = sz * 1.75
+			var h3: float = sz * 1.0
+			draw_circle(p + Vector2(sz * 0.25, sz * 0.5), sz, Color(0.04, 0.08, 0.08, 0.22))
+			draw_rect(Rect2(p.x - w3 * 0.5, p.y - h3 * 0.7, w3, h3 * 0.7 + sz * 0.28), Color("#8f8a80"))
+			# Crenellations.
+			for i: int in range(4):
+				var bx: float = p.x - w3 * 0.5 + float(i) * w3 * 0.27
+				draw_rect(Rect2(bx, p.y - h3 * 0.9, w3 * 0.16, h3 * 0.24), Color("#9f998d"))
+			# Corner tower.
+			draw_rect(Rect2(p.x + w3 * 0.25, p.y - h3 * 1.25, w3 * 0.32, h3 * 1.25 + sz * 0.3), Color("#a39d91"))
+			draw_colored_polygon(PackedVector2Array([Vector2(p.x + w3 * 0.2, p.y - h3 * 1.25), Vector2(p.x + w3 * 0.41, p.y - h3 * 1.72), Vector2(p.x + w3 * 0.62, p.y - h3 * 1.25)]), roof.darkened(0.1))
+			draw_rect(Rect2(p.x - w3 * 0.14, p.y - h3 * 0.22, w3 * 0.22, h3 * 0.24), Color("#4c3b2c"))
+			# Spear / banner.
+			draw_line(Vector2(p.x - w3 * 0.3, p.y - h3 * 0.7), Vector2(p.x - w3 * 0.3, p.y - h3 * 1.55), Color("#5d4a36"), maxf(1.2, sz * 0.06), true)
+			draw_colored_polygon(PackedVector2Array([Vector2(p.x - w3 * 0.3, p.y - h3 * 1.55), Vector2(p.x - w3 * 0.05, p.y - h3 * 1.38), Vector2(p.x - w3 * 0.3, p.y - h3 * 1.22)]), accent)
+		"port":
+			# Boathouse with painted roof and mast.
+			var w4: float = sz * 1.55
+			var h4: float = sz * 0.85
+			draw_rect(Rect2(p.x - w4 * 0.5, p.y - h4 * 0.55, w4, h4 * 0.55 + sz * 0.24), wall.darkened(0.06))
+			draw_colored_polygon(PackedVector2Array([Vector2(p.x - w4 * 0.6, p.y - h4 * 0.55), Vector2(p.x, p.y - h4 * 0.98), Vector2(p.x + w4 * 0.6, p.y - h4 * 0.55)]), roof2)
+			draw_line(Vector2(p.x + w4 * 0.28, p.y - h4 * 0.6), Vector2(p.x + w4 * 0.28, p.y - h4 * 1.55), Color("#5d4631"), maxf(1.2, sz * 0.06), true)
+			draw_colored_polygon(PackedVector2Array([Vector2(p.x + w4 * 0.3, p.y - h4 * 1.5), Vector2(p.x + w4 * 0.72, p.y - h4 * 1.05), Vector2(p.x + w4 * 0.3, p.y - h4 * 0.9)]), Color("#f1e6cf"))
+			draw_circle(Vector2(p.x - w4 * 0.2, p.y - h4 * 0.2), maxf(1.4, sz * 0.14), Color("#7da1b5"))
+		"industry":
+			var w5: float = sz * 1.7
+			var h5: float = sz * 0.9
+			draw_rect(Rect2(p.x - w5 * 0.5, p.y - h5 * 0.5, w5, h5 * 0.5 + sz * 0.24), Color("#8b867c"))
+			# Saw-tooth roof.
+			for i: int in range(3):
+				var rx: float = p.x - w5 * 0.5 + float(i) * w5 / 3.0
+				draw_colored_polygon(PackedVector2Array([Vector2(rx, p.y - h5 * 0.5), Vector2(rx + w5 / 6.0, p.y - h5 * 0.98), Vector2(rx + w5 / 3.0, p.y - h5 * 0.5)]), roof.darkened(0.15))
+			# Chimneys.
+			for ci: int in range(2):
+				var chx: float = p.x - w5 * 0.24 + float(ci) * w5 * 0.44
+				draw_rect(Rect2(chx, p.y - h5 * 1.7, sz * 0.2, h5 * 1.2), Color("#6e655a"))
+				draw_rect(Rect2(chx - sz * 0.03, p.y - h5 * 1.76, sz * 0.26, sz * 0.12), Color("#5a5249"))
+			draw_rect(Rect2(p.x - w5 * 0.12, p.y - h5 * 0.1, w5 * 0.2, h5 * 0.32), Color("#f1a94e"))
+		"scholar":
+			var w6: float = sz * 1.55
+			var h6: float = sz * 0.95
+			draw_rect(Rect2(p.x - w6 * 0.5, p.y - h6 * 0.55, w6, h6 * 0.55 + sz * 0.24), wall.lightened(0.04))
+			draw_colored_polygon(PackedVector2Array([Vector2(p.x - w6 * 0.58, p.y - h6 * 0.55), Vector2(p.x, p.y - h6 * 1.08), Vector2(p.x + w6 * 0.58, p.y - h6 * 0.55)]), roof2.lerp(Color("#5f8796"), 0.25))
+			# Arched window and small hanging sign.
+			draw_circle(Vector2(p.x, p.y - h6 * 0.3), sz * 0.2, Color("#f4e4a8"))
+			draw_rect(Rect2(p.x - sz * 0.12, p.y - h6 * 0.3, sz * 0.24, sz * 0.32), Color("#e7d69d"))
+			draw_line(Vector2(p.x - w6 * 0.48, p.y - h6 * 0.42), Vector2(p.x + w6 * 0.48, p.y - h6 * 0.42), Color("#b8a98e"), maxf(1.0, sz * 0.06), true)
+		"well":
+			draw_circle(p, sz * 0.32, Color("#b5a88f"))
+			draw_circle(p, sz * 0.2, Color("#4e8da3"))
+			draw_circle(p + Vector2(-sz * 0.05, -sz * 0.05), sz * 0.07, Color(0.85, 0.96, 1.0, 0.65))
+			draw_line(Vector2(p.x - sz * 0.38, p.y), Vector2(p.x - sz * 0.38, p.y - sz * 0.7), Color("#6b5035"), maxf(1.0, sz * 0.08), true)
+			draw_line(Vector2(p.x + sz * 0.38, p.y), Vector2(p.x + sz * 0.38, p.y - sz * 0.7), Color("#6b5035"), maxf(1.0, sz * 0.08), true)
+			draw_colored_polygon(PackedVector2Array([Vector2(p.x - sz * 0.52, p.y - sz * 0.7), Vector2(p.x, p.y - sz * 1.1), Vector2(p.x + sz * 0.52, p.y - sz * 0.7)]), roof)
+		_:
+			_draw_house(p, sz * 0.8, roof, wall, tone, level >= 2, accent)
+
+
+func _draw_citizens(s: SettlementState, c: Vector2, rad: float, sr: float, civ: CivilizationState) -> void:
+	var roster: Array = s.citizens
+	var col_base: Color = UITheme.civ_color(civ)
+	var sel_cit: int = int(selected.get("id", -1)) if str(selected.get("type", "")) == "citizen" else -1
+	for i: int in range(roster.size()):
+		if typeof(roster[i]) != TYPE_DICTIONARY:
+			continue
+		var cd: Dictionary = roster[i]
+		var p: Vector2 = _citizen_screen_pos(s, cd, i, c, rad)
+		var cid: int = int(cd.get("id", -1))
+		_draw_person(p, clampf(sr * 0.10, 1.4, 3.4), col_base, str(cd.get("class_id", "farmers")), cid == sel_cit or cid == _hover_citizen_id)
+	# Ambient villagers for large populations.
+	var ambient: int = 0
+	if s.population > 400.0:
+		ambient = clampi(int(s.population / 700.0), 1, 5 if quality == "high" else 2)
+	for a: int in range(ambient):
+		var look: float = float(a + 1) * 53.0 + float(s.id) * 7.0
+		var dir: float = 1.0 if a % 2 == 0 else -1.0
+		var ang: float = look * 0.9 + _time * (0.2 + 0.03 * float(a % 3)) * dir
+		var orb: float = sr * (0.26 + 0.08 * float(a % 3))
+		var p2: Vector2 = c + Vector2(cos(ang) * orb, sin(ang) * orb * 0.55) + Vector2(0, rad * 0.04)
+		_draw_person(p2, clampf(sr * 0.085, 1.2, 2.8), col_base.lerp(Color("#d9c7a0"), 0.35), "laborers", false)
+
+
+func _draw_person(p: Vector2, sz: float, base_col: Color, class_id: String, highlight: bool) -> void:
+	var tunic: Color = base_col.lightened(0.12)
+	match class_id:
+		"farmers": tunic = Color("#9c8a56")
+		"laborers": tunic = Color("#8a7d6b")
+		"artisans": tunic = Color("#b0744f")
+		"merchants": tunic = base_col.lightened(0.2)
+		"scholars": tunic = Color("#6f89b0")
+		"officials": tunic = Color("#8f6aa8")
+		"landowners": tunic = Color("#c7a14b")
+	# Shadow, tunic, head.
+	draw_circle(p + Vector2(sz * 0.5, sz * 1.15), sz * 0.85, Color(0.05, 0.08, 0.08, 0.28))
+	draw_line(p + Vector2(-sz * 0.28, sz * 0.55), p + Vector2(-sz * 0.28, sz * 1.1), Color("#4a3a2c"), maxf(1.0, sz * 0.34), true)
+	draw_line(p + Vector2(sz * 0.28, sz * 0.55), p + Vector2(sz * 0.28, sz * 1.1), Color("#4a3a2c"), maxf(1.0, sz * 0.34), true)
+	draw_circle(p, sz * 0.72, tunic)
+	draw_circle(p + Vector2(0, -sz * 1.02), sz * 0.48, Color("#e6c7a2"))
+	draw_circle(p + Vector2(0, -sz * 1.22), sz * 0.45, Color("#4a3628") if class_id != "landowners" else Color("#d9b75d"))
+	if highlight:
+		draw_arc(p + Vector2(0, -sz * 0.3), sz * 1.9, 0.0, TAU, 16, UITheme.accent(), maxf(1.4, sz * 0.35), true)
+
+
+# ----------------------------- ATMOSPHERE --------------------------------
+
+func _draw_atmosphere(rad: float) -> void:
+	# Soft vignette.
+	if quality != "low":
+		var edge: Color = Color(0.02, 0.05, 0.07, 0.22)
+		draw_rect(Rect2(0, 0, size.x, 26), _alpha(edge, 0.5))
+		draw_rect(Rect2(0, size.y - 24, size.x, 24), _alpha(edge, 0.5))
+	# Drifting cloud shadows and mist.
+	if show_weather and not reduced_motion and quality != "low":
+		var n: int = 5 if quality == "high" else 3
+		for i: int in range(n):
+			var cx: float = fmod(float(i) * 340.0 + _time * (5.0 + float(i) * 1.4), size.x + 420.0) - 210.0
+			var cy: float = 80.0 + float(i) * 137.0 + sin(_time * 0.16 + float(i)) * 26.0
+			var cw: float = 110.0 + float(i % 3) * 42.0
+			# Cloud shadow.
+			draw_circle(Vector2(cx + 34.0, cy + 26.0), cw * 0.62, Color(0.03, 0.08, 0.1, 0.055))
+			draw_circle(Vector2(cx + cw * 0.45, cy + 30.0), cw * 0.42, Color(0.03, 0.08, 0.1, 0.045))
+			# Wispy cloud.
+			var cloud_col: Color = Color(0.92, 0.96, 0.97, 0.075 if not UITheme.high_contrast else 0.03)
+			draw_circle(Vector2(cx, cy), cw * 0.42, cloud_col)
+			draw_circle(Vector2(cx + cw * 0.38, cy + 5.0), cw * 0.3, cloud_col)
+			draw_circle(Vector2(cx - cw * 0.35, cy + 8.0), cw * 0.26, cloud_col)
+	if UITheme.high_contrast:
+		draw_rect(Rect2(0, 0, size.x, size.y), Color(0, 0, 0, 0.0))
+
+
+# ----------------------------- TOOLTIP ------------------------------------
 
 func _region_title(r: RegionState) -> String:
 	if not r.land:
@@ -781,72 +2315,101 @@ func _region_title(r: RegionState) -> String:
 
 
 func _draw_tooltip() -> void:
-	var r: RegionState = null
-	var s: SettlementState = null
-	if _hover_settlement >= 0:
-		s = world.settlement(_hover_settlement)
-		if s != null:
-			r = world.region(s.region_id)
-	if r == null and _hover_region >= 0:
-		r = world.region(_hover_region)
-		if r != null and r.settlement_id >= 0:
-			s = world.settlement(r.settlement_id)
-	if r == null:
-		return
 	var lines: Array = []
-	lines.append({"text": _region_title(r), "size": 15, "display": true, "color": UITheme.text()})
-	if not r.land:
-		lines.append({"text": "Lake" if r.lake else "Open sea", "size": 11, "display": false, "color": UITheme.dim()})
-		if r.pollution > 0.15:
-			lines.append({"text": "Pollution %d%%" % int(round(r.pollution * 100.0)), "size": 11, "display": false, "color": UITheme.warn()})
+	# Citizen hover has priority.
+	if _hover_citizen_id >= 0:
+		var cz: Dictionary = {}
+		for s_c: SettlementState in world.settlements:
+			for cv: Variant in s_c.citizens:
+				if typeof(cv) == TYPE_DICTIONARY and int((cv as Dictionary).get("id", -1)) == _hover_citizen_id:
+					cz = cv
+					break
+			if not cz.is_empty():
+				break
+		if not cz.is_empty():
+			lines.append({"text": str(cz.get("name", "Citizen")), "size": 15, "display": true, "color": UITheme.text()})
+			lines.append({"text": SocietySim.describe_citizen(world, cz), "size": 11, "display": false, "color": UITheme.dim()})
+			lines.append({"text": "Aims to %s · click to inspect" % SocietySim.aspiration_name(str(cz.get("aspiration", "community"))).to_lower(), "size": 11, "display": false, "color": UITheme.accent()})
+	elif _hover_building_sid >= 0:
+		lines.append({"text": GameData.building_name(_hover_building_id), "size": 15, "display": true, "color": UITheme.text()})
+		var bs: SettlementState = world.settlement(_hover_building_sid)
+		if bs != null:
+			lines.append({"text": "%s · level %d · click to inspect" % [bs.name, int(bs.buildings.get(_hover_building_id, 0))], "size": 11, "display": false, "color": UITheme.dim()})
 	else:
-		if r.owner >= 0:
-			var civ: CivilizationState = world.civ(r.owner)
-			if civ != null:
-				lines.append({"text": "%s · %s" % [civ.name, civ.culture_name], "size": 11, "display": false, "color": UITheme.civ_color(civ).lightened(0.2)})
+		var r: RegionState = null
+		var s: SettlementState = null
+		if _hover_settlement >= 0:
+			s = world.settlement(_hover_settlement)
+			if s != null:
+				r = world.region(s.region_id)
+		if r == null and _hover_region >= 0:
+			r = world.region(_hover_region)
+			if r != null and r.settlement_id >= 0:
+				s = world.settlement(r.settlement_id)
+		if r == null:
+			return
+		lines.append({"text": _region_title(r), "size": 15, "display": true, "color": UITheme.text()})
+		if not r.land:
+			lines.append({"text": "Lake" if r.lake else "Open sea", "size": 11, "display": false, "color": UITheme.dim()})
+			if r.pollution > 0.15:
+				lines.append({"text": "Pollution %d%%" % int(round(r.pollution * 100.0)), "size": 11, "display": false, "color": UITheme.warn()})
 		else:
-			lines.append({"text": "Unclaimed land", "size": 11, "display": false, "color": UITheme.faint()})
-		var sub: String = r.biome_display()
-		if s != null:
-			sub += " · %s people" % UIKit.fmt_int(s.population)
-		lines.append({"text": sub, "size": 11, "display": false, "color": UITheme.dim()})
-		match layer:
-			"political":
-				if r.owner >= 0:
-					var c2: CivilizationState = world.civ(r.owner)
-					lines.append({"text": "%s · %d districts · stability %d%%" % [GameData.government_name(c2.government), world.region_count(c2.id), int(round(c2.stability * 100.0))], "size": 11, "display": false, "color": UITheme.dim()})
-			"climate":
-				lines.append({"text": "%d°C · %d mm rain per year" % [int(round(r.temperature)), int(round(r.rainfall))], "size": 11, "display": false, "color": UITheme.info()})
-			"environment":
-				lines.append({"text": "Soil %d%% · Forest %d%% · Pollution %d%%" % [int(round(r.soil_health * 100.0)), int(round(r.forest * 100.0)), int(round(r.pollution * 100.0))], "size": 11, "display": false, "color": UITheme.good()})
-				if r.anomaly != "":
-					lines.append({"text": "%s (%d months left)" % [r.anomaly_display(), r.anomaly_months], "size": 11, "display": false, "color": UITheme.bad()})
-			"resources":
-				var parts: Array[String] = []
-				for k: Variant in r.deposits:
-					if float(r.deposits[k]) >= 0.05:
-						parts.append("%s %d%%" % [GameData.resource_name(str(k)), int(round(float(r.deposits[k]) * 100.0))])
-				lines.append({"text": "Deposits: " + (", ".join(parts) if not parts.is_empty() else "none worth mining"), "size": 11, "display": false, "color": UITheme.accent()})
-			"population":
-				if s != null:
-					lines.append({"text": "Satisfaction %d%% · housing %d%% full" % [int(round(s.satisfaction * 100.0)), int(round(s.housing_use_ratio() * 100.0))], "size": 11, "display": false, "color": UITheme.dim()})
-			"economy":
-				if s != null:
-					lines.append({"text": "Produces %s gold/mo · wealth %s" % [UIKit.fmt_int(s.production_value), UIKit.fmt_int(s.wealth)], "size": 11, "display": false, "color": UITheme.accent()})
-					lines.append({"text": "Grain price %.2f · food coverage %d%%" % [float(world.prices.get("grain", 2.0)), int(round(s.last_food_ratio * 100.0))], "size": 11, "display": false, "color": UITheme.dim()})
-			"infrastructure":
-				if s != null:
-					lines.append({"text": "Roads and public works %d%%" % int(round(s.infrastructure)), "size": 11, "display": false, "color": UITheme.teal()})
-			"trade":
-				if s != null:
-					lines.append({"text": "Trade volume %s units/mo · exports %s · imports %s" % [UIKit.fmt_int(s.trade_volume), UIKit.fmt_int(s.export_value), UIKit.fmt_int(s.import_value)], "size": 11, "display": false, "color": UITheme.accent()})
-			"culture":
-				if r.owner >= 0:
-					var c3: CivilizationState = world.civ(r.owner)
-					lines.append({"text": "%s traditions · influence %d" % [c3.culture_name, int(round(c3.culture_influence))], "size": 11, "display": false, "color": UITheme.dim()})
-			"terrain":
-				lines.append({"text": "Fertility %d%% · forest %d%%%s" % [int(round(r.base_fertility * 100.0)), int(round(r.forest * 100.0)), " · river" if r.river else ""], "size": 11, "display": false, "color": UITheme.good()})
-	# Layout.
+			if r.owner >= 0:
+				var civ: CivilizationState = world.civ(r.owner)
+				if civ != null:
+					lines.append({"text": "%s · %s" % [civ.name, civ.culture_name], "size": 11, "display": false, "color": UITheme.civ_color(civ).lightened(0.2)})
+			else:
+				lines.append({"text": "Unclaimed land", "size": 11, "display": false, "color": UITheme.faint()})
+			var sub: String = r.biome_display()
+			if s != null:
+				sub += " · %s people" % UIKit.fmt_int(s.population)
+			lines.append({"text": sub, "size": 11, "display": false, "color": UITheme.dim()})
+			match layer:
+				"political":
+					if r.owner >= 0:
+						var c2: CivilizationState = world.civ(r.owner)
+						lines.append({"text": "%s · %d districts · stability %d%%" % [GameData.government_name(c2.government), world.region_count(c2.id), int(round(c2.stability * 100.0))], "size": 11, "display": false, "color": UITheme.dim()})
+				"climate":
+					lines.append({"text": "%d°C · %d mm rain per year" % [int(round(r.temperature)), int(round(r.rainfall))], "size": 11, "display": false, "color": UITheme.info()})
+				"environment":
+					lines.append({"text": "Soil %d%% · Forest %d%% · Pollution %d%%" % [int(round(r.soil_health * 100.0)), int(round(r.forest * 100.0)), int(round(r.pollution * 100.0))], "size": 11, "display": false, "color": UITheme.good()})
+					if r.anomaly != "":
+						lines.append({"text": "%s (%d months left)" % [r.anomaly_display(), r.anomaly_months], "size": 11, "display": false, "color": UITheme.bad()})
+				"resources":
+					var parts: Array[String] = []
+					for k: Variant in r.deposits:
+						if float(r.deposits[k]) >= 0.05:
+							parts.append("%s %d%%" % [GameData.resource_name(str(k)), int(round(float(r.deposits[k]) * 100.0))])
+					lines.append({"text": "Deposits: " + (", ".join(parts) if not parts.is_empty() else "none worth mining"), "size": 11, "display": false, "color": UITheme.accent()})
+				"population":
+					if s != null:
+						lines.append({"text": "Satisfaction %d%% · housing %d%% full" % [int(round(s.satisfaction * 100.0)), int(round(s.housing_use_ratio() * 100.0))], "size": 11, "display": false, "color": UITheme.dim()})
+				"economy":
+					if s != null:
+						lines.append({"text": "Produces %s gold/mo · wealth %s" % [UIKit.fmt_int(s.production_value), UIKit.fmt_int(s.wealth)], "size": 11, "display": false, "color": UITheme.accent()})
+						lines.append({"text": "Grain price %.2f · food coverage %d%%" % [float(world.prices.get("grain", 2.0)), int(round(s.last_food_ratio * 100.0))], "size": 11, "display": false, "color": UITheme.dim()})
+				"infrastructure":
+					if s != null:
+						lines.append({"text": "Roads and public works %d%%" % int(round(s.infrastructure)), "size": 11, "display": false, "color": UITheme.teal()})
+				"trade":
+					if s != null:
+						lines.append({"text": "Trade volume %s units/mo · exports %s · imports %s" % [UIKit.fmt_int(s.trade_volume), UIKit.fmt_int(s.export_value), UIKit.fmt_int(s.import_value)], "size": 11, "display": false, "color": UITheme.accent()})
+				"culture":
+					if r.owner >= 0:
+						var c3: CivilizationState = world.civ(r.owner)
+						lines.append({"text": "%s traditions · influence %d" % [c3.culture_name, int(round(c3.culture_influence))], "size": 11, "display": false, "color": UITheme.dim()})
+				"religion":
+					if r.owner >= 0:
+						var c4: CivilizationState = world.civ(r.owner)
+						lines.append({"text": "%s · tolerance %d%% · diversity %d faith(s)" % [ReligionSim.religion_name(world, c4.religion_id), int(round(c4.religious_tolerance * 100.0)), c4.religion_mix.size()], "size": 11, "display": false, "color": UITheme.accent()})
+				"society":
+					if r.owner >= 0:
+						var c5: CivilizationState = world.civ(r.owner)
+						lines.append({"text": "%s · mobility %d%%" % [SocietySim.society_name(c5.society_type), int(round(c5.social_mobility * 100.0))], "size": 11, "display": false, "color": UITheme.teal()})
+				"terrain":
+					lines.append({"text": "Fertility %d%% · forest %d%%%s" % [int(round(r.base_fertility * 100.0)), int(round(r.forest * 100.0)), " · river" if r.river else ""], "size": 11, "display": false, "color": UITheme.good()})
+	if lines.is_empty():
+		return
 	var font: Font = UITheme.body_font()
 	var pad_x: float = 12.0
 	var pad_y: float = 9.0
@@ -865,7 +2428,7 @@ func _draw_tooltip() -> void:
 		box.position.y = size.y - h - 8.0
 	box.position.x = clampf(box.position.x, 8.0, maxf(8.0, size.x - w - 8.0))
 	box.position.y = clampf(box.position.y, 8.0, maxf(8.0, size.y - h - 8.0))
-	draw_style_box(UIKit.sb(Color(0.04, 0.06, 0.09, 0.95), UITheme.border(), 8, 1), box)
+	draw_style_box(UIKit.sb(Color(0.04, 0.065, 0.08, 0.95), UITheme.border(), 8, 1), box)
 	draw_rect(Rect2(box.position + Vector2(0.0, 4.0), Vector2(3.0, maxf(0.0, h - 8.0))), UITheme.accent())
 	var ty: float = box.position.y + pad_y
 	for ln: Dictionary in lines:

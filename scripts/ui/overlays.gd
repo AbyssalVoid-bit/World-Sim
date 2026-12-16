@@ -35,6 +35,9 @@ var _nw_seed_edit: LineEdit = null
 var _chron_filter: String = "all"
 var _chron_selected: int = 0
 
+# God Mode tools keep their typed values across modal rebuilds.
+var _god_draft: Dictionary = {}
+
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -110,6 +113,9 @@ func show_modal(modal_name: String, arg: Variant = null) -> void:
 		"powers":
 			UIKit.clear(_modal_root)
 			_build_powers()
+		"god":
+			UIKit.clear(_modal_root)
+			_build_god()
 		"chronicle":
 			if typeof(arg) == TYPE_INT:
 				_chron_selected = int(arg)
@@ -222,6 +228,7 @@ func _role_label(mode: String) -> String:
 	match mode:
 		"steward": return "Steward"
 		"manage": return "Manage"
+		"god": return "God"
 		_: return "Observer"
 
 
@@ -336,7 +343,7 @@ func _build_menu() -> void:
 	col.add_child(UIKit.hsep())
 	col.add_child(UIKit.spacer(false, Vector2(0, 6)))
 	var foot_row: HBoxContainer = UIKit.hbox(8)
-	var ver: Label = UIKit.label("Version 0.9.0  ·  Godot 4.8", 10, UITheme.faint())
+	var ver: Label = UIKit.label("Version 0.10.0  ·  Godot 4.8", 10, UITheme.faint())
 	ver.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	foot_row.add_child(ver)
 	foot_row.add_child(UIKit.label("Fonts: Cormorant Garamond & Manrope (OFL)", 10, UITheme.faint()))
@@ -531,7 +538,7 @@ func _build_new_world() -> void:
 	_section_label(left, "Your role")
 	var mode_row: HBoxContainer = UIKit.hbox(6)
 	left.add_child(mode_row)
-	for mk: String in ["observer", "steward", "manage"]:
+	for mk: String in ["observer", "steward", "manage", "god"]:
 		var mb: Button = UIKit.button(mk.capitalize(), "secondary", 12, 34)
 		mb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		mb.set_meta("base_font_size", 12)
@@ -613,6 +620,8 @@ func _nw_refresh_controls() -> void:
 				_nw_mode_desc.text = "Observer: you watch only. Civilizations rule themselves and history unfolds without your hand."
 			"steward":
 				_nw_mode_desc.text = "Steward: you cannot edit realms, but you may call gentle rains, bountiful harvests, sparks of insight, and aid caravans from a limited set of world powers."
+			"god":
+				_nw_mode_desc.text = "God Mode: full command of creation. Reshape terrain and climate, raise or destroy civilizations, found settlements, plant religions and cultures, rewrite laws and governments, command wars, and trigger great events — all without resetting the world."
 			_:
 				_nw_mode_desc.text = "Manage: you rule one realm. Build and upgrade, set taxes and research, pass laws, reform the government, and conduct diplomacy. Other realms remain autonomous."
 	if _nw_civ_slider != null and is_instance_valid(_nw_civ_slider) and int(round(_nw_civ_slider.value)) != _nw_civs:
@@ -897,34 +906,48 @@ func _toggle_row(parent: Control, label_text: String, desc: String, key: String)
 	parent.add_child(card)
 
 
-func _build_settings() -> void:
-	var shell: Dictionary = _modal_shell("Display", "Settings", "Changes apply at once and are saved automatically on this device.", 600, 0)
-	var v: VBoxContainer = shell["v"]
-	# A content-sized dialog cannot host an expanding ScrollContainer: the scroll
-	# would collapse to zero height. The settings list fits without scrolling.
-	var body: VBoxContainer = UIKit.vbox(9)
-	v.add_child(body)
-	_toggle_row(body, "High contrast", "Brighter text, stronger borders, clearer map outlines, and a darker backdrop.", "high_contrast")
-	_toggle_row(body, "Colorblind-safe realm palette", "Use a palette that stays distinct for the most common forms of color blindness. Affects realm colors everywhere.", "colorblind")
-	_toggle_row(body, "Reduced motion", "Stop toast fade animations and keep interface changes abrupt and calm.", "reduced_motion")
-	_section_label(body, "Text size")
-	var size_card: PanelContainer = UIKit.card(12, 10)
-	var sh: HBoxContainer = UIKit.hbox(6)
-	size_card.add_child(sh)
-	for pair: Array in [["Small", 0.9], ["Normal", 1.0], ["Large", 1.15]]:
-		var cur: float = float(app.settings.get("font_scale", 1.0))
-		var target_scale: float = float(pair[1])
-		var b: Button = UIKit.button("%s · %d%%" % [str(pair[0]), int(round(target_scale * 100.0))], "active" if absf(cur - target_scale) < 0.01 else "secondary", 12, 34)
+func _choice_row(parent: Control, label_text: String, desc: String, key: String, options: Array) -> void:
+	var card: PanelContainer = UIKit.card(12, 9)
+	var v: VBoxContainer = UIKit.vbox(5)
+	card.add_child(v)
+	v.add_child(UIKit.label(label_text, 13, UITheme.text()))
+	v.add_child(UIKit.wrapped(desc, 11, UITheme.faint()))
+	var row: HBoxContainer = UIKit.hbox(6)
+	v.add_child(row)
+	var cur: Variant = app.settings.get(key, null)
+	for pair: Array in options:
+		var val: Variant = pair[1]
+		var active: bool = (cur == val) or (typeof(cur) == TYPE_FLOAT and typeof(val) == TYPE_FLOAT and absf(float(cur) - float(val)) < 0.001) or (typeof(cur) == TYPE_FLOAT and typeof(val) == TYPE_INT and absf(float(cur) - float(val)) < 0.001)
+		var b: Button = UIKit.button(str(pair[0]), "active" if active else "secondary", 11, 32)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.set_meta("base_font_size", 12)
+		var key_copy: String = key
+		var val_copy: Variant = val
 		b.pressed.connect(func() -> void:
 			var next: Dictionary = app.settings.duplicate(true)
-			next["font_scale"] = target_scale
+			next[key_copy] = val_copy
 			app.save_settings(next))
-		sh.add_child(b)
-	body.add_child(size_card)
+		row.add_child(b)
+	parent.add_child(card)
+
+
+func _build_settings() -> void:
+	var shell: Dictionary = _modal_shell("Display and simulation", "Settings", "Changes apply at once and are saved automatically on this device.", 760, 760)
+	var v: VBoxContainer = shell["v"]
+	var body: VBoxContainer = _scroll_body(v)
+	_section_label(body, "Accessibility")
+	_toggle_row(body, "High contrast", "Brighter text, stronger borders, clearer map outlines, and a darker backdrop.", "high_contrast")
+	_toggle_row(body, "Colorblind-safe realm palette", "Use a palette that stays distinct for the most common forms of color blindness. Affects realm colors everywhere.", "colorblind")
+	_toggle_row(body, "Reduced motion", "Stop map animation, drifting clouds, easing and toast fades for a calm, still view.", "reduced_motion")
+	_section_label(body, "Text size")
+	_choice_row(body, "Font scale", "Scales labels, buttons and inspector text across the interface.", "font_scale", [["Small · 90%", 0.9], ["Normal · 100%", 1.0], ["Large · 115%", 1.15]])
+	_section_label(body, "Graphics")
+	_choice_row(body, "Graphics quality", "Low draws simple flat terrain and fewer details. Medium adds textured land, forests and buildings. High adds rich shading, shadows, animated citizens, caravans, boats and weather.", "graphics_quality", [["Low", "low"], ["Medium", "medium"], ["High", "high"]])
+	_toggle_row(body, "Animated citizens and traffic", "Show individual citizens walking, working and gathering in settlements, plus caravans and boats. Turn off on slow machines or for a calmer map.", "show_citizens")
+	_toggle_row(body, "Clouds and drifting weather", "Draw slow cloud shadows and drifting sea mist across the world when motion is allowed.", "show_weather")
+	_section_label(body, "Simulation population limit")
+	_choice_row(body, "World population limit", "When total population rises above the limit, births slow sharply and growth eases toward it. Existing people are never removed. Applies to the living simulation immediately and is saved with display settings.", "population_limit", [["No limit", 0], ["5,000", 5000], ["20,000", 20000], ["60,000", 60000]])
 	var note_card: PanelContainer = UIKit.card(12, 10)
-	note_card.add_child(UIKit.wrapped("Text size scales labels and buttons. The three roles and all simulation rules stay the same. Save files are unaffected by display settings.", 11, UITheme.faint()))
+	note_card.add_child(UIKit.wrapped("Graphics, animation and font settings change only how the world is drawn. Save files are unaffected by display settings. Population limits affect the current simulation and remain in settings for every world.", 11, UITheme.faint()))
 	body.add_child(note_card)
 	v.add_child(UIKit.hsep())
 	var foot: HBoxContainer = UIKit.hbox(8)
@@ -950,18 +973,20 @@ func _help_block(body: VBoxContainer, heading: String, text: String) -> void:
 
 
 func _build_help() -> void:
-	var shell: Dictionary = _modal_shell("Guide", "How to Play", "Everything you need to read the world and act in it.", 780, 720)
+	var shell: Dictionary = _modal_shell("Guide", "How to Play", "Everything you need to read the world and act in it.", 800, 740)
 	var v: VBoxContainer = shell["v"]
 	var body: VBoxContainer = _scroll_body(v)
-	_help_block(body, "The idea", "WORLDSEED simulates a living world from the ground up. Every settlement grows food, makes goods, trades real stock, sets prices from supply and demand, collects taxes, and raises buildings. People are born, move, sicken, recover, and die. Rulers age and are replaced. Ideas spread. Treaties, embargoes, and wars grow out of material interests and old grudges. Your world is generated from a seed, and the same seed and options always produce the same world.")
-	_help_block(body, "Your role", "Observer — you watch. No actions are needed; the world runs on its own.\n\nSteward — you cannot edit realms, but you can use four world powers from the Powers window. Select a land district, settlement, realm, or war on the map first, then choose a power. Each power has a cooldown of several months.\n\nManage — you govern one realm. Open one of your settlements to build or upgrade buildings, improve roads, or send pioneers to found a new settlement. In your realm's panel you can set taxes, toggle laws when their requirements and cooldown allow, choose a research focus, and reform the government. In diplomacy you can send gifts, propose treaties, impose embargoes, or declare war. After all known sciences are mastered, the realm can begin Great Works, long national projects with lasting effects. Other realms remain fully autonomous.")
-	_help_block(body, "Map controls", "Click or drag: click a settlement marker to inspect it, or click open land for its district.\nDrag: pan the map.\nScroll wheel: zoom around the pointer.\nKeys: Space pauses or resumes; 0, 1, 2, 3 set the speed; F fits the map; T opens the chronicle; Esc closes a window or returns to the world overview.\n\nThe left rail switches between ten map layers: Terrain, Political, Population, Climate, Resources, Economy, Infrastructure, Trade, Culture, and Environment. Hover any district for a layer-aware tooltip.")
-	_help_block(body, "Reading an inspector", "Settlement panels show real numbers: population, satisfaction, food coverage and months stored, housing use, workforce, trade, services, class contentment, stores, buildings, and local history. Bars are coloured green, amber, or red by how healthy the value is. Charts are built from yearly snapshots, not decorative curves.\n\nRealm panels list the ruler, goals, recent decisions, settlements, notables, active wars, laws, technology, Great Works, and diplomacy. Each foreign realm shows its relations score and the exact reasons behind it. After the last technology is mastered, research points speed the realm's active Great Work, and a new world age opens once the living realms complete enough of them.")
-	_help_block(body, "Why events happen", "The chronicle records what happened, where, when, who was involved, why it happened (causes), what followed at once (immediate effects), and which later entries it led to. Open the Timeline or click a ticker headline. Select any entry to read its causes and jump to linked earlier or later entries. If a cause or consequence was never recorded, the interface says so rather than inventing one.")
-	_help_block(body, "Saving", "The world autosaves once per year. You can also save into any of six slots. Writes are atomic: the previous save becomes a backup, so a damaged file is restored automatically when you load. Display settings are saved separately from worlds.")
+	_help_block(body, "The idea", "WORLDSEED simulates a living world from the ground up, inspired by the painted, breathing worlds of The Wandering Village. Every settlement grows food, makes goods, trades real stock, sets prices from supply and demand, collects taxes, and raises buildings. People are born, move, work, marry, sicken, recover, and die. Rulers age and are replaced. Cultures evolve across generations, religions are founded by prophets and split into denominations, and societies reshape themselves through elections, coups, reforms and revolutions. Your world is generated from a seed, and the same seed and options always produce the same world.")
+	_help_block(body, "Observer Mode", "Choose Observer and press start. You do not need to act: the world runs on its own. Civilizations expand and collapse, economies cycle, faiths spread and divide, cultures drift, governments rise and fall, and wars begin and end. Use Pause, 1x-3x speed, + Month, + Year and +10 Years to watch a single season, a decade, or many centuries. The Chronicle records every meaningful event with its causes and consequences; the Atlas ranks realms, charts long trends, and lists wars and treaties.")
+	_help_block(body, "God Mode", "Choose God when creating a world. Open God Tools in the top bar (or press G) to command creation directly without resetting the world. Select a realm, settlement, citizen, district or notable on the map first; the tool window shows your current target. From there you can create and destroy civilizations, found settlements, claim districts, move populations, edit gold and stores, reshape terrain, raise mountains and rivers, change climate, plant faiths and make state religions, reform faiths, transform cultures, change governments by decree, election, coup or revolution, replace or inspire rulers, grant technologies, enact or repeal laws, force treaties, start or end wars, and trigger golden ages, plagues, migrations, revivals, rebellions and discoveries. Every action is immediate and becomes a chronicle event with real consequences.")
+	_help_block(body, "Steward and Manage", "Steward — you cannot edit realms, but you can use four world powers from the Powers window. Select a land district, settlement, realm, or war on the map first, then choose a power. Each power has a cooldown of several months.\n\nManage — you govern one realm. Open one of your settlements to build or upgrade buildings, improve roads, or send pioneers to found a new settlement. In your realm's panel you can set taxes, toggle laws when their requirements and cooldown allow, choose a research focus, and reform the government. In diplomacy you can send gifts, propose treaties, impose embargoes, or declare war. After all known sciences are mastered, the realm can begin Great Works, long national projects with lasting effects. Other realms remain fully autonomous.")
+	_help_block(body, "Map controls and the living world", "Click a settlement to inspect it. Zoom in to see painted buildings, farms, walls, temples, docks, markets and individual citizens going about their day; click a citizen or a building to inspect it. Click open land for its district. Drag to pan, scroll to zoom around the pointer, and use Follow in a citizen, settlement, realm or notable panel to keep the camera on them as history moves.\n\nKeys: Space pauses or resumes; 0, 1, 2, 3 set speed; F fits the map; T opens the Chronicle; G opens God Tools in God Mode; Esc closes a window or returns to the world overview.\n\nThe left rail switches between twelve map layers: Terrain, Political, Population, Climate, Resources, Economy, Infrastructure, Trade, Culture, Religion, Society, and Environment. Hover any district for a layer-aware tooltip. Settings let you choose graphics quality, toggle animated citizens and clouds, reduce motion, and set a world population limit.")
+	_help_block(body, "Reading an inspector", "Settlement panels show real numbers: population, satisfaction, food coverage, housing, workforce, trade, services, class contentment, stores, buildings, local culture and faith mix, citizens you can select, and local history. Bars are coloured green, amber, or red by how healthy the value is; charts use yearly snapshots.\n\nCitizen panels show a real individual: age, occupation, class, culture, faith, wealth, aspiration and progress, personality, fears, loyalties, beliefs, family, relationships and life history.\n\nRealm panels list the ruler, goals, government, society type, culture identity, faith and diversity, social classes, settlements, notables, active wars, laws, technology, Great Works, and diplomacy with the exact reasons behind each relation. Religion panels show founders, prophets, deities, doctrines, texts, rituals, festivals, holy sites, clergy, denominations and every realm that follows the faith.")
+	_help_block(body, "Why events happen", "The chronicle records what happened, where, when, who was involved, why it happened (causes), what followed at once (immediate effects), and which later entries it led to. Events come from simulation conditions — harvests, prices, class moods, religious tension, succession, diplomacy and war — not random pop-ups. Use the type filters to trace politics, religion, culture, society, economy, wars and more.")
+	_help_block(body, "Saving and performance", "The world autosaves once per year. You can save into six slots; each write keeps the previous save as a backup, and a damaged file falls back automatically. Display and simulation settings are saved separately. On slower machines choose Low or Medium graphics quality, disable animated citizens or clouds, or set a population limit in Settings.")
 	v.add_child(UIKit.hsep())
 	var foot: HBoxContainer = UIKit.hbox(8)
-	var credit: Label = UIKit.label("Worldseed 0.9.0 · Godot 4.8 · Fonts: Cormorant Garamond and Manrope under the SIL Open Font License.", 10, UITheme.faint())
+	var credit: Label = UIKit.label("Worldseed 1.0 · Godot 4.8 · Fonts: Cormorant Garamond and Manrope under the SIL Open Font License.", 10, UITheme.faint())
 	credit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	credit.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	foot.add_child(credit)
@@ -1003,6 +1028,18 @@ func _selection_summary() -> String:
 			var cn: CivilizationState = world.civ(int(sel.get("civ_id", -1)))
 			if n != null:
 				return "%s — %s of %s" % [n.name, n.role_display().to_lower(), cn.name if cn != null else "unknown realm"]
+		"citizen":
+			var cz: Dictionary = SocietySim.find_citizen(world, int(sel.get("id", -1)))
+			if not cz.is_empty():
+				return "%s — %s, age %d" % [str(cz.get("name", "Citizen")), str(cz.get("occupation", "resident")), int(cz.get("age", 0))]
+		"building":
+			var bs: SettlementState = world.settlement(int(sel.get("sid", -1)))
+			if bs != null:
+				return "%s — %s" % [GameData.building_name(str(sel.get("id", ""))), bs.name]
+		"religion":
+			var rel: Dictionary = ReligionSim.religion_by_id(world, int(sel.get("id", -1)))
+			if not rel.is_empty():
+				return "%s — %s" % [str(rel.get("name", "Faith")), str(rel.get("deity", "spiritual tradition"))]
 		"war":
 			for w: WarState in world.wars:
 				if w.id == int(sel.get("id", -1)):
@@ -1106,6 +1143,28 @@ func _build_powers() -> void:
 	v.add_child(foot)
 
 
+# ------------------------------ GOD MODE -----------------------------------
+
+func _build_god() -> void:
+	var shell: Dictionary = _modal_shell("God Mode", "Tools of Creation", "Every action changes the living simulation at once and is recorded in the chronicle. Select a target on the map, or create and reshape directly.", 980, 790)
+	var v: VBoxContainer = shell["v"]
+	var body: VBoxContainer = _scroll_body(v)
+	var panel: GodToolsPanel = GodToolsPanel.new()
+	body.add_child(panel)
+	panel.setup(app, self, _god_draft, body)
+	v.add_child(UIKit.hsep())
+	var foot: HBoxContainer = UIKit.hbox(8)
+	var note: Label = UIKit.label("Time pauses while this window is open. Close it to let history run on, or use + Month / + Year / +10 Years in the top bar between acts of creation.", 11, UITheme.faint())
+	note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	foot.add_child(note)
+	var close_btn: Button = UIKit.small_button("Close", "secondary", 12)
+	close_btn.custom_minimum_size = Vector2(80, 34)
+	close_btn.pressed.connect(func() -> void: app.close_modal())
+	foot.add_child(close_btn)
+	v.add_child(foot)
+
+
 # ------------------------------ CHRONICLE ----------------------------------
 
 func _chron_jump(eid: int) -> void:
@@ -1117,7 +1176,7 @@ func _build_chronicle() -> void:
 	var world: WorldState = app.world
 	var shell: Dictionary = _modal_shell("History", "Chronicle", "Every entry says what happened, where, and why. Select an entry to trace its causes and consequences.", 1020, 760)
 	var v: VBoxContainer = shell["v"]
-	var filters: Array = [["all", "All"], ["war", "Wars"], ["diplomacy", "Diplomacy"], ["politics", "Politics"], ["economy", "Economy"], ["tech", "Technology"], ["work", "Great Works"], ["settlement", "Settlement"], ["disaster", "Disaster"], ["environment", "Environment"], ["culture", "Culture"], ["migration", "Migration"], ["civ", "Founding"]]
+	var filters: Array = [["all", "All"], ["war", "Wars"], ["diplomacy", "Diplomacy"], ["politics", "Politics"], ["economy", "Economy"], ["tech", "Technology"], ["work", "Great Works"], ["settlement", "Settlement"], ["disaster", "Disaster"], ["environment", "Environment"], ["culture", "Culture"], ["religion", "Religion"], ["society", "Society"], ["migration", "Migration"], ["civ", "Founding"]]
 	var flow: HFlowContainer = HFlowContainer.new()
 	flow.add_theme_constant_override("h_separation", 5)
 	flow.add_theme_constant_override("v_separation", 5)

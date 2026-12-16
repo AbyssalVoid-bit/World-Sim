@@ -10,6 +10,7 @@ var world: WorldState = null
 var showcase: WorldState = null
 var layer: String = "political"
 var selection: Dictionary = {"type": "world", "id": -1}
+var follow_target: Dictionary = {}
 var speed: int = 1
 var last_speed: int = 1
 var state: String = "menu" # "menu" or "game"
@@ -36,6 +37,9 @@ func _ready() -> void:
 	add_child(world_map)
 	world_map.region_clicked.connect(_on_region_clicked)
 	world_map.settlement_clicked.connect(_on_settlement_clicked)
+	world_map.citizen_clicked.connect(_on_citizen_clicked)
+	world_map.building_clicked.connect(_on_building_clicked)
+	world_map.apply_settings(settings)
 	# HUD (hidden in the main menu).
 	hud = HudLayer.new()
 	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -91,6 +95,7 @@ func save_settings(new_settings: Dictionary) -> void:
 	SaveManager.save_settings(settings)
 	_apply_theme_from_settings()
 	if world_map != null:
+		world_map.apply_settings(settings)
 		world_map.queue_redraw()
 	if hud != null:
 		hud.rebuild_ui()
@@ -124,14 +129,21 @@ func toast(text: String, kind: String = "info") -> void:
 	_toast_box.add_child(p)
 	while _toast_box.get_child_count() > 4:
 		var old: Node = _toast_box.get_child(0)
+		if old.has_meta("fade_tween"):
+			var old_tw: Variant = old.get_meta("fade_tween")
+			if old_tw is Tween and (old_tw as Tween).is_valid():
+				(old_tw as Tween).kill()
 		_toast_box.remove_child(old)
 		old.queue_free()
 	var tw: Tween = create_tween()
 	tw.tween_interval(3.2)
 	tw.tween_property(p, "modulate:a", 0.0, 0.45)
+	var pid: int = p.get_instance_id()
 	tw.tween_callback(func() -> void:
-		if is_instance_valid(p):
-			p.queue_free())
+		var target: Node = instance_from_id(pid)
+		if target != null and is_instance_valid(target):
+			target.queue_free())
+	p.set_meta("fade_tween", tw)
 
 
 # ----------------------------- GAME FLOW ----------------------------------
@@ -141,7 +153,9 @@ func show_main_menu() -> void:
 	modal = ""
 	modal_arg = null
 	_accum = 0.0
+	follow_target = {}
 	layer = "terrain"
+	world_map.set_follow_target({})
 	world_map.set_chrome(false)
 	world_map.interactive = false
 	world_map.set_world(showcase)
@@ -181,7 +195,9 @@ func _enter_game(new_world: WorldState) -> void:
 	speed = 1
 	last_speed = 1
 	layer = "political"
+	follow_target = {}
 	selection = _selection_default()
+	world_map.set_follow_target({})
 	world_map.interactive = true
 	world_map.set_chrome(true)
 	world_map.set_layer(layer)
@@ -307,6 +323,18 @@ func step_months(count: int) -> void:
 	_refresh_ui()
 
 
+func simulate_years(years: int) -> void:
+	var count: int = clampi(years, 1, 200)
+	var start_year: int = world.year if world != null else 0
+	step_months(count * 12)
+	if state == "game" and world != null:
+		toast("History advanced %d years — now Year %d." % [world.year - start_year, world.year], "gold")
+		if overlays != null:
+			overlays.refresh_current()
+	if hud != null:
+		hud.refresh_speed()
+
+
 func set_speed(new_speed: int) -> void:
 	speed = clampi(new_speed, 0, 3)
 	if speed > 0:
@@ -356,6 +384,23 @@ func _on_settlement_clicked(sid: int) -> void:
 	set_selection({"type": "settlement", "id": sid})
 
 
+func _on_citizen_clicked(sid: int, cid: int) -> void:
+	if state != "game" or modal != "":
+		return
+	if world.settlement(sid) == null:
+		return
+	set_selection({"type": "citizen", "sid": sid, "id": cid})
+
+
+func _on_building_clicked(sid: int, bid: String) -> void:
+	if state != "game" or modal != "":
+		return
+	var s: SettlementState = world.settlement(sid)
+	if s == null or not s.buildings.has(bid):
+		return
+	set_selection({"type": "building", "sid": sid, "id": bid})
+
+
 func set_selection(sel: Dictionary) -> void:
 	selection = sel.duplicate(true)
 	if not _selection_valid(selection):
@@ -369,6 +414,10 @@ func set_selection(sel: Dictionary) -> void:
 func _validate_selection() -> void:
 	if not _selection_valid(selection):
 		selection = {"type": "world", "id": -1}
+	if not follow_target.is_empty() and not _selection_valid(follow_target):
+		follow_target = {}
+		if world_map != null:
+			world_map.set_follow_target({})
 
 
 func _selection_valid(sel: Dictionary) -> bool:
@@ -399,7 +448,21 @@ func _selection_valid(sel: Dictionary) -> bool:
 			return false
 		"notable":
 			return find_notable(sel) != null
+		"citizen":
+			return not find_citizen(sel).is_empty()
+		"building":
+			var bs: SettlementState = world.settlement(int(sel.get("sid", -1)))
+			var bid: String = str(sel.get("id", ""))
+			return bs != null and bs.buildings.has(bid) and int(bs.buildings.get(bid, 0)) > 0
+		"religion":
+			return not ReligionSim.religion_by_id(world, id).is_empty()
 	return false
+
+
+func find_citizen(sel: Dictionary) -> Dictionary:
+	if world == null:
+		return {}
+	return SocietySim.find_citizen(world, int(sel.get("id", -1)))
 
 
 func find_notable(sel: Dictionary) -> NotablePerson:
@@ -448,6 +511,44 @@ func is_steward() -> bool:
 
 func is_manage() -> bool:
 	return role() == "manage"
+
+
+func is_god() -> bool:
+	return role() == "god"
+
+
+func toggle_follow(sel: Dictionary) -> void:
+	if state != "game" or world == null:
+		return
+	var t: String = str(sel.get("type", ""))
+	if not t in ["settlement", "citizen", "civ", "notable"]:
+		return
+	var same: bool = str(follow_target.get("type", "")) == t and int(follow_target.get("id", -2)) == int(sel.get("id", -1)) and int(follow_target.get("sid", -2)) == int(sel.get("sid", -2))
+	if same:
+		follow_target = {}
+		toast("Stopped following.")
+	else:
+		follow_target = sel.duplicate(true)
+		toast("Following %s." % str(sel.get("type", "target")))
+	if world_map != null:
+		world_map.set_follow_target(follow_target)
+	if hud != null and hud.inspector != null:
+		hud.inspector.refresh()
+
+
+func is_following(sel: Dictionary) -> bool:
+	return str(follow_target.get("type", "")) == str(sel.get("type", "")) and int(follow_target.get("id", -2)) == int(sel.get("id", -1)) and int(follow_target.get("sid", -2)) == int(sel.get("sid", -2))
+
+
+func god_result(res: Dictionary) -> void:
+	if res.is_empty():
+		return
+	toast(str(res.get("message", "")), "good" if bool(res.get("ok", false)) else "warn")
+	if bool(res.get("ok", false)) and world != null:
+		_validate_selection()
+		_refresh_ui()
+	if overlays != null:
+		overlays.refresh_current()
 
 
 func set_layer(new_layer: String) -> void:
@@ -528,4 +629,7 @@ func _input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 			elif ke.keycode == KEY_T:
 				open_modal("chronicle")
+				get_viewport().set_input_as_handled()
+			elif ke.keycode == KEY_G and is_god():
+				open_modal("god")
 				get_viewport().set_input_as_handled()
