@@ -8,7 +8,8 @@ record of previous passes.
 ## 1. Environment
 
 - Godot 4.8 Stable (`Godot_v4.8-stable_linux.x86_64`), headless for tests and export.
-- Web export with the no-threads release template, served by `dev_server.py` (`python3 dev_server.py` / `bun run dev`) on `0.0.0.0:3000`.
+- Web export with the no-threads release template, served by `dev_server.py` under
+  `preview_supervisor.sh` (`bash start_preview.sh` / `bun run dev`) on `0.0.0.0:3000`.
 - Browser verification in the cloud preview browser (Chromium-based, device pixel ratio 1), using
   screenshots, console/network inspection, synthetic mouse/wheel/keyboard input, and direct
   evaluation. Earlier passes used 1008×659 CSS pixels; the Great Works pass ran at 500×659 CSS
@@ -541,6 +542,40 @@ were explicit Standard worlds.
   the single command (`bash start_preview.sh` / `bun run dev`); setting that field to
   `bash start_preview.sh` (or its full path) is the remaining user-side step to verify idle and
   machine-restart auto-start end to end. That path has not been exercised here.
+- **Preview auto-restart verification (supervised server, same build):** the sandbox had been
+  reset since the previous pass, so `build/web`, the Godot binary, and the running server were
+  gone. `python3 dev_server.py` downloaded the Godot 4.8 binary again and rebuilt the export
+  (`index.pck` 1,564,284 B). The server stack was then moved under `preview_supervisor.sh` with
+  `bash start_preview.sh` (exit 0 in about 0.5 s, supervisor pid 1768, child `dev_server.py`
+  pid 1772). Observed in order:
+  - With the old unsupervised server on port 3000, `bash start_preview.sh` printed the
+    "no supervisor is running" note and exited 0. After that server was killed, a new run
+    started the detached supervisor and waited for `/healthz`; a second run printed
+    "supervisor is already running" and exited 0 in about 0.5 s with the same pids.
+  - **Kill test 1:** `kill -9` on the server child made `/healthz` fail at once; `/healthz`
+    answered 200 again after about 1.25 s (new child pid 1834, same supervisor). `/healthz` and
+    `/index.pck` returned 200.
+  - **Kill test 2 with preview reload:** the server child (pid 1834) was killed with `kill -9`
+    and the preview URL (`https://pv-99000087ab15-agent37-41c9467a-ede7-46ec-b4a4-48c946d5320c.freebuff.site/`)
+    was reloaded at once. The supervisor log shows the exit status 137, the restart, and the
+    browser requests `GET /`, `index.js`, `index.png`, `index.icon.png`, `index.pck`,
+    `index.wasm`, and both audio worklet scripts all answering 200. The reloaded page showed
+    the WORLDSEED title screen at version 0.11.0 with New World, Load World, How to Play, and
+    Settings. In the page, `fetch('/healthz')` returned 200 with body `ok` and
+    `HEAD /index.pck` returned 200 with `document.title` `WORLDSEED`. Console messages were
+    only the usual WebGL `GPU stall due to ReadPixels` screenshot warnings.
+  - **Stale-rebuild test:** `touch project.godot` made the export older than the sources; the
+    server child (pid 1882) was killed with `kill -9`. The log shows the restart, `Building Web
+    export ...`, and `Web export ready`; `/healthz` answered 200 again after 5 s. The rebuilt
+    `index.pck` first grew to 2,057,628 B because Godot's export had packed the two screenshots
+    in `out/`. `export_presets.cfg` now excludes `out/*`; after the next supervised restart
+    `index.pck` was 1,564,348 B (the extra 64 B over the earlier build is the added `package.json`
+    script line, which the export packs). `/healthz` 200 and `/index.pck` 200 after that rebuild.
+  - **Not covered:** a whole-sandbox reset or platform idle stop also kills the supervisor. That
+    case needs the Freebuff **Project settings → Startup script** (`bash start_preview.sh`) or
+    one manual `bash start_preview.sh`; the startup-script setting cannot be changed from this
+    chat and was not tested. The fallback after a reset was observed only as: missing Godot and
+    export were recreated automatically by the next start.
 
 ### Great Works pass: Large world and Great Works in the browser (earlier export)
 

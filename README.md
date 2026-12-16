@@ -102,14 +102,22 @@ culture, governments and history directly in **God Mode**.
 ### Play in a browser (web export)
 
 ```bash
-bun run dev        # or: python3 dev_server.py
+bash start_preview.sh   # also: bun run dev
 ```
 
+This one command is idempotent and safe to run from any directory at any time. It starts
+`preview_supervisor.sh` in its own session, which runs `dev_server.py` and starts it again
+within about a second if the server process exits or is killed. Each server start downloads
+Godot 4.8 only when no binary is found (put Godot on `PATH` or in `GODOT_BIN` to use your own
+copy) and rebuilds `build/web` only when the export is missing or older than the game sources.
+Running the command again reports the running server and waits for `/healthz`.
+`bash start_preview.sh --foreground` (or `bun run preview:foreground`) runs the supervisor in
+the terminal. The log is `$TMPDIR/worldseed-preview.log` (by default
+`/tmp/worldseed-preview.log`). `python3 dev_server.py` still runs a single unsupervised
+server in the foreground when you want that.
+
 The preview server listens on **0.0.0.0:3000** (`HOST` and `PORT` override it), serves
-`build/web` from the repository root, answers `/healthz`, and automatically exports the Godot Web
-build first when `build/web` is missing or older than the game sources. Put Godot 4.8 on `PATH`
-(or in `GODOT_BIN`) with its Web export templates installed; if Godot is missing, the server
-tries to download the official 4.8 Linux binary. To rebuild without serving:
+`build/web` from the repository root, and answers `/healthz`. To rebuild without serving:
 
 ```bash
 bun run build:web  # or: python3 dev_server.py --build-only
@@ -121,11 +129,13 @@ anyway).
 
 **Cloud preview:** in the project menu, open **Project settings → Startup script** and set it to
 `bash start_preview.sh` (use the full path to `start_preview.sh` if the project machine does not
-start in the repository folder). Freebuff stops a chat's dev server after 30 idle minutes and
-starts project services through this field when the project machine starts; the field is a
-Freebuff project setting, not a repository file. Without it, a stopped server needs
-`bun run dev` again. The automatic startup-script path itself has not been verified from this
-chat because the setting can only be changed in the Freebuff UI.
+start in the repository folder). Freebuff starts project services through this field when the
+project machine starts; the field is a Freebuff project setting, not a repository file. A full
+sandbox reset or restart stops every process, including the supervisor, so it needs that
+setting or one run of `bash start_preview.sh`. A killed or crashed server process is different:
+the supervisor brings it back on its own, and a preview reload then shows the game again. The
+startup-script and idle-stop paths themselves could not be exercised from this chat because
+the setting can only be changed in the Freebuff UI.
 
 ### Run from source
 
@@ -268,8 +278,9 @@ scripts/
 tests/                 Headless test suite, soak core/worker/entry, UI smoke test, developer probes
 docs/                  Design, technical, inspiration, decisions, playtesting, roadmap, guide
 dev_server.py          Preview server entry point: auto-builds and serves build/web on 0.0.0.0:3000
-start_preview.sh       Working-directory-independent wrapper for dev_server.py
-package.json           bun/npm scripts: dev, start, preview, build:web
+preview_supervisor.sh  Keeps one dev_server.py child alive and restarts it when it exits
+start_preview.sh       Idempotent one-command start: detached supervisor + health wait
+package.json           bun/npm scripts: dev, start, preview, preview:foreground, build:web
 export_presets.cfg     Web (no-threads) export preset
 ```
 

@@ -6,7 +6,8 @@ This is the single project entry point for local and Cloud previews:
     python3 dev_server.py            # serves build/web on 0.0.0.0:3000
     PORT=4100 python3 dev_server.py  # honors the host's injected port
     python3 dev_server.py --build-only
-    bun run dev                      # same as python3 dev_server.py
+    bash start_preview.sh            # supervised and detached; auto-restarts on exit
+    bun run dev                      # same as bash start_preview.sh
 
 The server binds all interfaces because the Cloud preview edge reaches the
 sandbox from another address. It serves build/web relative to this file (not

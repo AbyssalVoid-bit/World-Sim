@@ -480,7 +480,8 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
 - `export_presets.cfg` defines a single **Web** preset using the no-threads template
   (`variant/thread_support=false`), exporting to `build/web/index.html`. Data packs and fonts are
   included via `include_filter` (`data/*.json`, `data/*/*.json`, fonts and OFL texts); `tests/`,
-  `docs/`, `build/`, and `dev_server.py` are excluded. `build/` is git-ignored; the export is
+  `docs/`, `build/`, `out/`, and `dev_server.py` are excluded, so temporary screenshots in
+  `out/` and the preview scripts never enter the `.pck`. `build/` is git-ignored; the export is
   reproducible with:
   `godot --headless --path . --export-release "Web" build/web/index.html`.
 - `dev_server.py` is the project's preview entry point: a threaded static server with correct
@@ -492,13 +493,30 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
   starts); Godot is found via `GODOT_BIN`, `PATH`, or known local paths, with a download fallback
   for the official 4.8 Linux binary. `--build-only` forces a rebuild and `--no-build` serves the
   existing export.
-- `start_preview.sh` changes to its own directory and runs `dev_server.py`, and `package.json`
-  exposes the entry point as `bun run dev`, `bun run start`, `bun run preview`, and
-  `bun run build:web`. `dev_server.py --build-only` takes the same export lock as the server's
-  automatic build. In Freebuff Cloud, the project's **Project settings → Startup script** should be
-  set to `bash start_preview.sh` (with its full path if the startup shell is not in the repository
-  folder) so the project machine starts the server when it starts; this is a platform setting,
-  cannot be stored in the repository, and was not verified from this chat.
+- `preview_supervisor.sh` is a foreground bash loop that holds an exclusive `flock` on
+  `$TMPDIR/worldseed-preview-supervisor.lock` (so only one supervisor runs), writes its pid to
+  `$TMPDIR/worldseed-preview-supervisor.pid`, and runs `python3 dev_server.py` as a child. When
+  the child exits or is killed, the supervisor logs the exit status, waits about one second and
+  starts it again; when the supervisor itself gets INT/TERM/HUP or exits, it stops its child.
+- `start_preview.sh` is the idempotent one-command entry point: it checks the lock and
+  `/healthz`; if no supervisor runs it starts `preview_supervisor.sh` detached with `nohup
+  setsid` (its own session, output appended to `$TMPDIR/worldseed-preview.log`); if a
+  supervisor already runs it only waits for `/healthz`; if an unsupervised server already answers
+  it tells the user to stop it before enabling auto-restart. It then polls `/healthz` until the
+  server answers 200 or exits 1 after `WORLDSEED_PREVIEW_TIMEOUT` seconds (default 240) with the
+  last log lines. `--foreground` runs the supervisor in the terminal instead. `package.json`
+  exposes it as `bun run dev`, `bun run start`, `bun run preview`, `bun run
+  preview:foreground`, and `bun run build:web`. `dev_server.py --build-only` takes the same
+  export lock as the server's automatic build. Because the supervisor runs `dev_server.py`
+  again on every restart, the stale-export check and the Godot download fallback also run only
+  when needed on each start.
+- In Freebuff Cloud, the project's **Project settings → Startup script** should be set to
+  `bash start_preview.sh` (with its full path if the startup shell is not in the repository
+  folder) so the project machine starts the supervised server when it starts; this is a platform
+  setting, cannot be stored in the repository, and was not verified from this chat. A full
+  sandbox reset or restart kills the supervisor too, so that setting or one manual
+  `bash start_preview.sh` is needed after a reset; a dead server process is restarted by the
+  supervisor without help.
 
 ## 11. Known technical limitations
 

@@ -7,6 +7,7 @@
     "dev": "bash start_preview.sh",
     "start": "bash start_preview.sh",
     "preview": "bash start_preview.sh",
+    "preview:foreground": "bash start_preview.sh --foreground",
     "build:web": "python3 dev_server.py --build-only"
   }
 }

@@ -3,8 +3,9 @@
 *.translation
 *.import
 
-# Export output
+# Export output and temporary screenshots
 build/
+out/
 
 # Python
 __pycache__/
