@@ -132,11 +132,19 @@ and steps manually via `step_months(n)`, which pauses automatic time.
   exists (including for legacy full-tree saves), lets autonomous rulers start an affordable work
   on a separate `progress` RNG stream, advances the active project each month from research output
   and average admin efficiency, and completes it with permanent modifiers, prestige, a linked
-  event, and a start event on the next project. Player-controlled realms start works from the
-  realm panel in Manage mode; Spark of Insight adds 50 progress to an active work after mastery.
-  Completion uses the saved start event for duration when it survives, omits that cause and says
-  "After long effort" when compaction or a legacy save left no start event, and never invents a
-  one-year build.
+  event, and a start event on the next project. Works are data-driven: four common works carry no
+  `branch`, while three exclusive traditions (`commerce`, `industry`, `civic`) each have two branch
+  works and a six-work capstone with a large effort (8,400–9,300). Starting any branch work sets
+  `CivilizationState.great_work_tradition`; `ProgressSim.can_start_work` rejects rival branch works
+  with a tradition reason, and `ProgressSim.tradition_affinity` bends AI work utility toward a
+  ruler's traits and personality. Legacy saves let an active branch project define the tradition,
+  otherwise infer it from completed branch works when they agree, and keep mixed saves open.
+  `ProgressSim.accessible_work_count` / `work_target_count` / `has_unfinished_accessible_work`
+  drive the inspector and Atlas path counts and stop AI goals once a chosen path is complete.
+  Player-controlled realms start works from the realm panel in Manage mode; Spark of Insight adds
+  50 progress to an active work after mastery. Completion uses the saved start event for duration
+  when it survives, omits that cause and says "After long effort" when compaction or a legacy save
+  left no start event, and never invents a one-year build.
 - **Conflict:** resolves battles for active wars, updates occupation and war score, checks for
   peace and elimination, and records linked events. Quarterly AI war decisions call
   `ai_can_seek_war` (at-war, 0.38 exhaustion, stability, treasury and cooldown gates),
@@ -280,9 +288,9 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
   `_trade_partners_sig`, `_reach_cache`) and cleared annually or when settlements/founding change.
   Settlement lookup indexes are built lazily, neighbour/border/reach queries are cached, simulation
   context objects are reused, AI construction is staggered across the year, and stock quantities
-  are capped. In the final run the 400-year soak profiles took 100.9, 138.1 and 162.9 seconds of
-  worker time (164.3 s wall, three workers in parallel) on a two-core VM; earlier passes took
-  150–228 seconds of worker time, so expect roughly 2–4 minutes depending on machine load.
+  are capped. In the final run the 400-year soak profiles took 125.4, 168.7 and 205.2 seconds of
+  worker time (206.8 s wall, three workers in parallel) on a two-core VM; earlier passes took
+  101–231 seconds of worker time, so expect roughly 2–4 minutes depending on machine load.
 - Balance-only probes: a development build simulated 12 months at 32 settlements in ~0.9 s
   (quarterly AI and diplomacy dominated; caching reachability reduced diplomacy cost). In the
   automated suite, a 12-year Small (32×20, 4 realms) campaign runs in roughly 1.2–1.7 s including
@@ -293,7 +301,7 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
 
 ## 9. Testing and CI
 
-- `tests/run_tests.gd` (SceneTree script, Godot headless): 14 groups, 539 checks (501 fast checks
+- `tests/run_tests.gd` (SceneTree script, Godot headless): 15 groups, 616 checks (578 fast checks
   plus 38 soak checks). Tests use `SaveManager.configure_for_tests("user://test_saves")` and clean
   up files before and after. World-state hashing canonicalises ints/floats and sorts keys so exact
   JSON comparisons ignore numeric type representation.
@@ -303,11 +311,15 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
   400 simulated years with four realms. The coordinator launches three headless worker processes
   concurrently, collects JSON reports under `user://test_soak_results/`, adds three cross-seed
   checks, and integrates every check into `run_tests.gd`. Each profile checks Great Works starts
-  and completions after mastery, state/prestige/effects, war totals and per-pair caps, and the
-  final Age of Great Works era; every war declaration event and saved war record is scanned with
-  `ConflictSim.penalty_cause_fragments` to prove no weariness penalty text appears in a cause. The
-  save probe runs at year 240 so it covers active and completed works. Save round-trip and 20-year continuation comparisons use the same canonical int/float and
-  sorted-key digest as the main suite. Run `-- --no-soak` to skip the soak during quick development.
+  and completions after mastery, state/prestige/effects, exclusive traditions (at least two chosen,
+  rival branch works foreclosed, no rival completion, work active at year 400, a completion after
+  year 375, and at least two distinct end-state prestige values), war totals and per-pair caps, and
+  the final Age of Great Works era; every war declaration event and saved war record is scanned with
+  the test-only `tests/war_checks.gd` helper (`WarChecks.penalty_cause_fragments`) to prove no
+  weariness penalty text appears in a cause. The save probe runs at year 240 so it covers active and
+  completed works. Save round-trip and 20-year continuation comparisons use the same canonical
+  int/float and sorted-key digest as the main suite. Run `-- --no-soak` to skip the soak during
+  quick development.
 - `tests/ui_smoke.gd`: instantiates `res://scenes/main/Main.tscn` using an isolated save
   directory (`user://test_ui_saves`, configured with `SaveManager.configure_for_tests` and cleaned
   up afterwards, so player saves are never touched), opens every menu modal, starts Steward and

@@ -3,11 +3,6 @@ extends RefCounted
 ## Abstract strategic conflict: war declarations, quarterly battles, casualties,
 ## occupation of border districts, peace treaties, and state collapse.
 
-const WAR_CAUSE_BANNED: Array[String] = [
-	"unpopular at home", "war weariness", "weighs on the realm", "recent wars with",
-]
-
-
 static func civ_at_war(world: WorldState, cid: int) -> bool:
 	for w: WarState in world.wars:
 		if w.active and (w.attacker == cid or w.defender == cid):
@@ -525,16 +520,6 @@ static func war_rationale(civ: CivilizationState, other: CivilizationState) -> A
 	if other.stability < 0.4:
 		reasons.append("Unrest in %s suggests a quick victory." % other.name)
 	return reasons
-
-
-static func penalty_cause_fragments(causes: Array) -> Array[String]:
-	var found: Array[String] = []
-	for raw: Variant in causes:
-		var text: String = str(raw).to_lower()
-		for phrase: String in WAR_CAUSE_BANNED:
-			if text.contains(phrase) and not found.has(phrase):
-				found.append(phrase)
-	return found
 
 
 static func make_peace(world: WorldState, war: WarState, reason: String, by_player: bool = false) -> int:

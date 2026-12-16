@@ -9,12 +9,103 @@ static func is_mastered(civ: CivilizationState) -> bool:
 	return TechnologySim.is_fully_learned(civ)
 
 
+const TRADITION_NAMES: Dictionary = {
+	"commerce": "Commerce and Communications",
+	"industry": "Industry and Enterprise",
+	"civic": "Civic and Culture",
+}
+
+
 static func completed_count(civ: CivilizationState) -> int:
 	var n: int = 0
 	for wid: String in civ.great_works:
 		if bool(civ.great_works[wid]) and GameData.great_works.has(wid):
 			n += 1
 	return n
+
+
+static func work_branch(wid: String) -> String:
+	return str(GameData.great_works.get(wid, {}).get("branch", ""))
+
+
+static func tradition_name(branch: String) -> String:
+	if branch == "":
+		return "No tradition"
+	return str(TRADITION_NAMES.get(branch, branch.capitalize()))
+
+
+static func realm_tradition(civ: CivilizationState) -> String:
+	if civ == null:
+		return ""
+	if civ.great_work_tradition != "":
+		return civ.great_work_tradition
+	# Legacy saves have no tradition field. An active branch project defines the
+	# tradition under construction; otherwise infer it only when every completed
+	# branch work belongs to one tradition. Mixed legacy saves keep an open choice.
+	var active_branch: String = work_branch(civ.active_great_work)
+	if active_branch != "":
+		return active_branch
+	var found: String = ""
+	for wid: String in civ.great_works:
+		if not bool(civ.great_works[wid]):
+			continue
+		var b: String = work_branch(wid)
+		if b == "":
+			continue
+		if found == "":
+			found = b
+		elif found != b:
+			return ""
+	return found
+
+
+static func accessible_work_count(civ: CivilizationState) -> int:
+	if civ == null:
+		return 0
+	var tradition: String = realm_tradition(civ)
+	var n: int = 0
+	for wid: String in GameData.great_works:
+		var b: String = work_branch(wid)
+		if b == "" or tradition == "" or b == tradition:
+			n += 1
+	return n
+
+
+static func work_target_count(civ: CivilizationState) -> int:
+	return maxi(accessible_work_count(civ), completed_count(civ))
+
+
+static func has_unfinished_accessible_work(civ: CivilizationState) -> bool:
+	if civ == null:
+		return false
+	var tradition: String = realm_tradition(civ)
+	for wid: String in GameData.great_works:
+		if bool(civ.great_works.get(wid, false)):
+			continue
+		var b: String = work_branch(wid)
+		if b == "" or tradition == "" or b == tradition:
+			return true
+	return false
+
+
+static func tradition_affinity(civ: CivilizationState, branch: String) -> float:
+	if civ == null:
+		return 0.0
+	var pers: Dictionary = civ.personality
+	var industrious: float = float(pers.get("industrious", 0.5))
+	var martial: float = float(pers.get("martial", 0.5))
+	var expansive: float = float(pers.get("expansive", 0.5))
+	var diplomatic: float = float(pers.get("diplomatic", 0.5))
+	var scholarly: float = float(pers.get("scholarly", 0.5))
+	var piety: float = float(pers.get("piety", 0.5))
+	match branch:
+		"commerce":
+			return (industrious - 0.5) * 0.3 + (diplomatic - 0.5) * 0.8 + Effects.ai_bias(civ, "wealth") * 0.7
+		"industry":
+			return (industrious - 0.5) * 0.45 + (martial - 0.5) * 1.0 + (expansive - 0.5) * 0.5 + Effects.ai_bias(civ, "military") * 0.3
+		"civic":
+			return (scholarly - 0.5) * 0.8 + (piety - 0.5) * 0.6 + Effects.ai_bias(civ, "culture") * 0.6 + Effects.ai_bias(civ, "research") * 0.4 + maxf(0.0, 0.64 - civ.stability) * 1.2
+	return 0.0
 
 
 static func work_cost(world: WorldState, civ: CivilizationState, wid: String) -> Dictionary:
@@ -61,6 +152,10 @@ static func can_start_work(world: WorldState, civ: CivilizationState, wid: Strin
 		return {"ok": false, "reason": "Requires mastery of all %d known sciences." % GameData.technologies.size()}
 	if civ.active_great_work != "":
 		return {"ok": false, "reason": "%s is already under construction." % str(GameData.great_works.get(civ.active_great_work, {}).get("name", "Another Great Work"))}
+	var branch: String = str(def.get("branch", ""))
+	var current_tradition: String = realm_tradition(civ)
+	if branch != "" and current_tradition != "" and current_tradition != branch:
+		return {"ok": false, "reason": "This realm follows the %s tradition and cannot begin %s works." % [tradition_name(current_tradition), tradition_name(branch)]}
 	var min_works: int = int(def.get("min_works", 0))
 	var done: int = completed_count(civ)
 	if done < min_works:
@@ -98,8 +193,13 @@ static func start_work(world: WorldState, civ: CivilizationState, wid: String, p
 		return {"ok": false, "message": str(chk["reason"])}
 	var def: Dictionary = GameData.great_works[wid]
 	var cost: Dictionary = chk["cost"]
+	var branch: String = str(def.get("branch", ""))
+	var current_tradition: String = realm_tradition(civ)
+	var begins_tradition: bool = branch != "" and current_tradition == ""
 	civ.treasury = maxf(0.0, civ.treasury - float(cost["gold"]))
 	_pay_goods(world, civ, cost.get("goods", {}))
+	if branch != "":
+		civ.great_work_tradition = branch
 	civ.active_great_work = wid
 	civ.great_work_progress = 0.0
 	var cap: SettlementState = world.settlement(civ.capital_id)
@@ -117,6 +217,8 @@ static func start_work(world: WorldState, civ: CivilizationState, wid: String, p
 		cause_ids.append(civ.mastery_event_id)
 	else:
 		why.append("The realm has mastered every known science.")
+	if begins_tradition:
+		why.append("This work begins the realm's %s tradition. Rival traditions are now closed to it." % tradition_name(branch))
 	var done: int = completed_count(civ)
 	if int(def.get("min_works", 0)) > 0:
 		why.append("%d earlier Great Works gave the realm the hands and tools for a larger one." % done)
@@ -294,6 +396,9 @@ static func work_utility(world: WorldState, civ: CivilizationState, wid: String)
 			count += 1
 	var avg_health: float = health_sum / float(maxi(1, count))
 	var over: float = PoliticsSim.overstretch(world, civ)
+	var branch: String = str(def.get("branch", ""))
+	if branch != "":
+		score += tradition_affinity(civ, branch) * 2.5
 	for key: String in effects:
 		var v: float = float(effects[key])
 		match key:

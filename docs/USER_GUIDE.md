@@ -72,7 +72,11 @@ You rule **one realm**; all other realms remain autonomous. Select your capital 
 - After your realm has mastered all 37 known sciences, the **Great Works** section of the realm
   panel lets you start one long national project at a time. Each costs gold and pooled goods
   from your settlements, takes years, and gives a permanent bonus and prestige when finished.
-  Larger works unlock after 2, 5, and 6 earlier completions.
+  Four common works are open at mastery. Three exclusive traditions each offer three branch works:
+  **Commerce and Communications**, **Industry and Enterprise**, and **Civic and Culture**. Starting
+  the first branch work commits your realm to that tradition and locks the other two, so the realm
+  can complete at most seven works. The final work of each tradition is a capstone that requires
+  six earlier completions and takes many decades to build.
 
 ## 3. Reading the screen
 
@@ -122,8 +126,9 @@ to the selection:
 - **Realm** — population, settlements and districts, stability, average satisfaction, food
   security, legitimacy, treasury, income/expenses, tax rate, army, prestige, administration load,
   unrest, ruler card, current goals, settlements list, notables, laws, technology and research,
-  **Great Works** (locked until mastery; then completed count, active project progress and gains,
-  and start buttons in Manage mode), recent decisions, and relations with every other realm
+  **Great Works** (locked until mastery; then the chosen tradition, completed count, active project
+  progress and gains, and start buttons in Manage mode with locked rival works explained), recent
+  decisions, and relations with every other realm
   (score, bar, reasons, treaty/war status, and buttons for gifts, treaties, embargoes, unions,
   war, and peace where your role allows).
 - **Notable person** — role, age, traits, skills, background, and life history.
@@ -161,9 +166,9 @@ The **Atlas** collects the world's state in one scrollable window:
 
 - **Great realms** — ranked by population with districts, towns, techs, Great Works completed,
   stability, treasury, and army. Click a realm name to inspect it.
-- **Great Works** — each realm that has mastered all sciences, its completed count, and its active
-  project with progress. Before any realm reaches mastery, this section explains how Great Works
-  unlock.
+- **Great Works** — each realm that has mastered all sciences, its chosen tradition, completed
+  count, and its active project with progress. Before any realm reaches mastery, this section
+  explains how Great Works unlock.
 - **Wars** — active wars with start year, war score, battles, dead, and cause. **View** jumps to
   the war panel.
 - **Diplomacy between realms** — every pair with mutual relation, treaty/embargo/war status.
@@ -177,12 +182,25 @@ bottom.
 ## 6. Late-game progression and war
 
 - **Great Works:** when a realm masters all 37 sciences (about years 203–240; measured 204–239
-  for the first realm in the soak profiles), research keeps
-  its value: each month the active Great Work gains `0.6 + research points × 0.10 + average admin
-  efficiency × 0.7` progress. Completion is permanent, grants prestige, applies modifiers to the
-  whole realm, and records linked Great Works events in the Chronicle. Ten works exist; four are
-  open at mastery, then works unlock at 2, 5, and 6 completions. The log of completed works is in
-  the realm panel and the Atlas.
+  for the first realm in the soak profiles), research keeps its value: each month the active
+  Great Work gains `0.6 + research points × 0.10 + average admin efficiency × 0.7` progress.
+  Completion is permanent, grants prestige, applies modifiers to the whole realm, and records
+  linked Great Works events in the Chronicle. Thirteen works exist: four common works open at
+  mastery, plus three branch works in each of the exclusive traditions **Commerce and
+  Communications** (Central Bank, Telegraph and Post Service, Grand Exchange), **Industry and
+  Enterprise** (Model Ironworks, Grand Exposition, National Steelworks), and **Civic and Culture**
+  (Civil Service College, National Museum, National University). Starting a branch work locks the
+  realm into that tradition and closes the other two; rival branch works show the tradition reason
+  instead of a Start button. Branch works unlock at 2 earlier completions, except the second
+  Commerce and Industry works at 5 (both Civic branch works unlock at 2); each tradition's
+  capstone unlocks at 6 completions and has a much larger effort (8,400–9,300), so it can take
+  decades and remain under construction at year 400. Capstones also carry different prestige and
+  effects, so traditions finish with different prestige totals rather than one uniform maximum.
+  There is no upkeep or abandonment rule; a chosen tradition simply forecloses rival branch works.
+  The panel counts completed works against the realm's accessible works (13 before choosing a
+  tradition, 7 after), shows the full path as complete once all seven are done, and no longer offers
+  a start button for closed branch works. The log of completed works is in the realm panel and the
+  Atlas.
 - **Age of Great Works:** once every living realm has mastered all sciences and the living realms
   have completed at least twice as many Great Works as there are living realms, the world era
   advances to **Age of Great Works**.

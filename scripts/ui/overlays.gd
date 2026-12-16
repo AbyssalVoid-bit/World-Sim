@@ -1407,7 +1407,10 @@ func _build_overview() -> void:
 		if not ProgressSim.is_mastered(cg) and ProgressSim.completed_count(cg) == 0:
 			continue
 		any_works_line = true
-		var wline: String = "%s — %d of %d completed" % [cg.name, ProgressSim.completed_count(cg), GameData.great_works.size()]
+		var wline: String = "%s — %d of %d completed" % [cg.name, ProgressSim.completed_count(cg), ProgressSim.work_target_count(cg)]
+		var ctradition: String = ProgressSim.realm_tradition(cg)
+		if ctradition != "":
+			wline += " · %s tradition" % ProgressSim.tradition_name(ctradition)
 		if cg.active_great_work != "":
 			var wdef: Dictionary = GameData.great_works.get(cg.active_great_work, {})
 			var wpct: int = int(clampf(cg.great_work_progress / maxf(float(wdef.get("effort", 1.0)), 1.0), 0.0, 1.0) * 100.0)

@@ -8,19 +8,33 @@ All notable changes to WORLDSEED are recorded here. The format follows
 
 ### Added
 
-- **Late-game Great Works:** mastering all 37 sciences now records a mastery milestone event and
-  opens ten Great Works (`data/works/great_works.json`): Grand Trunk Railway, Agricultural
-  College, Public Health Institute, National Academy of Sciences, Central Bank, Model Ironworks,
-  Civil Service College, National Museum, Telegraph and Post Service, and Grand Exposition. Each
+- **Late-game Great Works with exclusive traditions:** mastering all 37 sciences records a
+  mastery milestone event and opens 13 Great Works (`data/works/great_works.json`): four common
+  works (Grand Trunk Railway, Agricultural College, Public Health Institute, National Academy of
+  Sciences) and three mutually exclusive traditions. **Commerce and Communications** offers
+  Central Bank, Telegraph and Post Service, and the capstone Grand Exchange; **Industry and
+  Enterprise** offers Model Ironworks, Grand Exposition, and National Steelworks; **Civic and
+  Culture** offers Civil Service College, National Museum, and National University. Starting the
+  first branch work locks the realm to that tradition and forecloses rival branch works, so each
+  realm completes at most seven works. Branch works unlock at 2 completions, except the second
+  Commerce and Industry works at 5 (both Civic branch works unlock at 2); capstones
+  require 6 completions and have multi-decade efforts (9,000, 8,400, 9,300) with different
+  prestige (20, 22, 24) and effects, so paths remain distinct and can stay under construction at
+  year 400. AI rulers weigh a ruler-trait/personality tradition affinity; legacy saves let an
+  active branch work define the tradition, otherwise infer a single completed tradition and keep
+  mixed completed branches open. `great_work_tradition` persists in saves. Each
   realm builds one at a time from scaled treasury and pooled settlement goods; monthly progress
   comes from research output and administrative efficiency; completion applies permanent modifiers,
-  grants prestige, and records causally linked `work` events. Larger works unlock at 2, 5, and 6
-  completions. The Manage realm panel gets a Great Works section with Start buttons, the Atlas gets
-  a Works column and Great Works section, the Chronicle gets a Great Works filter, AI goals name
-  the active work, and a new final era (Age of Great Works) opens once every living realm has
-  mastered all sciences and the living realms have completed at least twice as many Great Works
-  as there are living realms. Existing saves without the new fields load
-  normally; legacy full-tree saves gain their mastery event on the next monthly step.
+  grants prestige, and records causally linked `work` events. The Manage realm panel gets a Great
+  Works section with the chosen tradition, accessible-path completed count (13 before choosing,
+  seven after), branch labels, locked-rival reasons and Start buttons; completed paths show an
+  all-complete message and AI goals stop asking for another work; the Atlas gets a Works column
+  with the same path count, tradition line and Great Works section; the Chronicle gets a
+  Great Works filter; AI goals name the active work; and a new final era (Age of Great Works)
+  opens once every living realm has mastered all sciences and the living realms have completed at
+  least twice as many Great Works as there are living realms. Existing saves without the new
+  fields load normally; legacy full-tree saves gain their mastery event on the next monthly step
+  and legacy realms with works from one branch infer that tradition.
 - **Spark of Insight after mastery:** once a realm has mastered every science, Spark of Insight
   adds 50 progress to its active Great Work (and can complete it), and refuses cleanly when no
   work is active instead of reporting that all research is done.
@@ -30,22 +44,26 @@ All notable changes to WORLDSEED are recorded here. The format follows
   non-negative stocks, prices, treasuries, population and needs; price bands against base values;
   population survival, growth from founding bands into cities, decline or abandonment, and
   gradual growth without teleport booms; meaningful technology progress without finishing the
-  tree in the first century; Great Works starts and completions after mastery with the final Age
-  of Great Works era; wars declared and concluded with a total-war ceiling and per-pair cap and
+  tree in the first century; Great Works starts and completions after mastery with exclusive
+  traditions, foreclosed rival works, active capstones at year 400, completions after year 375,
+  non-uniform end-state prestige, and the final Age of Great Works era; wars declared and
+  concluded with a total-war ceiling and per-pair cap and
   treaties signed in both halves and the final century without permanent war or universal peace;
   every settlement fed and connected to a working market chain (multi-settlement realms keep
   active routes, every settlement keeps trade-eligible market access after the three-year warmup
   except short single-year gaps, and single-settlement realms operate their local market);
   chronicle growth, multi-step causal links, and reference-safe compaction; and a year-240 save
   that round-trips to the same state and continues identically for 20 years. The soak is part of
-  `tests/run_tests.gd` (539 checks total, about 3 minutes) and CI; `-- --no-soak` skips it for
+  `tests/run_tests.gd` (616 checks total, about 4 minutes) and CI; `-- --no-soak` skips it for
   quick development runs. Standalone reports are written under `user://test_soak_results/`.
 - **Regression checks:** trade partner cache keys are tested against infrastructure and sea-trade
   changes; the migration probe now grows a copy of the short-run world until a connected
   same-realm settlement pair exists and proves real movement; save tests cover custom-modifier
   round-trips, legacy blob-less saves without saved modifiers, and legacy full-tree saves without
   the new Great Works fields; the UI smoke test starts a Great Work through the Manage realm panel
-  handler.
+  handler; focused tradition checks cover all three branch paths, rival refusals without spending,
+  capstone gates, seven-work completion, accessible-path counts, AI goals on a completed path, and
+  legacy tradition inference (single branch, active-work precedence and mixed branches).
 
 ### Changed
 
@@ -64,18 +82,25 @@ All notable changes to WORLDSEED are recorded here. The format follows
   so wars end, realms recover, and one weakened neighbour is no longer raided every decade.
 - **Late-game pacing:** after the technology tree finishes, research points and administrative
   capacity keep shaping the realm through Great Works; world eras can advance to Age of Great
-  Works.
+  Works. The realm inspector and Atlas report completed works against the realm's accessible path
+  count (13 before choosing a tradition, seven after), show an all-complete message when the path
+  is done, and AI goals stop asking for another Great Work once nothing remains accessible.
 - **Shared helpers and dead-code cleanup:** `ProgressSim` now uses `ConflictSim.total_pop` as its
   single realm population total, `war_strength_ratio` is shared by scoring and rationale, and the
-  unused `available_works` helper was removed. The soak scans every war declaration and war record
-  for penalty causes; the main suite adds focused checks for score penalties, weariness/cooldown
-  gates, pro-war rationale, an integrated `ai_quarterly` declaration, and lost-start-event
-  completion text.
+  unused `available_works` helper was removed. The test-only war penalty-cause scanner now lives
+  in `tests/war_checks.gd` instead of production `conflict_sim.gd`, and redundant all-works test
+  scaffolding was replaced by exact seven-work path checks. The soak scans every war declaration
+  and war record for penalty causes and checks exclusive traditions, foreclosed works, active
+  capstones at year 400, late completions after year 375 and non-uniform end-state prestige; it
+  reports foreclosed rival works instead of a hard-coded abandoned count (no upkeep/decay rule is
+  modeled); the
+  main suite adds focused checks for score penalties, weariness/cooldown gates, pro-war rationale,
+  an integrated `ai_quarterly` declaration, and lost-start-event completion text.
 - **Performance:** lazy settlement indexes, cached neighbours/borders/trade reach, reused context
   objects, staggered annual AI construction, stock caps, and reduced economy hot-loop work. The
-  400-year soak profiles complete in roughly 101–163 seconds of worker time on a two-core VM
-  (164.3 seconds soak wall time and 168.1 seconds for the full suite in the final run; allow
-  2–4 minutes depending on machine load for the three parallel workers).
+  400-year soak profiles complete in roughly 125–205 seconds of worker time on a two-core VM
+  (206.8 seconds soak wall time and 211.5 seconds for the full suite in the final run; allow
+  3–5 minutes depending on machine load for the three parallel workers).
 
 ### Fixed
 
@@ -149,10 +174,10 @@ and on desktop.
   loading.
 - **Accessibility**: high-contrast mode, colorblind-safe realm palette,
   reduced motion, and three text sizes.
-- **Content packs** under `data/`: 20 resources, 30 buildings, 37 technologies, 10 Great Works,
+- **Content packs** under `data/`: 20 resources, 30 buildings, 37 technologies, 13 Great Works,
   6 governments, 13 laws, 8 cultures, 12 leader traits, 5 disasters, and
   epidemic parameters.
-- **Automated checks**: 392 simulation/data checks and a headless UI smoke
+- **Automated checks**: 392 simulation/data checks at release (616 including the later passes) and a headless UI smoke
   test, plus GitHub Actions CI.
 - **Documentation**: game design, technical design, inspiration notes,
   decisions, playtesting notes, user guide, roadmap, and this changelog.

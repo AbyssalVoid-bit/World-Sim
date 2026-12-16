@@ -35,6 +35,7 @@ var research_focus: String = ""
 var mastery_event_id: int = 0
 var great_works: Dictionary = {}
 var active_great_work: String = ""
+var great_work_tradition: String = ""
 var great_work_progress: float = 0.0
 var great_work_start_event: int = 0
 var last_great_work_event: int = 0
@@ -140,6 +141,7 @@ func to_dict() -> Dictionary:
 		"techs": techs.duplicate(true), "research": research.duplicate(true),
 		"research_focus": research_focus, "mastery_event_id": mastery_event_id,
 		"great_works": great_works.duplicate(true), "active_great_work": active_great_work,
+		"great_work_tradition": great_work_tradition,
 		"great_work_progress": great_work_progress, "great_work_start_event": great_work_start_event,
 		"last_great_work_event": last_great_work_event, "laws": laws.duplicate(true),
 		"law_cooldowns": law_cooldowns.duplicate(true), "modifiers": modifiers.duplicate(true),
@@ -211,6 +213,9 @@ static func from_dict(d: Dictionary, notable_lookup: Dictionary = {}) -> Civiliz
 			if bool(raw_works[wk]):
 				c.great_works[str(wk)] = true
 	c.active_great_work = str(d.get("active_great_work", ""))
+	c.great_work_tradition = str(d.get("great_work_tradition", ""))
+	if c.great_work_tradition != "" and not GameData.GREAT_WORK_BRANCHES.has(c.great_work_tradition):
+		c.great_work_tradition = ""
 	c.great_work_progress = maxf(0.0, float(d.get("great_work_progress", 0.0)))
 	c.great_work_start_event = int(d.get("great_work_start_event", 0))
 	c.last_great_work_event = int(d.get("last_great_work_event", 0))

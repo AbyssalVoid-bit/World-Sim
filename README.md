@@ -22,8 +22,11 @@ as a **Steward**, or govern a single realm as its ruler in **Manage** mode.
   rulers, grudges). Gifts, non-aggression pacts, trade agreements, alliances, embargoes, unions,
   wars, truces, and absorption.
 - **Knowledge grows and spreads.** 37 technologies across 4 eras, research focus, and diffusion
-  through treaties and contact. After full mastery, ten **Great Works** turn research, treasury,
-  and stores into lasting national projects, prestige, and a final world age.
+  through treaties and contact. After full mastery, 13 **Great Works** turn research, treasury,
+  and stores into lasting national projects, prestige, and a final world age. Four common works
+  are open to all realms, while three exclusive traditions — Commerce and Communications,
+  Industry and Enterprise, and Civic and Culture — each offer two branch works and a long
+  capstone, so different realms finish on different paths and prestige totals.
 - **A causal chronicle.** Every event states what happened, where, when, who was involved, why
   it happened (with clickable earlier entries), what happened at once, and what followed.
 - **Ten map layers:** Terrain, Political, Population, Climate, Resources, Economy, Infrastructure,
@@ -95,8 +98,8 @@ window.
 The repository ships two headless Godot test entry points:
 
 ```bash
-# 539 data, simulation, causality, economy, diplomacy, war, Great Works, save/load and 400-year soak checks
-# (the soak runs three seeded 400-year worlds in parallel and takes about 3 minutes)
+# 616 data, simulation, causality, economy, diplomacy, war, Great Works, save/load and 400-year soak checks
+# (the soak runs three seeded 400-year worlds in parallel and takes about 4 minutes)
 godot --headless --path . --script res://tests/run_tests.gd
 
 # Quick run without the soak during development (about 5 seconds)
@@ -107,7 +110,7 @@ godot --headless --path . --script res://tests/run_tests.gd -- --no-soak
 godot --headless --path . --script res://tests/ui_smoke.gd
 ```
 
-Current result on Godot 4.8 Stable (Linux): **539 passed, 0 failed** (soak included, about 3
+Current result on Godot 4.8 Stable (Linux): **616 passed, 0 failed** (soak included, about 4
 minutes), UI smoke exits with **0 errors**. The suite covers:
 
 - data pack integrity and cross-references;
@@ -120,6 +123,10 @@ minutes), UI smoke exits with **0 errors**. The suite covers:
 - late-game Great Works after full mastery: locks, scaled costs and pooled goods, one active
   project, goals, monthly progress, permanent effects and prestige, min-work gates, Spark of
   Insight with and without an active work, causal event chains, and save/legacy-save round-trips;
+- exclusive Great Work traditions: all three branch paths commit on their first branch work,
+  block rival branch works without spending, keep common works open, gate capstones until six
+  completions, finish exactly seven works, count accessible path works and stop AI goals once
+  complete, and infer or keep open legacy traditions (active-work precedence and mixed branches);
 - laws, cooldowns, tax clamping, reforms, costs, and cooldowns;
 - gifts, cooldowns, treaties, refusals, embargoes, and invalid kinds;
 - war declaration, battles, invariants during war, negotiated peace and truces;
@@ -131,8 +138,9 @@ minutes), UI smoke exits with **0 errors**. The suite covers:
   populations and needs; price bands around base values; population growth from founding bands to
   cities and metropolises, decline or abandonment, and survival of realms; gradual growth with
   no teleport booms; migration events; technology progress without an early full tree; Great
-  Works starting after mastery, completing across the late game, and reaching the Age of Great
-  Works; wars declared and concluded with a total-war and per-pair cap and treaties signed in
+  Works starting after mastery, following exclusive traditions, keeping capstones active through
+  year 400, spreading prestige without a uniform maximum, and reaching the Age of Great Works;
+  wars declared and concluded with a total-war and per-pair cap and treaties signed in
   every half and final century without permanent war or peace; every settlement fed and connected
   to a working market chain (active routes for multi-settlement realms, market access for every
   settlement, local markets for single-settlement realms); a growing chronicle with multi-step
@@ -150,7 +158,7 @@ pack on push and pull request (`.github/workflows/ci.yml`).
 ## Project layout
 
 ```
-data/                  Data packs (resources, buildings, technologies, Great Works, governments,
+data/                  Data packs (resources, buildings, technologies, 13 Great Works, governments,
                        laws, cultures, leaders, disasters/epidemics)
 assets/                Fonts (OFL) and icon
 scenes/main/Main.tscn  Entry scene

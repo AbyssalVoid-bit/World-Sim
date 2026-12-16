@@ -145,7 +145,7 @@ static func update_goals(world: WorldState, civ: CivilizationState) -> void:
 	if TechnologySim.is_fully_learned(civ):
 		if civ.active_great_work != "":
 			goals.append("Complete the %s" % str(GameData.great_works.get(civ.active_great_work, {}).get("name", "Great Work")))
-		elif not GameData.great_works.is_empty():
+		elif ProgressSim.has_unfinished_accessible_work(civ):
 			goals.append("Begin a Great Work")
 	elif civ.research_focus != "":
 		goals.append("Research %s" % GameData.tech_name(civ.research_focus))

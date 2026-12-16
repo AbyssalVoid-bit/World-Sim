@@ -142,16 +142,31 @@ goods, workers, terrain requirements where relevant, optional technology require
   diffuses: realms in contact (treaties, cultural proximity) can learn technologies others already
   hold. World eras advance when enough realms hold era-defining knowledge.
 - **Mastery and Great Works:** mastering all 37 known sciences records a milestone event and opens
-  ten Great Works. Research points keep their value after the last discovery: monthly progress on
-  a realm's active Great Work comes from `0.6 + research points × 0.10 + average admin efficiency ×
-  0.7`. Each realm works on one project at a time. Starting costs gold (scaled by settlement count
-  and population) plus pooled goods from the realm's settlements. Larger works unlock after 2, 5,
-  and 6 earlier completions. Completion applies permanent modifiers through `Effects.refresh`,
-  grants prestige, records a linked event, and can chain to the next project. Autonomous rulers
-  choose works by utility (research, health, food, commerce, industry, order, culture, and
-  personality) when treasury and stores allow. A new final world era, **Age of Great Works**, opens
-  when every living realm has mastered all sciences and the living realms have completed at least
-  twice as many Great Works as there are living realms.
+  thirteen Great Works across three mutually exclusive traditions. Four common works are open to
+  every realm at mastery: Grand Trunk Railway, Agricultural College, Public Health Institute, and
+  National Academy of Sciences. The three traditions each hold three branch works: **Commerce and
+  Communications** (Central Bank, Telegraph and Post Service, and the capstone Grand Exchange),
+  **Industry and Enterprise** (Model Ironworks, Grand Exposition, and the capstone National
+  Steelworks), and **Civic and Culture** (Civil Service College, National Museum, and the capstone
+  National University). Starting any branch work commits the realm to that tradition; rival branch
+  works are then permanently locked, so a realm can complete at most seven works (four common plus
+  three branch works). Branch works unlock after 2 earlier completions, except the second Commerce
+  and Industry works at 5 (both Civic branch works unlock at 2); each capstone requires six earlier
+  completions and has a multi-decade effort (9,000, 8,400, and 9,300 respectively).
+  Research points keep their value after the last discovery: monthly progress on a realm's active
+  Great Work comes from `0.6 + research points × 0.10 + average admin efficiency × 0.7`. Each realm
+  works on one project at a time. Starting costs gold (scaled by settlement count and population)
+  plus pooled goods from the realm's settlements. Completion applies permanent modifiers through
+  `Effects.refresh`, grants prestige, records a linked event, and can chain to the next project.
+  Autonomous rulers choose works by utility (research, health, food, commerce, industry, order,
+  culture, and personality) plus a tradition affinity shaped by ruler traits and personality;
+  legacy saves without a tradition field let an active branch project define the tradition,
+  otherwise infer it when all completed branch works belong to one tradition, and keep mixed
+  legacy saves open until their next branch work commits.
+  Capstone completions remain possible after year 400, so late-game paths stay distinct instead of
+  converging on one max-prestige finish. A new final world era, **Age of Great Works**, opens when
+  every living realm has mastered all sciences and the living realms have completed at least twice
+  as many Great Works as there are living realms.
 
 ### 4.5 Politics and society
 
@@ -250,7 +265,7 @@ and Manage worlds.
 | Resources | 20 (4 categories) |
 | Buildings | 30 (6 categories, up to 3 levels each) |
 | Technologies | 37 across 4 eras |
-| Great Works | 10 (four open at mastery, others at 2, 5, and 6 completions) |
+| Great Works | 13 (four common works, three per exclusive tradition; branch works at 2 completions, or 5 for the second Commerce/Industry work; capstones at 6) |
 | Governments | 6 |
 | Laws | 13 |
 | Social classes | 7 |
@@ -281,7 +296,10 @@ and Manage worlds.
   settlement.
 - **Late game:** after full mastery (about years 203–240; measured 204–239 for the first realm
   across the soak profiles), Great Works turn surplus treasury, stores, and research into national
-  projects that take years and leave permanent effects on the realm.
+  projects that take years and leave permanent effects on the realm. Exclusive traditions and long
+  capstones make realms follow different paths through year 400 instead of all finishing the same
+  list; measured soak profiles end with different traditions, prestige spreads of 14–74 points,
+  and works still under construction at year 400 (see `docs/PLAYTESTING.md`).
 - **Volatility:** scales shock frequency and severity without changing core economic rules.
 
 Balance is checked with `tests/balance_probe.gd` and the headless test suite; see

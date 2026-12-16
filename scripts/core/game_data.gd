@@ -26,6 +26,7 @@ static var _food_cache: Array[String] = []
 static var _food_lookup: Dictionary = {}
 
 const CLASS_IDS: Array[String] = ["farmers", "laborers", "artisans", "merchants", "scholars", "officials", "landowners"]
+const GREAT_WORK_BRANCHES: Array[String] = ["commerce", "industry", "civic"]
 const CLASS_SENSITIVITY: Dictionary = {"farmers": 0.9, "laborers": 1.1, "artisans": 0.9, "merchants": 0.7, "scholars": 0.6, "officials": -0.2, "landowners": 0.6}
 
 
@@ -160,6 +161,9 @@ static func _validate() -> Array[String]:
 		var wd: Dictionary = great_works[wid]
 		if str(wd.get("name", "")) == "" or float(wd.get("gold", 0.0)) <= 0.0 or float(wd.get("effort", 0.0)) <= 0.0:
 			errors.append("Great Work %s is malformed" % wid)
+		var wbranch: String = str(wd.get("branch", ""))
+		if wbranch != "" and not GREAT_WORK_BRANCHES.has(wbranch):
+			errors.append("Great Work %s uses unknown branch %s" % [wid, wbranch])
 		for gid: String in wd.get("goods", {}):
 			if not resources.has(gid):
 				errors.append("Great Work %s costs unknown resource %s" % [wid, gid])

@@ -23,6 +23,7 @@ const PROFILES: Array[Dictionary] = [
 	},
 ]
 
+const WarChecks = preload("res://tests/war_checks.gd")
 const SAVE_KEY: String = "1"
 const SAVE_CHECKPOINT_YEAR: int = 240
 const SAVE_CONTINUE_YEARS: int = 20
@@ -173,7 +174,10 @@ static func _numeric_problems(world: WorldState) -> Array[String]:
 		for mod_key: String in c.modifiers:
 			if not _finite(float(c.modifiers[mod_key])):
 				problems.append("modifier %s %s bad" % [c.name, mod_key])
-		if not _finite(c.great_work_progress) or c.great_work_progress < -0.001 or c.great_work_progress > 2000.0:
+		var progress_limit: float = 2000.0
+		if c.active_great_work != "" and GameData.great_works.has(c.active_great_work):
+			progress_limit = float(GameData.great_works[c.active_great_work].get("effort", 2000.0))
+		if not _finite(c.great_work_progress) or c.great_work_progress < -0.001 or c.great_work_progress > progress_limit + 0.01:
 			problems.append("great work progress %s=%s" % [c.name, str(c.great_work_progress)])
 		for wid: String in c.great_works:
 			if bool(c.great_works[wid]) and not GameData.great_works.has(wid):
@@ -480,6 +484,8 @@ static func run_profile(profile_index: int) -> Dictionary:
 	var first_work_complete_year: int = -1
 	var last_work_start_year: int = -1
 	var last_work_complete_year: int = -1
+	var late_work_complete_years: Array[int] = []
+	var work_complete_years_by_civ: Dictionary = {}
 	var max_events_seen: int = world.events.size()
 	var event_count_at_100: int = 0
 
@@ -624,7 +630,7 @@ static func run_profile(profile_index: int) -> Dictionary:
 					if tl.contains("declares war"):
 						war_declared_events += 1
 						war_cause_checked_events += 1
-						var bad_fragments: Array[String] = ConflictSim.penalty_cause_fragments(fe.get("causes", []))
+						var bad_fragments: Array[String] = WarChecks.penalty_cause_fragments(fe.get("causes", []))
 						if not bad_fragments.is_empty():
 							war_cause_penalty_events += 1
 							if war_cause_examples.size() < 3:
@@ -650,6 +656,14 @@ static func run_profile(profile_index: int) -> Dictionary:
 						if first_work_complete_year < 0:
 							first_work_complete_year = y
 						last_work_complete_year = y
+						var wcids: Array = fe.get("civ_ids", [])
+						if not wcids.is_empty():
+							var wc_id: int = int(wcids[0])
+							if not work_complete_years_by_civ.has(wc_id):
+								work_complete_years_by_civ[wc_id] = []
+							(work_complete_years_by_civ[wc_id] as Array).append(y)
+						if y > years - 25:
+							late_work_complete_years.append(y)
 			last_event_id = int(world.events[world.events.size() - 1].get("id", last_event_id))
 		max_events_seen = maxi(max_events_seen, world.events.size())
 		# 4. Trade connectivity sets for this year.
@@ -889,15 +903,37 @@ static func run_profile(profile_index: int) -> Dictionary:
 	var final_json_digest: String = JSON.stringify(world.to_dict()).sha256_text()
 	var works_completed_end: int = 0
 	var works_active_end: int = 0
+	var works_foreclosed_end: int = 0
 	var realms_with_works: int = 0
 	var work_state_bad: Array[String] = []
 	var prestige_end_max: float = 0.0
+	var prestige_end_min: float = 999999.0
+	var distinct_prestige_end: Dictionary = {}
+	var traditions_end: Dictionary = {}
+	var work_realms_end: Array = []
 	for cw: CivilizationState in world.alive_civs():
 		var wc: int = ProgressSim.completed_count(cw)
 		works_completed_end += wc
 		if wc > 0:
 			realms_with_works += 1
 		prestige_end_max = maxf(prestige_end_max, cw.prestige)
+		prestige_end_min = minf(prestige_end_min, cw.prestige)
+		distinct_prestige_end[int(round(cw.prestige))] = true
+		var ctradition: String = ProgressSim.realm_tradition(cw)
+		if ctradition != "":
+			traditions_end[ctradition] = int(traditions_end.get(ctradition, 0)) + 1
+		var foreclosed_here: int = 0
+		for wid_def: String in GameData.great_works:
+			var wdef_branch: String = str(GameData.great_works[wid_def].get("branch", ""))
+			if wdef_branch != "" and ctradition != "" and wdef_branch != ctradition:
+				foreclosed_here += 1
+		works_foreclosed_end += foreclosed_here
+		for wid_done: String in cw.great_works:
+			if not bool(cw.great_works[wid_done]):
+				continue
+			var done_branch: String = str(GameData.great_works.get(wid_done, {}).get("branch", ""))
+			if done_branch != "" and (ctradition == "" or done_branch != ctradition):
+				work_state_bad.append("%s completed rival work %s" % [cw.name, wid_done])
 		if cw.active_great_work != "":
 			works_active_end += 1
 			if not GameData.great_works.has(cw.active_great_work):
@@ -908,10 +944,31 @@ static func run_profile(profile_index: int) -> Dictionary:
 				var eff: float = float(GameData.great_works[cw.active_great_work].get("effort", 500.0))
 				if cw.great_work_progress < 0.0 or cw.great_work_progress > eff + 0.01:
 					work_state_bad.append("%s progress %.1f/%.1f" % [cw.name, cw.great_work_progress, eff])
+				var active_branch: String = str(GameData.great_works[cw.active_great_work].get("branch", ""))
+				if active_branch != "" and (ctradition == "" or active_branch != ctradition):
+					work_state_bad.append("%s is building rival work %s" % [cw.name, cw.active_great_work])
 		if not ProgressSim.is_mastered(cw) and (wc > 0 or cw.active_great_work != ""):
 			work_state_bad.append("%s has works without mastery" % cw.name)
 		if ProgressSim.is_mastered(cw) and cw.mastery_event_id <= 0:
 			work_state_bad.append("%s mastered without mastery event" % cw.name)
+		var active_effort: float = 0.0
+		if cw.active_great_work != "":
+			active_effort = float(GameData.great_works.get(cw.active_great_work, {}).get("effort", 0.0))
+		var completion_years: Array = (work_complete_years_by_civ.get(cw.id, []) as Array).duplicate()
+		var realm_last_completion: int = int(completion_years[completion_years.size() - 1]) if not completion_years.is_empty() else -1
+		work_realms_end.append({
+			"name": cw.name, "tradition": ctradition, "completed": wc,
+			"active": cw.active_great_work, "active_progress": cw.great_work_progress,
+			"active_effort": active_effort, "prestige": cw.prestige,
+			"foreclosed": foreclosed_here,
+			"completion_years": completion_years,
+			"last_completion_year": realm_last_completion,
+		})
+	if prestige_end_min > 900000.0:
+		prestige_end_min = 0.0
+	var prestige_spread: float = prestige_end_max - prestige_end_min
+	var distinct_prestige_end_count: int = distinct_prestige_end.size()
+	var distinct_traditions_end: int = traditions_end.size()
 	var pair_war_counts: Dictionary = {}
 	var max_pair_wars: int = 0
 	var max_pair_wars_pair: String = ""
@@ -1005,16 +1062,26 @@ static func run_profile(profile_index: int) -> Dictionary:
 		work_bad.append("work began Y%d before first mastery Y%d" % [first_work_start_year, first_full_tree_year])
 	if works_completed_end < 1 or realms_with_works < 1:
 		work_bad.append("no works held at end (%d across %d realms)" % [works_completed_end, realms_with_works])
-	if works_active_end == 0 and last_work_complete_year > 0 and last_work_complete_year <= 300:
-		work_bad.append("all works finished too early (last completion Y%d, none active at end)" % last_work_complete_year)
+	if works_foreclosed_end < 1:
+		work_bad.append("no branch works foreclosed by tradition")
+	if distinct_traditions_end < 2:
+		work_bad.append("only %d tradition(s) chosen by living realms" % distinct_traditions_end)
+	if works_active_end < 1:
+		work_bad.append("all Great Work paths finished before Y%d" % years)
+	var late_work_complete_events: int = late_work_complete_years.size()
+	if late_work_complete_events < 1 or last_work_complete_year <= years - 25:
+		work_bad.append("no work completion after Y%d (last finish Y%d)" % [years - 25, last_work_complete_year])
+	if distinct_prestige_end_count < 2 or prestige_spread < 2.0:
+		work_bad.append("prestige converged (spread %.1f, %d distinct values)" % [prestige_spread, distinct_prestige_end_count])
 	if world.era_index != TechnologySim.AGE_NAMES.size() - 1:
 		work_bad.append("final era is %s, not Age of Great Works" % world.era_name)
 	if not work_state_bad.is_empty():
 		work_bad.append("state: " + _join_limited(work_state_bad, 3))
 	_add_check(checks, "Great Works give meaning to mastery after the tech tree finishes", work_bad.is_empty(),
-		"starts=%d completions=%d (first start Y%d, first finish Y%d, last finish Y%d, first full tree Y%d), held at end=%d across %d realms, active=%d, era=%s, max prestige=%d%s" % [
-			work_start_events, work_complete_events, first_work_start_year, first_work_complete_year, last_work_complete_year, first_full_tree_year,
-			works_completed_end, realms_with_works, works_active_end, world.era_name, int(round(prestige_end_max)),
+		"starts=%d completions=%d (first start Y%d, first finish Y%d, last finish Y%d, late>Y%d=%d, first full tree Y%d), completed at end=%d across %d realms, active=%d, foreclosed=%d (no upkeep/decay rule, so abandonment does not apply), traditions=%d (%s), prestige min=%d max=%d spread=%.1f distinct=%d, era=%s%s" % [
+			work_start_events, work_complete_events, first_work_start_year, first_work_complete_year, last_work_complete_year, years - 25, late_work_complete_events, first_full_tree_year,
+			works_completed_end, realms_with_works, works_active_end, works_foreclosed_end,
+			distinct_traditions_end, str(traditions_end.keys()), int(round(prestige_end_min)), int(round(prestige_end_max)), prestige_spread, distinct_prestige_end_count, world.era_name,
 			"" if work_bad.is_empty() else "; " + _join_limited(work_bad)])
 
 	# 7. Diplomacy and war.
@@ -1052,7 +1119,7 @@ static func run_profile(profile_index: int) -> Dictionary:
 	var war_record_penalty: int = 0
 	for wr: WarState in world.wars:
 		war_record_checked += 1
-		var bad_record: Array[String] = ConflictSim.penalty_cause_fragments(wr.cause)
+		var bad_record: Array[String] = WarChecks.penalty_cause_fragments(wr.cause)
 		if not bad_record.is_empty():
 			war_record_penalty += 1
 			if war_cause_examples.size() < 3:
@@ -1164,8 +1231,13 @@ static func run_profile(profile_index: int) -> Dictionary:
 		"first_work_start_year": first_work_start_year, "first_work_completion_year": first_work_complete_year,
 		"last_work_start_year": last_work_start_year, "last_work_completion_year": last_work_complete_year,
 		"final_era": world.era_name, "final_era_index": world.era_index,
-		"works_completed_end": works_completed_end, "works_active_end": works_active_end, "realms_with_works": realms_with_works,
-		"prestige_end_max": prestige_end_max, "max_pair_wars": max_pair_wars, "max_pair_wars_pair": max_pair_wars_pair,
+		"works_completed_end": works_completed_end, "works_active_end": works_active_end, "works_foreclosed_end": works_foreclosed_end,
+		"realms_with_works": realms_with_works,
+		"late_work_complete_events": late_work_complete_events, "late_work_complete_years": late_work_complete_years,
+		"traditions_end": traditions_end, "distinct_traditions_end": distinct_traditions_end, "work_realms_end": work_realms_end,
+		"prestige_end_min": prestige_end_min, "prestige_end_max": prestige_end_max, "prestige_spread": prestige_spread,
+		"distinct_prestige_end": distinct_prestige_end_count,
+		"max_pair_wars": max_pair_wars, "max_pair_wars_pair": max_pair_wars_pair,
 		"price_min": price_min_global, "price_max": price_max_global, "price_worst_low": price_worst_low, "price_worst_high": price_worst_high,
 		"max_price_extreme_streak": max_extreme_streak, "max_price_extreme_share": extreme_share_max,
 		"avg_food_coverage": avg_food_cov, "min_food_coverage": food_cov_min, "final_food_coverage": food_cov_final,

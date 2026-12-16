@@ -121,8 +121,9 @@ invariants, event contract, economy, drought/migration, technology, politics, di
 construction, saves) and `tests/ui_smoke.gd` (boots the real main scene and walks modals/roles).
 Run both in GitHub Actions. Browser visual checks are done during development and recorded in
 `PLAYTESTING.md`.
-**Consequences:** 392 checks run in a few seconds headlessly; UI layout and pixel correctness are
-not fully covered by CI and require browser review.
+**Consequences:** 578 fast simulation/data checks run in about five seconds headlessly (616 with
+the 400-year soak); UI layout and pixel correctness are not fully covered by CI and require browser
+review.
 
 ## ADR-13 — Balance changes during implementation
 

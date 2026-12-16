@@ -784,7 +784,12 @@ func _build_civ(world: WorldState, cid: int) -> void:
 	if not mastered:
 		gcard.add_child(UIKit.wrapped("Great Works open when the realm has mastered all %d known sciences (%d of %d so far). Each is a long national project with a lasting effect on the realm." % [GameData.technologies.size(), _tech_count(civ), GameData.technologies.size()], 11, UITheme.faint()))
 	else:
-		_kv(gcard, "Completed", "%d of %d" % [done_works, GameData.great_works.size()])
+		var chosen_tradition: String = ProgressSim.realm_tradition(civ)
+		_kv(gcard, "Completed", "%d of %d" % [done_works, ProgressSim.work_target_count(civ)])
+		if chosen_tradition != "":
+			_kv(gcard, "Tradition", ProgressSim.tradition_name(chosen_tradition))
+		else:
+			gcard.add_child(UIKit.wrapped("Choose a tradition by starting its first branch work: Commerce and Communications, Industry and Enterprise, or Civic and Culture. The other two traditions then close to this realm.", 11, UITheme.dim()))
 		if civ.active_great_work != "":
 			var awid: String = civ.active_great_work
 			var adef: Dictionary = GameData.great_works.get(awid, {})
@@ -801,7 +806,7 @@ func _build_civ(world: WorldState, cid: int) -> void:
 				done_names.append(str(GameData.great_works[wid].get("name", wid)))
 		if not done_names.is_empty():
 			gcard.add_child(UIKit.wrapped("Completed: " + ", ".join(done_names), 11, UITheme.dim()))
-		if done_works < GameData.great_works.size():
+		if ProgressSim.has_unfinished_accessible_work(civ):
 			if not can_manage:
 				gcard.add_child(UIKit.wrapped("Autonomous rulers choose a Great Work when the treasury and stores are ready.", 11, UITheme.faint()))
 			for wid2: String in GameData.great_works:
@@ -811,7 +816,9 @@ func _build_civ(world: WorldState, cid: int) -> void:
 				var wname: String = str(wdef.get("name", wid2))
 				var wchk: Dictionary = ProgressSim.can_start_work(world, civ, wid2)
 				var wcost: Dictionary = wchk.get("cost", ProgressSim.work_cost(world, civ, wid2))
-				var wsub: String = "Cost: %s · Gains: %s · +%d prestige" % [_cost_text(wcost), TechnologySim.effects_summary(wdef.get("effects", {})), int(round(float(wdef.get("prestige", 0.0))))]
+				var wbranch: String = str(wdef.get("branch", ""))
+				var wbranch_text: String = ("Tradition: %s · " % ProgressSim.tradition_name(wbranch)) if wbranch != "" else "Common work · "
+				var wsub: String = "%sCost: %s · Gains: %s · +%d prestige" % [wbranch_text, _cost_text(wcost), TechnologySim.effects_summary(wdef.get("effects", {})), int(round(float(wdef.get("prestige", 0.0))))]
 				if not bool(wchk["ok"]):
 					wsub = str(wchk.get("reason", "")) + " · " + wsub
 				if can_manage:
@@ -820,7 +827,9 @@ func _build_civ(world: WorldState, cid: int) -> void:
 				else:
 					gcard.add_child(UIKit.wrapped("%s — %s" % [wname, wsub], 11, UITheme.dim()))
 			if can_manage:
-				gcard.add_child(UIKit.wrapped("Only one Great Work can be under construction at a time. Monthly progress rises with research output and the quality of administration.", 11, UITheme.faint()))
+				gcard.add_child(UIKit.wrapped("Only one Great Work can be under construction at a time. Each realm follows one of three exclusive traditions, so its choice of branch works shapes its late-game path. Monthly progress rises with research output and the quality of administration.", 11, UITheme.faint()))
+		else:
+			gcard.add_child(UIKit.wrapped("All Great Works available to this realm are complete. Rival traditions remain closed.", 11, UITheme.dim()))
 	# Charts.
 	_section("Realm history")
 	var hp: Array = _hist_points(civ.history, "pop")
