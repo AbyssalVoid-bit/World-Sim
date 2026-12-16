@@ -20,9 +20,12 @@ All notable changes to WORLDSEED are recorded here. The format follows
   Commerce and Industry works at 5 (both Civic branch works unlock at 2); capstones
   require 6 completions and have multi-decade efforts (9,000, 8,400, 9,300) with different
   prestige (20, 22, 24) and effects, so paths remain distinct and can stay under construction at
-  year 400. AI rulers weigh a ruler-trait/personality tradition affinity; legacy saves let an
-  active branch work define the tradition, otherwise infer a single completed tradition and keep
-  mixed completed branches open. `great_work_tradition` persists in saves. Each
+  year 400. AI rulers weigh a ruler-trait/personality tradition affinity. Legacy saves are
+  reconciled by one helper, `ProgressSim.reconcile_tradition`, used by gameplay, UI and soak
+  checks: the stored tradition wins; otherwise an active branch work defines the tradition and
+  its branch is persisted when it completes; otherwise a single completed branch is inferred;
+  mixed completed branches with no active branch work stay open. `great_work_tradition` persists
+  in saves. Each
   realm builds one at a time from scaled treasury and pooled settlement goods; monthly progress
   comes from research output and administrative efficiency; completion applies permanent modifiers,
   grants prestige, and records causally linked `work` events. The Manage realm panel gets a Great
@@ -45,7 +48,7 @@ All notable changes to WORLDSEED are recorded here. The format follows
   population survival, growth from founding bands into cities, decline or abandonment, and
   gradual growth without teleport booms; meaningful technology progress without finishing the
   tree in the first century; Great Works starts and completions after mastery with exclusive
-  traditions, foreclosed rival works, active capstones at year 400, completions after year 375,
+  traditions, foreclosed rival works, active works at year 400, completions after year 375,
   non-uniform end-state prestige, and the final Age of Great Works era; wars declared and
   concluded with a total-war ceiling and per-pair cap and
   treaties signed in both halves and the final century without permanent war or universal peace;
@@ -53,17 +56,22 @@ All notable changes to WORLDSEED are recorded here. The format follows
   active routes, every settlement keeps trade-eligible market access after the three-year warmup
   except short single-year gaps, and single-settlement realms operate their local market);
   chronicle growth, multi-step causal links, and reference-safe compaction; and a year-240 save
-  that round-trips to the same state and continues identically for 20 years. The soak is part of
-  `tests/run_tests.gd` (616 checks total, about 4 minutes) and CI; `-- --no-soak` skips it for
-  quick development runs. Standalone reports are written under `user://test_soak_results/`.
+  that round-trips to the same state and continues identically for 20 years. Work timing,
+  completions, late years, rival-completion checks and foreclosed counts are derived by a small
+  metrics builder from the collected `work_events` timeline and live state
+  (`ProgressSim.foreclosed_work_count`), with duplicate fields and null placeholder save keys
+  removed from reports. The soak is part of `tests/run_tests.gd` (572 checks total, 534 fast plus
+  38 soak, about 2.5 minutes) and CI; `-- --no-soak` skips it for quick development runs.
+  Standalone reports are written under `user://test_soak_results/`.
 - **Regression checks:** trade partner cache keys are tested against infrastructure and sea-trade
   changes; the migration probe now grows a copy of the short-run world until a connected
   same-realm settlement pair exists and proves real movement; save tests cover custom-modifier
   round-trips, legacy blob-less saves without saved modifiers, and legacy full-tree saves without
   the new Great Works fields; the UI smoke test starts a Great Work through the Manage realm panel
-  handler; focused tradition checks cover all three branch paths, rival refusals without spending,
-  capstone gates, seven-work completion, accessible-path counts, AI goals on a completed path, and
-  legacy tradition inference (single branch, active-work precedence and mixed branches).
+  handler; table-driven tradition checks cover all three branch paths, rival refusals without
+  spending, capstone gates, seven-work completion, accessible-path counts, AI goals on a completed
+  path, and legacy reconciliation (single branch, active rival branch precedence, mixed completed
+  branches staying open, completion persisting the active branch, and real foreclosed counts).
 
 ### Changed
 
@@ -87,20 +95,32 @@ All notable changes to WORLDSEED are recorded here. The format follows
   is done, and AI goals stop asking for another Great Work once nothing remains accessible.
 - **Shared helpers and dead-code cleanup:** `ProgressSim` now uses `ConflictSim.total_pop` as its
   single realm population total, `war_strength_ratio` is shared by scoring and rationale, and the
-  unused `available_works` helper was removed. The test-only war penalty-cause scanner now lives
-  in `tests/war_checks.gd` instead of production `conflict_sim.gd`, and redundant all-works test
-  scaffolding was replaced by exact seven-work path checks. The soak scans every war declaration
-  and war record for penalty causes and checks exclusive traditions, foreclosed works, active
-  capstones at year 400, late completions after year 375 and non-uniform end-state prestige; it
-  reports foreclosed rival works instead of a hard-coded abandoned count (no upkeep/decay rule is
-  modeled); the
+  unused `available_works` helper was removed. `ProgressSim.reconcile_tradition` is the single
+  legacy-save rule shared by gameplay, inspector, Atlas and soak checks, with
+  `ProgressSim.foreclosed_work_count` deriving foreclosed works from realm state. `soak_core.gd`
+  collects a `work_events` timeline and uses `_build_work_metrics` for derived work metrics and
+  the event-based rival-completion check, so reports omit duplicated aliases/last-element copies
+  and non-profile-0 profiles omit save status keys instead of writing `null`; the soak scans every
+  war declaration and war record for penalty causes and checks exclusive traditions, foreclosed
+  works, active works at year 400, late completions after year 375 and non-uniform end-state
+  prestige. The test-only war penalty-cause scanner now lives in `tests/war_checks.gd` instead of
+  production `conflict_sim.gd`, and redundant all-works test scaffolding was replaced by exact
+  seven-work path checks. The tradition test group is table-driven (30 checks instead of 74
+  repeated loops, with the same per-branch assertions plus legacy mixed-completion coverage); the
   main suite adds focused checks for score penalties, weariness/cooldown gates, pro-war rationale,
   an integrated `ai_quarterly` declaration, and lost-start-event completion text.
+- **Great Works effects-only balance:** each exclusive tradition's two branch works received a
+  balance-tuned 35% blend of the old all-works late-game effect package, leaving capstones and
+  every conflict, truce, cooldown, weariness and treaty rule untouched. Fresh 400-year soaks show
+  Large harsh at 23 wars / 45 active war years / max 8 per pair / 4 last-century wars and 5
+  last-century treaties with a 24-point prestige spread, Small harsh exactly unchanged from the
+  previous pass (7 / 15 / max 7 / 2 / 9), and Small gentle at 26 / 53 / max 11 / 8 / 12 with a
+  32-point spread.
 - **Performance:** lazy settlement indexes, cached neighbours/borders/trade reach, reused context
   objects, staggered annual AI construction, stock caps, and reduced economy hot-loop work. The
-  400-year soak profiles complete in roughly 125–205 seconds of worker time on a two-core VM
-  (206.8 seconds soak wall time and 211.5 seconds for the full suite in the final run; allow
-  3–5 minutes depending on machine load for the three parallel workers).
+  400-year soak profiles complete in roughly 104–150 seconds of worker time on a two-core VM
+  (151.8 seconds soak wall time and 156.3 seconds for the full suite in the final run; allow
+  2.5–5 minutes depending on machine load for the three parallel workers).
 
 ### Fixed
 
@@ -177,7 +197,7 @@ and on desktop.
 - **Content packs** under `data/`: 20 resources, 30 buildings, 37 technologies, 13 Great Works,
   6 governments, 13 laws, 8 cultures, 12 leader traits, 5 disasters, and
   epidemic parameters.
-- **Automated checks**: 392 simulation/data checks at release (616 including the later passes) and a headless UI smoke
+- **Automated checks**: 392 simulation/data checks at release (572 including the later passes) and a headless UI smoke
   test, plus GitHub Actions CI.
 - **Documentation**: game design, technical design, inspiration notes,
   decisions, playtesting notes, user guide, roadmap, and this changelog.

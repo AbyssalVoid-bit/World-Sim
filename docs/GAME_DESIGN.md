@@ -160,9 +160,14 @@ goods, workers, terrain requirements where relevant, optional technology require
   `Effects.refresh`, grants prestige, records a linked event, and can chain to the next project.
   Autonomous rulers choose works by utility (research, health, food, commerce, industry, order,
   culture, and personality) plus a tradition affinity shaped by ruler traits and personality;
-  legacy saves without a tradition field let an active branch project define the tradition,
-  otherwise infer it when all completed branch works belong to one tradition, and keep mixed
-  legacy saves open until their next branch work commits.
+  `ProgressSim.reconcile_tradition` is the single reconciliation helper used by gameplay, the
+  UI, and soak checks. It returns the stored tradition field when set; otherwise it returns the
+  branch of an active branch work (and `_complete_work` persists that branch when the work
+  finishes); otherwise it returns the shared branch when all completed branch works belong to one
+  tradition; mixed legacy saves with completed works from rival branches and no active branch
+  work return an open choice (`""`) until a new branch work is begun. A legacy save with a
+  completed branch work and an active rival branch work is therefore treated as the active work's
+  tradition consistently everywhere.
   Capstone completions remain possible after year 400, so late-game paths stay distinct instead of
   converging on one max-prestige finish. A new final world era, **Age of Great Works**, opens when
   every living realm has mastered all sciences and the living realms have completed at least twice
@@ -298,8 +303,11 @@ and Manage worlds.
   across the soak profiles), Great Works turn surplus treasury, stores, and research into national
   projects that take years and leave permanent effects on the realm. Exclusive traditions and long
   capstones make realms follow different paths through year 400 instead of all finishing the same
-  list; measured soak profiles end with different traditions, prestige spreads of 14–74 points,
-  and works still under construction at year 400 (see `docs/PLAYTESTING.md`).
+  list; measured soak profiles end with different traditions, prestige spreads of 24–74 points,
+  and works still under construction at year 400 (see `docs/PLAYTESTING.md`). Branch works carry
+  balance-tuned secondary effect packages, and the measured war balance was restored through those
+  Great Works effects alone without changing any conflict, truce, cooldown, weariness, or treaty
+  rule.
 - **Volatility:** scales shock frequency and severity without changing core economic rules.
 
 Balance is checked with `tests/balance_probe.gd` and the headless test suite; see

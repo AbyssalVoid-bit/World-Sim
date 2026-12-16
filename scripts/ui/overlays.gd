@@ -1408,7 +1408,7 @@ func _build_overview() -> void:
 			continue
 		any_works_line = true
 		var wline: String = "%s — %d of %d completed" % [cg.name, ProgressSim.completed_count(cg), ProgressSim.work_target_count(cg)]
-		var ctradition: String = ProgressSim.realm_tradition(cg)
+		var ctradition: String = ProgressSim.reconcile_tradition(cg)
 		if ctradition != "":
 			wline += " · %s tradition" % ProgressSim.tradition_name(ctradition)
 		if cg.active_great_work != "":

@@ -900,11 +900,11 @@ func _test_great_works() -> void:
 	var cev2_causes: Array = cev2.get("cause_ids", [])
 	_ok(str(cev2.get("title", "")).contains("Agricultural College") and cev2_causes.has(start2_eid) and cev2_causes.has(mid) and boost_eid > 0 and cev2_causes.has(boost_eid), "later completion carries start, mastery, and Spark of Insight causes")
 	# Starting the first branch work commits the realm to that tradition and closes the other two.
-	_ok(ProgressSim.realm_tradition(civ) == "", "a realm has no Great Work tradition before starting a branch work")
+	_ok(ProgressSim.reconcile_tradition(civ) == "", "a realm has no Great Work tradition before starting a branch work")
 	var cb_chk: Dictionary = ProgressSim.can_start_work(w, civ, "central_bank")
 	_ok(bool(cb_chk.get("ok", false)), "Central Bank is available at 2 completions: %s" % str(cb_chk.get("reason", "")))
 	var cb_start: Dictionary = ProgressSim.start_work(w, civ, "central_bank", true)
-	_ok(bool(cb_start.get("ok", false)) and civ.great_work_tradition == "commerce" and ProgressSim.realm_tradition(civ) == "commerce", "starting Central Bank commits the realm to the Commerce and Communications tradition")
+	_ok(bool(cb_start.get("ok", false)) and civ.great_work_tradition == "commerce" and ProgressSim.reconcile_tradition(civ) == "commerce", "starting Central Bank commits the realm to the Commerce and Communications tradition")
 	var cb_ev: Dictionary = Chronicle.event_by_id(w, civ.great_work_start_event)
 	var cb_causes: Array = cb_ev.get("causes", [])
 	var cb_mentions_tradition: bool = false
@@ -1011,11 +1011,113 @@ func _test_great_works() -> void:
 					cd.erase(key)
 	var old_world: WorldState = WorldState.from_dict(legacy)
 	var oc: CivilizationState = old_world.civ(civ.id)
-	_ok(oc != null and TechnologySim.is_fully_learned(oc) and oc.mastery_event_id == 0 and oc.great_works.is_empty() and oc.active_great_work == "" and oc.great_work_tradition == "" and ProgressSim.realm_tradition(oc) == "", "legacy full-tech save loads without new fields")
+	_ok(oc != null and TechnologySim.is_fully_learned(oc) and oc.mastery_event_id == 0 and oc.great_works.is_empty() and oc.active_great_work == "" and oc.great_work_tradition == "" and ProgressSim.reconcile_tradition(oc) == "", "legacy full-tech save loads without new fields")
 	if oc != null:
 		old_world.settings["mode"] = "steward"
 		ProgressSim.simulate_month(old_world)
 		_ok(oc.mastery_event_id > 0 and not old_world.settings.get("mode", "") == "", "legacy full-tech realm gains a mastery event on its next monthly step")
+
+
+func _tradition_expect(row: Dictionary, prop: String, ok: bool, detail: String = "") -> void:
+	var flags: Dictionary = row["flags"]
+	var notes: Dictionary = row["notes"]
+	if not flags.has(prop):
+		flags[prop] = ok
+	elif not ok:
+		flags[prop] = false
+	if not ok and detail != "":
+		notes[prop] = detail
+
+
+func _exercise_tradition_case(w: WorldState, tc: CivilizationState, cs: Dictionary) -> Dictionary:
+	var branch: String = str(cs["branch"])
+	var row: Dictionary = {"branch": branch, "flags": {}, "notes": {}}
+	var tcap: SettlementState = w.settlement(tc.capital_id)
+	_tradition_expect(row, "common_two", tcap != null, "missing capital")
+	if tcap == null:
+		return row
+	for tid: String in GameData.technologies:
+		tc.techs[tid] = true
+	tc.research_focus = ""
+	for gid: String in WORK_TEST_GOODS:
+		tcap.inventory[gid] = float(tcap.inventory.get(gid, 0.0)) + 600.0
+	tc.treasury = 12000.0
+	for base_wid: String in ["grand_trunk_rail", "agricultural_college"]:
+		var base_start: Dictionary = ProgressSim.start_work(w, tc, base_wid, true)
+		if not bool(base_start.get("ok", false)):
+			_tradition_expect(row, "common_two", false, "%s start: %s" % [base_wid, str(base_start.get("message", ""))])
+			continue
+		var base_done: Dictionary = ProgressSim.add_progress(w, tc, 5000.0)
+		if not bool(base_done.get("completed", false)):
+			_tradition_expect(row, "common_two", false, "%s did not complete" % base_wid)
+	_tradition_expect(row, "no_tradition", ProgressSim.completed_count(tc) == 2 and ProgressSim.reconcile_tradition(tc) == "", "count=%d tradition=%s" % [ProgressSim.completed_count(tc), ProgressSim.reconcile_tradition(tc)])
+	var pre_chk: Dictionary = ProgressSim.can_start_work(w, tc, str(cs["capstone"]))
+	_tradition_expect(row, "early_capstone_lock", not bool(pre_chk.get("ok", true)) and str(pre_chk.get("reason", "")).contains("Needs 6"), str(pre_chk.get("reason", "")))
+	var first_wid: String = str(cs["first"])
+	var first_res: Dictionary = ProgressSim.start_work(w, tc, first_wid, true)
+	_tradition_expect(row, "commit", bool(first_res.get("ok", false)) and tc.great_work_tradition == branch and ProgressSim.reconcile_tradition(tc) == branch, "%s -> %s" % [first_wid, str(first_res.get("message", ""))])
+	_tradition_expect(row, "accessible_seven", ProgressSim.accessible_work_count(tc) == 7 and ProgressSim.has_unfinished_accessible_work(tc), "accessible=%d" % ProgressSim.accessible_work_count(tc))
+	var first_done: Dictionary = ProgressSim.add_progress(w, tc, 5000.0)
+	_tradition_expect(row, "first_complete", bool(first_done.get("completed", false)), "%s did not complete" % first_wid)
+	var rivals_expected: int = 0
+	var rivals_blocked: int = 0
+	var rival_bad: Array[String] = []
+	for rival: String in GameData.great_works:
+		var rb: String = str(GameData.great_works[rival].get("branch", ""))
+		if rb == "" or rb == branch:
+			continue
+		rivals_expected += 1
+		var rchk: Dictionary = ProgressSim.can_start_work(w, tc, rival)
+		if not bool(rchk.get("ok", true)) and str(rchk.get("reason", "")).contains(ProgressSim.tradition_name(branch)) and str(rchk.get("reason", "")).contains("cannot begin"):
+			rivals_blocked += 1
+		else:
+			rival_bad.append(rival)
+	_tradition_expect(row, "rivals_blocked", rivals_expected == 6 and rivals_blocked == 6, "blocked %d/%d %s" % [rivals_blocked, rivals_expected, ", ".join(rival_bad)])
+	var rival_refuse: String = str(cs["rival_refuse"])
+	var gold_before: float = tc.treasury
+	var refused: Dictionary = ProgressSim.start_work(w, tc, rival_refuse, true)
+	_tradition_expect(row, "refusal_no_spend", not bool(refused.get("ok", true)) and absf(tc.treasury - gold_before) < 0.01 and tc.active_great_work == "", str(refused.get("message", "")))
+	for mid_wid: String in cs["to_five"]:
+		var mid_chk: Dictionary = ProgressSim.can_start_work(w, tc, mid_wid)
+		if not bool(mid_chk.get("ok", false)):
+			_tradition_expect(row, "mids_path", false, "%s blocked: %s" % [mid_wid, str(mid_chk.get("reason", ""))])
+			continue
+		ProgressSim.start_work(w, tc, mid_wid, true)
+		var mid_done: Dictionary = ProgressSim.add_progress(w, tc, 5000.0)
+		if not bool(mid_done.get("completed", false)):
+			_tradition_expect(row, "mids_path", false, "%s did not complete" % mid_wid)
+	if not (row["flags"] as Dictionary).has("mids_path"):
+		_tradition_expect(row, "mids_path", true)
+	_tradition_expect(row, "five_count", ProgressSim.completed_count(tc) == 5, "count=%d" % ProgressSim.completed_count(tc))
+	var gate_wid: String = str(cs["gate"])
+	var early_gate_chk: Dictionary = ProgressSim.can_start_work(w, tc, str(cs["capstone"]))
+	_tradition_expect(row, "capstone_lock_five", not bool(early_gate_chk.get("ok", true)) and str(early_gate_chk.get("reason", "")).contains("Needs 6"), str(early_gate_chk.get("reason", "")))
+	var gate_chk: Dictionary = ProgressSim.can_start_work(w, tc, gate_wid)
+	_tradition_expect(row, "gate_open", bool(gate_chk.get("ok", false)), "%s: %s" % [gate_wid, str(gate_chk.get("reason", ""))])
+	if bool(gate_chk.get("ok", false)):
+		ProgressSim.start_work(w, tc, gate_wid, true)
+		var gate_done: Dictionary = ProgressSim.add_progress(w, tc, 5000.0)
+		_tradition_expect(row, "gate_complete", bool(gate_done.get("completed", false)), "%s did not complete" % gate_wid)
+	_tradition_expect(row, "six_count", ProgressSim.completed_count(tc) == 6, "count=%d" % ProgressSim.completed_count(tc))
+	var cap_wid: String = str(cs["capstone"])
+	var cap_chk: Dictionary = ProgressSim.can_start_work(w, tc, cap_wid)
+	_tradition_expect(row, "capstone_open", bool(cap_chk.get("ok", false)), "%s: %s" % [cap_wid, str(cap_chk.get("reason", ""))])
+	if bool(cap_chk.get("ok", false)):
+		ProgressSim.start_work(w, tc, cap_wid, true)
+		var cap_done: Dictionary = ProgressSim.add_progress(w, tc, 20000.0)
+		_tradition_expect(row, "capstone_complete", bool(cap_done.get("completed", false)) and bool(tc.great_works.get(cap_wid, false)), "%s did not complete" % cap_wid)
+	_tradition_expect(row, "seven_path", ProgressSim.completed_count(tc) == 7 and ProgressSim.completed_count(tc) < GameData.great_works.size(), "count=%d" % ProgressSim.completed_count(tc))
+	var rival_completed: int = 0
+	for wid_check: String in tc.great_works:
+		if bool(tc.great_works[wid_check]):
+			var wb_check: String = str(GameData.great_works.get(wid_check, {}).get("branch", ""))
+			if wb_check != "" and wb_check != branch:
+				rival_completed += 1
+	_tradition_expect(row, "no_rival_works", rival_completed == 0, "rival completed=%d" % rival_completed)
+	_tradition_expect(row, "accessible_complete", ProgressSim.accessible_work_count(tc) == 7 and ProgressSim.work_target_count(tc) == 7 and not ProgressSim.has_unfinished_accessible_work(tc), "accessible=%d target=%d unfinished=%s" % [ProgressSim.accessible_work_count(tc), ProgressSim.work_target_count(tc), str(ProgressSim.has_unfinished_accessible_work(tc))])
+	CivilizationAI.update_goals(w, tc)
+	_tradition_expect(row, "ai_goal_quiet", not tc.goals.has("Begin a Great Work"), str(tc.goals))
+	return row
 
 
 func _test_great_work_traditions() -> void:
@@ -1037,106 +1139,90 @@ func _test_great_work_traditions() -> void:
 			branch_work_counts[br] = int(branch_work_counts.get(br, 0)) + 1
 			if int(def_d.get("min_works", 0)) == 6:
 				branch_capstones[br] = wid_d
+	var shape_bad: Array[String] = []
 	for br2: String in GameData.GREAT_WORK_BRANCHES:
-		_ok(int(branch_work_counts.get(br2, 0)) == 3, "%s tradition has exactly three branch works including its capstone" % ProgressSim.tradition_name(br2))
-		_ok(branch_capstones.has(br2), "%s tradition has a six-work capstone" % ProgressSim.tradition_name(br2))
-	_ok(common_works == 4, "four common Great Works stay open to every tradition (%d)" % common_works)
+		if int(branch_work_counts.get(br2, 0)) != 3:
+			shape_bad.append("%s has %d branch works" % [br2, int(branch_work_counts.get(br2, 0))])
+		if not branch_capstones.has(br2):
+			shape_bad.append("%s has no six-work capstone" % br2)
+	if common_works != 4:
+		shape_bad.append("common works=%d" % common_works)
+	_ok(shape_bad.is_empty(), "Great Work data has four common works and three branch works with a six-work capstone per tradition%s" % ("" if shape_bad.is_empty() else ": " + ", ".join(shape_bad)))
 	var cases: Array[Dictionary] = [
-		{"branch": "commerce", "first": "central_bank", "to_five": ["public_health_institute", "national_academy"], "gate": "telegraph_post", "capstone": "grand_exchange"},
-		{"branch": "industry", "first": "model_ironworks", "to_five": ["public_health_institute", "national_academy"], "gate": "grand_exposition", "capstone": "national_steelworks"},
-		{"branch": "civic", "first": "civil_service_college", "to_five": ["national_museum", "public_health_institute"], "gate": "national_academy", "capstone": "national_university"},
+		{"branch": "commerce", "first": "central_bank", "to_five": ["public_health_institute", "national_academy"], "gate": "telegraph_post", "capstone": "grand_exchange", "rival_refuse": "national_museum"},
+		{"branch": "industry", "first": "model_ironworks", "to_five": ["public_health_institute", "national_academy"], "gate": "grand_exposition", "capstone": "national_steelworks", "rival_refuse": "national_museum"},
+		{"branch": "civic", "first": "civil_service_college", "to_five": ["national_museum", "public_health_institute"], "gate": "national_academy", "capstone": "national_university", "rival_refuse": "central_bank"},
 	]
+	var rows: Array[Dictionary] = []
 	for i: int in range(cases.size()):
-		var cs: Dictionary = cases[i]
-		var branch: String = str(cs["branch"])
-		var tc: CivilizationState = civs[i]
-		var tcap: SettlementState = w.settlement(tc.capital_id)
-		_ok(tcap != null, "%s test realm has a capital" % branch)
-		if tcap == null:
-			continue
-		for tid: String in GameData.technologies:
-			tc.techs[tid] = true
-		tc.research_focus = ""
-		for gid: String in WORK_TEST_GOODS:
-			tcap.inventory[gid] = float(tcap.inventory.get(gid, 0.0)) + 600.0
-		tc.treasury = 12000.0
-		for base_wid: String in ["grand_trunk_rail", "agricultural_college"]:
-			_ok(bool(ProgressSim.start_work(w, tc, base_wid, true).get("ok", false)), "%s realm starts common work %s" % [branch, base_wid])
-			ProgressSim.add_progress(w, tc, 5000.0)
-		_ok(ProgressSim.completed_count(tc) == 2 and ProgressSim.realm_tradition(tc) == "", "%s realm has two common works and no tradition yet" % branch)
-		var pre_chk: Dictionary = ProgressSim.can_start_work(w, tc, str(cs["capstone"]))
-		_ok(not bool(pre_chk.get("ok", true)) and str(pre_chk.get("reason", "")).contains("Needs 6"), "%s capstone waits for six earlier works before commitment" % branch)
-		var first_wid: String = str(cs["first"])
-		var first_res: Dictionary = ProgressSim.start_work(w, tc, first_wid, true)
-		_ok(bool(first_res.get("ok", false)) and tc.great_work_tradition == branch and ProgressSim.realm_tradition(tc) == branch, "%s realm commits to its tradition by starting %s" % [branch, first_wid])
-		_ok(ProgressSim.accessible_work_count(tc) == 7 and ProgressSim.has_unfinished_accessible_work(tc), "%s tradition narrows the realm to seven accessible works" % branch)
-		_ok(bool(ProgressSim.add_progress(w, tc, 5000.0).get("completed", false)), "%s completes %s" % [branch, first_wid])
-		var rivals_expected: int = 0
-		var rivals_blocked: int = 0
-		var rival_detail: Array[String] = []
-		for rival: String in GameData.great_works:
-			var rb: String = str(GameData.great_works[rival].get("branch", ""))
-			if rb == "" or rb == branch:
-				continue
-			rivals_expected += 1
-			var rchk: Dictionary = ProgressSim.can_start_work(w, tc, rival)
-			if not bool(rchk.get("ok", true)) and str(rchk.get("reason", "")).contains(ProgressSim.tradition_name(branch)) and str(rchk.get("reason", "")).contains("cannot begin"):
-				rivals_blocked += 1
-			else:
-				rival_detail.append(rival)
-		_ok(rivals_expected == 6 and rivals_blocked == rivals_expected, "%s tradition blocks all six rival branch works with its name in the reason%s" % [branch, "" if rival_detail.is_empty() else ": " + ", ".join(rival_detail)])
-		var rival_refuse: String = "national_museum" if branch != "civic" else "central_bank"
-		var gold_before: float = tc.treasury
-		var refused: Dictionary = ProgressSim.start_work(w, tc, rival_refuse, true)
-		_ok(not bool(refused.get("ok", true)) and absf(tc.treasury - gold_before) < 0.01 and tc.active_great_work == "", "%s realm cannot start rival work %s or spend on it" % [branch, rival_refuse])
-		for mid_wid: String in cs["to_five"]:
-			var mid_chk: Dictionary = ProgressSim.can_start_work(w, tc, mid_wid)
-			_ok(bool(mid_chk.get("ok", false)), "%s realm can build %s on its path: %s" % [branch, mid_wid, str(mid_chk.get("reason", ""))])
-			if not bool(mid_chk.get("ok", false)):
-				continue
-			ProgressSim.start_work(w, tc, mid_wid, true)
-			ProgressSim.add_progress(w, tc, 5000.0)
-		_ok(ProgressSim.completed_count(tc) == 5, "%s realm has five works before its gate work" % branch)
-		var early_cap: Dictionary = ProgressSim.can_start_work(w, tc, str(cs["capstone"]))
-		_ok(not bool(early_cap.get("ok", true)) and str(early_cap.get("reason", "")).contains("Needs 6"), "%s capstone stays locked at five completions" % branch)
-		var gate_wid: String = str(cs["gate"])
-		var gate_chk: Dictionary = ProgressSim.can_start_work(w, tc, gate_wid)
-		_ok(bool(gate_chk.get("ok", false)), "%s gate work %s is available at five completions: %s" % [branch, gate_wid, str(gate_chk.get("reason", ""))])
-		if bool(gate_chk.get("ok", false)):
-			ProgressSim.start_work(w, tc, gate_wid, true)
-			ProgressSim.add_progress(w, tc, 5000.0)
-		_ok(ProgressSim.completed_count(tc) == 6, "%s realm has six works at the capstone gate" % branch)
-		var cap_wid: String = str(cs["capstone"])
-		var cap_chk: Dictionary = ProgressSim.can_start_work(w, tc, cap_wid)
-		_ok(bool(cap_chk.get("ok", false)), "%s capstone %s opens at six completions: %s" % [branch, cap_wid, str(cap_chk.get("reason", ""))])
-		if bool(cap_chk.get("ok", false)):
-			ProgressSim.start_work(w, tc, cap_wid, true)
-			var cap_done: Dictionary = ProgressSim.add_progress(w, tc, 20000.0)
-			_ok(bool(cap_done.get("completed", false)) and bool(tc.great_works.get(cap_wid, false)), "%s capstone completes" % branch)
-		_ok(ProgressSim.completed_count(tc) == 7 and ProgressSim.completed_count(tc) < GameData.great_works.size() and ProgressSim.accessible_work_count(tc) == 7 and ProgressSim.work_target_count(tc) == 7 and not ProgressSim.has_unfinished_accessible_work(tc), "%s realm finishes its seven-work path, not every Great Work" % branch)
-		CivilizationAI.update_goals(w, tc)
-		_ok(not tc.goals.has("Begin a Great Work"), "%s realm with its path complete is not told to begin another Great Work" % branch)
-		var rival_completed: int = 0
-		for wid_check: String in tc.great_works:
-			if bool(tc.great_works[wid_check]):
-				var wb_check: String = str(GameData.great_works.get(wid_check, {}).get("branch", ""))
-				if wb_check != "" and wb_check != branch:
-					rival_completed += 1
-		_ok(rival_completed == 0, "%s realm holds no rival-tradition works" % branch)
-	# Legacy saves without a tradition field infer the branch from their works.
+		rows.append(_exercise_tradition_case(w, civs[i], cases[i]))
+	var prop_labels: Dictionary = {
+		"common_two": "two common works start and complete before any tradition",
+		"no_tradition": "two common works leave the tradition open",
+		"early_capstone_lock": "capstones stay locked before commitment",
+		"commit": "first branch work commits the tradition",
+		"accessible_seven": "commitment narrows the path to seven accessible works",
+		"first_complete": "the first branch work completes",
+		"rivals_blocked": "all six rival branch works are blocked with the tradition reason",
+		"refusal_no_spend": "a rival start is refused without spending or changing the active work",
+		"mids_path": "the path works to five completions are available and complete",
+		"five_count": "five works are complete before the gate work",
+		"gate_open": "the gate work opens at five completions",
+		"capstone_lock_five": "capstones stay locked at five completions",
+		"gate_complete": "the gate work completes at six works",
+		"six_count": "six works are complete at the capstone gate",
+		"capstone_open": "the capstone opens at six completions",
+		"capstone_complete": "the capstone completes",
+		"seven_path": "the realm finishes its seven-work path, not every Great Work",
+		"no_rival_works": "the realm holds no rival-tradition works",
+		"accessible_complete": "the completed path reports seven of seven and no unfinished accessible works",
+		"ai_goal_quiet": "a completed path is not told to begin another Great Work",
+	}
+	for prop: String in prop_labels:
+		var bad_rows: Array[String] = []
+		for row: Dictionary in rows:
+			var flags: Dictionary = row["flags"]
+			if not bool(flags.get(prop, false)):
+				var notes: Dictionary = row["notes"]
+				bad_rows.append("%s (%s)" % [str(row["branch"]), str(notes.get(prop, "failed"))])
+		_ok(bad_rows.is_empty(), "%s%s" % [str(prop_labels[prop]), "" if bad_rows.is_empty() else ": " + "; ".join(bad_rows)])
+	# Legacy saves without a tradition field infer their branch from held works.
 	var legacy_dict: Dictionary = w.to_dict()
 	for raw_c: Variant in legacy_dict.get("civs", []):
 		if typeof(raw_c) == TYPE_DICTIONARY and int((raw_c as Dictionary).get("id", -1)) == civs[0].id:
 			(raw_c as Dictionary).erase("great_work_tradition")
 	var legacy_world: WorldState = WorldState.from_dict(legacy_dict)
 	var legacy_civ: CivilizationState = legacy_world.civ(civs[0].id)
-	_ok(legacy_civ != null and legacy_civ.great_work_tradition == "" and ProgressSim.realm_tradition(legacy_civ) == "commerce" and ProgressSim.accessible_work_count(legacy_civ) == 7 and not ProgressSim.has_unfinished_accessible_work(legacy_civ) and str(ProgressSim.can_start_work(legacy_world, legacy_civ, "national_steelworks").get("reason", "")).contains("Commerce and Communications"), "a legacy save without a tradition field infers its tradition, path count, and rival block")
+	_ok(legacy_civ != null and legacy_civ.great_work_tradition == "" and ProgressSim.reconcile_tradition(legacy_civ) == "commerce" and ProgressSim.accessible_work_count(legacy_civ) == 7 and ProgressSim.foreclosed_work_count(legacy_civ) == 6 and not ProgressSim.has_unfinished_accessible_work(legacy_civ) and str(ProgressSim.can_start_work(legacy_world, legacy_civ, "national_steelworks").get("reason", "")).contains("Commerce and Communications"), "a legacy save without a tradition field infers its tradition, accessible and foreclosed counts, and rival block")
+	_ok(legacy_civ != null and str(ProgressSim.can_start_work(legacy_world, legacy_civ, "national_steelworks").get("reason", "")).contains("Commerce and Communications"), "legacy inferred tradition still blocks rival starts in gameplay")
+	# A legacy save with a completed branch work and an active rival branch work:
+	# the active branch defines the tradition, persists when that work completes,
+	# and historical completed rival works remain as legacy exceptions.
 	var legacy_mixed: CivilizationState = CivilizationState.new()
 	legacy_mixed.great_works = {"central_bank": true, "model_ironworks": true}
 	legacy_mixed.active_great_work = "national_steelworks"
-	_ok(ProgressSim.realm_tradition(legacy_mixed) == "industry", "a legacy active branch work defines the tradition even with mixed completed branches")
+	_ok(ProgressSim.reconcile_tradition(legacy_mixed) == "industry" and ProgressSim.foreclosed_work_count(legacy_mixed) == 5, "legacy active rival branch defines the tradition and forecloses uncompleted rivals")
 	legacy_mixed.active_great_work = ""
-	_ok(ProgressSim.realm_tradition(legacy_mixed) == "", "mixed legacy completed branches without an active work keep the tradition open")
+	_ok(ProgressSim.reconcile_tradition(legacy_mixed) == "", "mixed legacy completed branches without an active work keep the tradition open")
+	if legacy_civ != null:
+		legacy_civ.great_works["model_ironworks"] = true
+		legacy_civ.active_great_work = "national_steelworks"
+		legacy_civ.great_work_progress = 0.0
+		legacy_civ.great_work_start_event = 0
+		var mixed_done: Dictionary = ProgressSim.add_progress(legacy_world, legacy_civ, 20000.0)
+		_ok(bool(mixed_done.get("completed", false)) and legacy_civ.great_work_tradition == "industry" and ProgressSim.reconcile_tradition(legacy_civ) == "industry" and str(ProgressSim.can_start_work(legacy_world, legacy_civ, "national_museum").get("reason", "")).contains("Industry and Enterprise"), "legacy active rival completion persists its tradition, blocks new rivals, and keeps the same reconciled outcome")
+		for lc: CivilizationState in legacy_world.alive_civs():
+			if ProgressSim.is_mastered(lc) and lc.mastery_event_id <= 0:
+				TechnologySim.record_mastery_event(legacy_world, lc, 0)
+		var legacy_metrics: Dictionary = SoakCore._build_work_metrics(legacy_world, [], 400)
+		_ok((legacy_metrics.get("work_state_bad", []) as Array).is_empty(), "soak work metrics allow historical legacy rival works because rival completions are checked from events")
+		var rival_event_metrics: Dictionary = SoakCore._build_work_metrics(legacy_world, [{"year": 120, "event": "complete", "civ_id": legacy_civ.id, "work_id": "national_museum"}], 400)
+		var rival_bad: Array = rival_event_metrics.get("work_state_bad", [])
+		_ok("; ".join(rival_bad).contains("completed rival work national_museum"), "soak work metrics flag a new rival completion event")
+		var legacy_civ_clean: CivilizationState = CivilizationState.new()
+		legacy_civ_clean.great_works = {"central_bank": true}
+		legacy_civ_clean.active_great_work = "national_steelworks"
+		_ok(ProgressSim.foreclosed_work_count(legacy_civ_clean) == 5 and ProgressSim.accessible_work_count(legacy_civ_clean) == 7, "legacy active branch work reports a seven-work path and five uncompleted rival foreclosures")
 
 
 func _count_events(world: WorldState, etype: String) -> int:

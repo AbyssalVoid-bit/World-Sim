@@ -98,8 +98,8 @@ window.
 The repository ships two headless Godot test entry points:
 
 ```bash
-# 616 data, simulation, causality, economy, diplomacy, war, Great Works, save/load and 400-year soak checks
-# (the soak runs three seeded 400-year worlds in parallel and takes about 4 minutes)
+# 572 data, simulation, causality, economy, diplomacy, war, Great Works, save/load and 400-year soak checks
+# (the soak runs three seeded 400-year worlds in parallel and takes about 2.5 minutes)
 godot --headless --path . --script res://tests/run_tests.gd
 
 # Quick run without the soak during development (about 5 seconds)
@@ -110,8 +110,8 @@ godot --headless --path . --script res://tests/run_tests.gd -- --no-soak
 godot --headless --path . --script res://tests/ui_smoke.gd
 ```
 
-Current result on Godot 4.8 Stable (Linux): **616 passed, 0 failed** (soak included, about 4
-minutes), UI smoke exits with **0 errors**. The suite covers:
+Current result on Godot 4.8 Stable (Linux): **572 passed, 0 failed** (534 fast checks plus 38
+soak checks, about 2.5 minutes), UI smoke exits with **0 errors**. The suite covers:
 
 - data pack integrity and cross-references;
 - world generation validity (4 seeds: sizes, neighbours, biomes, deposits, capitals, rulers);
@@ -126,7 +126,9 @@ minutes), UI smoke exits with **0 errors**. The suite covers:
 - exclusive Great Work traditions: all three branch paths commit on their first branch work,
   block rival branch works without spending, keep common works open, gate capstones until six
   completions, finish exactly seven works, count accessible path works and stop AI goals once
-  complete, and infer or keep open legacy traditions (active-work precedence and mixed branches);
+  complete, and reconcile legacy traditions through one helper (`ProgressSim.reconcile_tradition`:
+  stored field, else active branch work and its completion persistence, else a single completed
+  branch, else open for mixed branches);
 - laws, cooldowns, tax clamping, reforms, costs, and cooldowns;
 - gifts, cooldowns, treaties, refusals, embargoes, and invalid kinds;
 - war declaration, battles, invariants during war, negotiated peace and truces;
@@ -140,6 +142,8 @@ minutes), UI smoke exits with **0 errors**. The suite covers:
   no teleport booms; migration events; technology progress without an early full tree; Great
   Works starting after mastery, following exclusive traditions, keeping capstones active through
   year 400, spreading prestige without a uniform maximum, and reaching the Age of Great Works;
+  the soak derives work timing, completions, rival-completion checks, and foreclosed counts from
+  its collected `work_events` timeline and live realm state;
   wars declared and concluded with a total-war and per-pair cap and treaties signed in
   every half and final century without permanent war or peace; every settlement fed and connected
   to a working market chain (active routes for multi-settlement realms, market access for every

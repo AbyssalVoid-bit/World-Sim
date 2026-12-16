@@ -121,9 +121,9 @@ invariants, event contract, economy, drought/migration, technology, politics, di
 construction, saves) and `tests/ui_smoke.gd` (boots the real main scene and walks modals/roles).
 Run both in GitHub Actions. Browser visual checks are done during development and recorded in
 `PLAYTESTING.md`.
-**Consequences:** 578 fast simulation/data checks run in about five seconds headlessly (616 with
-the 400-year soak); UI layout and pixel correctness are not fully covered by CI and require browser
-review.
+**Consequences:** 534 fast simulation/data checks run in about four seconds headlessly (572 with
+the 400-year soak, which takes about 150 seconds); UI layout and pixel correctness are not fully
+covered by CI and require browser review.
 
 ## ADR-13 — Balance changes during implementation
 
@@ -181,3 +181,30 @@ coherent UI. **Decision:** Ship 0.9.0 without sound, localization, or cloud stor
 in the docs and roadmap instead of stubbing non-functional controls.
 **Consequences:** Every visible control does real work; missing features are explicit roadmap
 items.
+
+## ADR-17 — Great Works exclusivity follow-up: effects-only balance and one legacy rule
+
+**Context:** Exclusive traditions and long capstones ended the old uniform convergence, but the
+first exclusive build moved Large harsh war pacing from the tuned 23 wars / 46 active war years /
+max 8 per pair / 4 wars and 6 final-century treaties to 25/49/9/5/6. The late-game path also left
+quality debt: legacy mixed saves had no single rule, the soak counted foreclosed works with a
+loop instead of state, and duplicate or null-looking report fields obscured the measurements.
+**Decision:** Retune only the new Great Works branch data — each tradition's two branch works were
+blended 35% toward the old all-works effect package, leaving capstones and every conflict, war,
+truce, cooldown, weariness, and treaty constant untouched (`conflict_sim.gd` differs from the
+pre-pass baseline only by test-scaffolding deletions). `ProgressSim.reconcile_tradition` owns the
+legacy rule everywhere (stored field, else active branch work, else a single completed branch,
+else open), and `_complete_work` persists an active branch's tradition on completion.
+`soak_core.gd` now collects a `work_events` timeline and derives work counts, timing, late
+completions, rival-completion checks, and end-state metrics in `_build_work_metrics`, using
+`ProgressSim.foreclosed_work_count` for real foreclosed counts and omitting duplicate or null
+fields.
+**Consequences:** Large harsh lands on 23 wars / 45 active war years / max 8 per pair / 4 wars and
+5 final-century treaties while keeping a 24-point prestige spread and late completions; Small
+harsh is unchanged from the previous pass (7/15/7/2/9) and Small gentle is 26 wars / 53 active
+years / max 11 / 8 last-century wars / 12 treaties. Exact 46 active years and 6 final-century
+treaties were not reached together in the measured effect sweep without flattening the spread, so
+the chosen point stays within one of each target and the curve is recorded in
+`docs/PLAYTESTING.md`. The tradition test group is table-driven (30 checks, down from 74 repeated
+loops) with the same per-branch coverage plus legacy mixed-completion and event-based work-metrics
+checks.

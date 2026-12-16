@@ -146,7 +146,7 @@ suite that checks invariants over multiple seeds. **Not borrowed:** its architec
 | Reproducible many-world scenarios | Manyworld | Deterministic seeded generation, preview dialog, sizes/volatility controls, showcase world |
 | History as connected record | Earth Civilization Chronicle | Causal chronicle with `cause_ids`/`followed_by`, cause detail panel, linked event tests |
 | Economy and war as one system | Prosperity Wars | Budgets, upkeep, war exhaustion, occupation, truces, trade route disruption |
-| Small readable systems + tests | CivSim | Static simulation modules, JSON data packs, 616 automated checks plus UI smoke test |
+| Small readable systems + tests | CivSim | Static simulation modules, JSON data packs, 572 automated checks plus UI smoke test |
 
 ## Attribution and independence
 

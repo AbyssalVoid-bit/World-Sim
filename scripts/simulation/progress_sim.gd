@@ -34,14 +34,15 @@ static func tradition_name(branch: String) -> String:
 	return str(TRADITION_NAMES.get(branch, branch.capitalize()))
 
 
-static func realm_tradition(civ: CivilizationState) -> String:
+static func reconcile_tradition(civ: CivilizationState) -> String:
 	if civ == null:
 		return ""
 	if civ.great_work_tradition != "":
 		return civ.great_work_tradition
 	# Legacy saves have no tradition field. An active branch project defines the
-	# tradition under construction; otherwise infer it only when every completed
-	# branch work belongs to one tradition. Mixed legacy saves keep an open choice.
+	# tradition under construction (and _complete_work persists it when it finishes);
+	# otherwise infer it only when every completed branch work belongs to one
+	# tradition. Mixed legacy saves with no active branch work keep an open choice.
 	var active_branch: String = work_branch(civ.active_great_work)
 	if active_branch != "":
 		return active_branch
@@ -59,10 +60,26 @@ static func realm_tradition(civ: CivilizationState) -> String:
 	return found
 
 
+static func foreclosed_work_count(civ: CivilizationState) -> int:
+	if civ == null:
+		return 0
+	var tradition: String = reconcile_tradition(civ)
+	if tradition == "":
+		return 0
+	var n: int = 0
+	for wid: String in GameData.great_works:
+		if bool(civ.great_works.get(wid, false)):
+			continue
+		var b: String = work_branch(wid)
+		if b != "" and b != tradition:
+			n += 1
+	return n
+
+
 static func accessible_work_count(civ: CivilizationState) -> int:
 	if civ == null:
 		return 0
-	var tradition: String = realm_tradition(civ)
+	var tradition: String = reconcile_tradition(civ)
 	var n: int = 0
 	for wid: String in GameData.great_works:
 		var b: String = work_branch(wid)
@@ -78,7 +95,7 @@ static func work_target_count(civ: CivilizationState) -> int:
 static func has_unfinished_accessible_work(civ: CivilizationState) -> bool:
 	if civ == null:
 		return false
-	var tradition: String = realm_tradition(civ)
+	var tradition: String = reconcile_tradition(civ)
 	for wid: String in GameData.great_works:
 		if bool(civ.great_works.get(wid, false)):
 			continue
@@ -153,7 +170,7 @@ static func can_start_work(world: WorldState, civ: CivilizationState, wid: Strin
 	if civ.active_great_work != "":
 		return {"ok": false, "reason": "%s is already under construction." % str(GameData.great_works.get(civ.active_great_work, {}).get("name", "Another Great Work"))}
 	var branch: String = str(def.get("branch", ""))
-	var current_tradition: String = realm_tradition(civ)
+	var current_tradition: String = reconcile_tradition(civ)
 	if branch != "" and current_tradition != "" and current_tradition != branch:
 		return {"ok": false, "reason": "This realm follows the %s tradition and cannot begin %s works." % [tradition_name(current_tradition), tradition_name(branch)]}
 	var min_works: int = int(def.get("min_works", 0))
@@ -194,7 +211,7 @@ static func start_work(world: WorldState, civ: CivilizationState, wid: String, p
 	var def: Dictionary = GameData.great_works[wid]
 	var cost: Dictionary = chk["cost"]
 	var branch: String = str(def.get("branch", ""))
-	var current_tradition: String = realm_tradition(civ)
+	var current_tradition: String = reconcile_tradition(civ)
 	var begins_tradition: bool = branch != "" and current_tradition == ""
 	civ.treasury = maxf(0.0, civ.treasury - float(cost["gold"]))
 	_pay_goods(world, civ, cost.get("goods", {}))
@@ -294,6 +311,11 @@ static func _complete_work(world: WorldState, civ: CivilizationState, extra_caus
 	var span_text: String = "After long effort,"
 	if has_start_event:
 		span_text = "After %d %s," % [duration, "year" if duration == 1 else "years"]
+	var completed_branch: String = work_branch(wid)
+	if completed_branch != "" and civ.great_work_tradition == "":
+		# Legacy saves with a completed rival work and an active branch project
+		# resolve to that active project's tradition once it completes.
+		civ.great_work_tradition = completed_branch
 	civ.great_works[wid] = true
 	civ.active_great_work = ""
 	civ.great_work_progress = 0.0

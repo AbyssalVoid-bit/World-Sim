@@ -784,7 +784,7 @@ func _build_civ(world: WorldState, cid: int) -> void:
 	if not mastered:
 		gcard.add_child(UIKit.wrapped("Great Works open when the realm has mastered all %d known sciences (%d of %d so far). Each is a long national project with a lasting effect on the realm." % [GameData.technologies.size(), _tech_count(civ), GameData.technologies.size()], 11, UITheme.faint()))
 	else:
-		var chosen_tradition: String = ProgressSim.realm_tradition(civ)
+		var chosen_tradition: String = ProgressSim.reconcile_tradition(civ)
 		_kv(gcard, "Completed", "%d of %d" % [done_works, ProgressSim.work_target_count(civ)])
 		if chosen_tradition != "":
 			_kv(gcard, "Tradition", ProgressSim.tradition_name(chosen_tradition))

@@ -137,9 +137,12 @@ and steps manually via `step_months(n)`, which pauses automatic time.
   works and a six-work capstone with a large effort (8,400–9,300). Starting any branch work sets
   `CivilizationState.great_work_tradition`; `ProgressSim.can_start_work` rejects rival branch works
   with a tradition reason, and `ProgressSim.tradition_affinity` bends AI work utility toward a
-  ruler's traits and personality. Legacy saves let an active branch project define the tradition,
-  otherwise infer it from completed branch works when they agree, and keep mixed saves open.
+  ruler's traits and personality. `ProgressSim.reconcile_tradition` is the single legacy rule
+  shared by gameplay, UI and soak checks (stored field, else active branch work and its persisted
+  completion branch, else completed branch works when they agree, else open for mixed branches).
   `ProgressSim.accessible_work_count` / `work_target_count` / `has_unfinished_accessible_work`
+  and `ProgressSim.foreclosed_work_count` drive path counts, stopped AI goals and real
+  foreclosed-work reporting.
   drive the inspector and Atlas path counts and stop AI goals once a chosen path is complete.
   Player-controlled realms start works from the realm panel in Manage mode; Spark of Insight adds
   50 progress to an active work after mastery. Completion uses the saved start event for duration
@@ -288,9 +291,9 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
   `_trade_partners_sig`, `_reach_cache`) and cleared annually or when settlements/founding change.
   Settlement lookup indexes are built lazily, neighbour/border/reach queries are cached, simulation
   context objects are reused, AI construction is staggered across the year, and stock quantities
-  are capped. In the final run the 400-year soak profiles took 125.4, 168.7 and 205.2 seconds of
-  worker time (206.8 s wall, three workers in parallel) on a two-core VM; earlier passes took
-  101–231 seconds of worker time, so expect roughly 2–4 minutes depending on machine load.
+  are capped. In the final run the 400-year soak profiles took 104.1, 131.5 and 150.3 seconds of
+  worker time (151.8 s wall, three workers in parallel) on a two-core VM; earlier passes took
+  101–231 seconds of worker time, so expect roughly 2.5–4 minutes depending on machine load.
 - Balance-only probes: a development build simulated 12 months at 32 settlements in ~0.9 s
   (quarterly AI and diplomacy dominated; caching reachability reduced diplomacy cost). In the
   automated suite, a 12-year Small (32×20, 4 realms) campaign runs in roughly 1.2–1.7 s including
@@ -301,7 +304,7 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
 
 ## 9. Testing and CI
 
-- `tests/run_tests.gd` (SceneTree script, Godot headless): 15 groups, 616 checks (578 fast checks
+- `tests/run_tests.gd` (SceneTree script, Godot headless): 15 groups, 572 checks (534 fast checks
   plus 38 soak checks). Tests use `SaveManager.configure_for_tests("user://test_saves")` and clean
   up files before and after. World-state hashing canonicalises ints/floats and sorts keys so exact
   JSON comparisons ignore numeric type representation.
@@ -310,10 +313,14 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
   seed 777 land 0.42 volatility 0.6; Large harsh seed 2027 land 0.34 volatility 1.15) each run
   400 simulated years with four realms. The coordinator launches three headless worker processes
   concurrently, collects JSON reports under `user://test_soak_results/`, adds three cross-seed
-  checks, and integrates every check into `run_tests.gd`. Each profile checks Great Works starts
-  and completions after mastery, state/prestige/effects, exclusive traditions (at least two chosen,
-  rival branch works foreclosed, no rival completion, work active at year 400, a completion after
-  year 375, and at least two distinct end-state prestige values), war totals and per-pair caps, and
+  checks, and integrates every check into `run_tests.gd`. Each profile collects a `work_events`
+  timeline and derives work counts, timing, late completions, rival-completion checks from the
+  event timeline, and end-state metrics in `_build_work_metrics` (with
+  `ProgressSim.foreclosed_work_count` for foreclosed works), while omitting duplicate fields and
+  null save-status keys. Each profile checks Great Works starts and completions after mastery,
+  state/prestige/effects, exclusive traditions (at least two chosen, rival branch works foreclosed,
+  no rival completion, work active at year 400, a completion after year 375, and at least two
+  distinct end-state prestige values), war totals and per-pair caps, and
   the final Age of Great Works era; every war declaration event and saved war record is scanned with
   the test-only `tests/war_checks.gd` helper (`WarChecks.penalty_cause_fragments`) to prove no
   weariness penalty text appears in a cause. The save probe runs at year 240 so it covers active and
