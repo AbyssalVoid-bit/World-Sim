@@ -536,12 +536,9 @@ were explicit Standard worlds.
   were empty; no runtime errors appeared.
 - **Preview restart finding:** with port 3000 closed, reloading the preview URL returned
   `{"error": "container_unreachable"}` and the port stayed closed; `cloud_show_dev_server`
-  requires an already-running listener on port 3000. Freebuff's preview is stopped after 30 idle
-  minutes, and the project machine only starts services on its own through the **Project
-  settings → Startup script** field, which is not stored in the repo or VM. The repo now exposes
-  the single command (`bash start_preview.sh` / `bun run dev`); setting that field to
-  `bash start_preview.sh` (or its full path) is the remaining user-side step to verify idle and
-  machine-restart auto-start end to end. That path has not been exercised here.
+  requires an already-running listener on port 3000. Freebuff documents the project **Project
+  settings → Startup script** field as the command that runs when the project machine starts,
+  and stops an idle chat's preview after 30 minutes; the field is not stored in the repo or VM.
 - **Preview auto-restart verification (supervised server, same build):** the sandbox had been
   reset since the previous pass, so `build/web`, the Godot binary, and the running server were
   gone. `python3 dev_server.py` downloaded the Godot 4.8 binary again and rebuilt the export
@@ -571,11 +568,28 @@ were explicit Standard worlds.
     in `out/`. `export_presets.cfg` now excludes `out/*`; after the next supervised restart
     `index.pck` was 1,564,348 B (the extra 64 B over the earlier build is the added `package.json`
     script line, which the export packs). `/healthz` 200 and `/index.pck` 200 after that rebuild.
-  - **Not covered:** a whole-sandbox reset or platform idle stop also kills the supervisor. That
-    case needs the Freebuff **Project settings → Startup script** (`bash start_preview.sh`) or
-    one manual `bash start_preview.sh`; the startup-script setting cannot be changed from this
-    chat and was not tested. The fallback after a reset was observed only as: missing Godot and
-    export were recreated automatically by the next start.
+  - **Reset simulation (same pass):** the supervised server was stopped with SIGTERM (child
+    exited, port 3000 closed), the `/tmp/worldseed-preview-*` files and `build/` were removed,
+    and `~/.cache/worldseed-tools/Godot_v4.8-stable_linux.x86_64` was deleted, leaving the
+    export templates in `~/.local/share/godot/export_templates/4.8.stable/` as after the
+    earlier restore. Reloading the preview URL in the Cloud Browser returned
+    `{"error": "container_unreachable"}` and started nothing. Running `bash start_preview.sh`
+    from the repository root (the exact Startup script value) then exited 0 after 6 s: the log
+    shows Godot 4.8 downloaded again (138,918,352 B), the Web export rebuilt (`index.pck`
+    1,564,348 B), the server listening, and the new supervisor (pid 4622) with its child
+    (pid 4627). `/healthz`, `/index.pck` (1,564,348 B) and `/index.wasm` (32,012,415 B) all
+    returned 200. A preview reload then showed the WORLDSEED title screen (version 0.11.0, New
+    World / Load World / How to Play / Settings); in the page `fetch('/healthz')` returned 200
+    `ok`, `HEAD /index.pck` returned 200, and `document.title` was `WORLDSEED`.
+  - **Startup script setting (not done from this chat):** the Freebuff Cloud project setting is
+    stored by Freebuff, not in the repository or VM, and no tool in this chat can change it.
+    The Cloud Browser opened `https://freebuff.com/` and `https://freebuff.com/app` and both
+    showed a signed-out page ("Sign in"), so the project settings UI was not reachable either.
+    The Startup script field still has to be saved by the user as `bash start_preview.sh` (or
+    its full path if the startup shell does not start in the repository folder). A real
+    project-machine restart with that field saved, and the 30-minute idle stop, have not been
+    observed. The reset simulation above covered only the missing Godot binary and export being
+    recreated by one run of `bash start_preview.sh`.
 
 ### Great Works pass: Large world and Great Works in the browser (earlier export)
 

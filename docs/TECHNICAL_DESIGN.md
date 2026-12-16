@@ -510,13 +510,14 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
   export lock as the server's automatic build. Because the supervisor runs `dev_server.py`
   again on every restart, the stale-export check and the Godot download fallback also run only
   when needed on each start.
-- In Freebuff Cloud, the project's **Project settings → Startup script** should be set to
-  `bash start_preview.sh` (with its full path if the startup shell is not in the repository
-  folder) so the project machine starts the supervised server when it starts; this is a platform
-  setting, cannot be stored in the repository, and was not verified from this chat. A full
-  sandbox reset or restart kills the supervisor too, so that setting or one manual
-  `bash start_preview.sh` is needed after a reset; a dead server process is restarted by the
-  supervisor without help.
+- In Freebuff Cloud, the project's **Project settings → Startup script** is the platform hook
+  that Freebuff documents as running when the project machine starts; it should contain exactly
+  `bash start_preview.sh`. The setting lives with Freebuff, is not stored in the repository or
+  the sandbox, and no tool in this chat can change it. `bash start_preview.sh` was verified from
+  a clean post-reset state (no `build/`, no Godot binary, no runtime files, no processes); see
+  `docs/PLAYTESTING.md` section 4. A full sandbox reset or restart kills the supervisor too, so
+  that setting or one manual `bash start_preview.sh` is needed after a reset; a dead server
+  process is restarted by the supervisor without help.
 
 ## 11. Known technical limitations
 

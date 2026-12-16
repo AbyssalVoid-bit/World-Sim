@@ -127,15 +127,19 @@ Open `http://localhost:3000/` in a modern browser. The export uses Godot's no-th
 template, so no special cross-origin isolation setup is required (the dev server sends the headers
 anyway).
 
-**Cloud preview:** in the project menu, open **Project settings → Startup script** and set it to
-`bash start_preview.sh` (use the full path to `start_preview.sh` if the project machine does not
-start in the repository folder). Freebuff starts project services through this field when the
-project machine starts; the field is a Freebuff project setting, not a repository file. A full
-sandbox reset or restart stops every process, including the supervisor, so it needs that
-setting or one run of `bash start_preview.sh`. A killed or crashed server process is different:
-the supervisor brings it back on its own, and a preview reload then shows the game again. The
-startup-script and idle-stop paths themselves could not be exercised from this chat because
-the setting can only be changed in the Freebuff UI.
+**Cloud preview — set the Startup script once:** in the Freebuff app, open the project's menu
+(three dots on the project row) and go to **Project settings → Startup script**. Enter
+`bash start_preview.sh` and save (use the full path to `start_preview.sh` if the startup shell
+does not start in the repository folder). Freebuff documents this field as the command that
+runs when the project machine starts; that run was not observed from this chat. The command
+downloads Godot only when it is missing, rebuilds `build/web` only when it is missing or older
+than the sources, starts the supervisor and exits once `/healthz` answers (6 s from a clean
+post-reset state in the last test). The setting is stored with Freebuff: it is not in this
+repository or the sandbox, and a chat agent cannot change it (in this chat the Cloud Browser
+showed a signed-out page on freebuff.com). Without that setting, a full sandbox reset needs
+one run of `bash start_preview.sh` and a preview reload. A killed or crashed server process
+needs neither: the supervisor brings it back in about one second and a preview reload shows
+the game again.
 
 ### Run from source
 

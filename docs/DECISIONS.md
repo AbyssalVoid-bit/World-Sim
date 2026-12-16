@@ -176,8 +176,9 @@ and automatic Godot Web export when `build/web` is missing or stale), plus a `pa
 **Consequences:** A fresh or restored workspace can start the game with one command and no
 prebuilt files; `build/` stays out of git. The 30-minute Cloud preview idle stop can remove the
 process, so the Freebuff project Startup script must point at `bash start_preview.sh`; that
-setting lives in Freebuff, not the repository, and its automatic recovery path remains unverified
-here. The no-threads build does not require cross-origin isolation, but headers are harmless and
+setting lives in Freebuff, not the repository, and no chat tool can change it. A clean-state
+run of the command recreated the missing Godot binary and export in 6 s; a real
+project-machine restart with the setting saved has not been observed. The no-threads build does not require cross-origin isolation, but headers are harmless and
 help if a threaded build is used later.
 
 ## ADR-16 — No audio, English only, no cloud saves in 0.9.0
