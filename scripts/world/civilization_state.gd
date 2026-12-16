@@ -82,6 +82,14 @@ var class_wealth: Dictionary = {}
 var next_election_year: int = -1
 var last_coup_year: int = -999
 var last_constitutional_year: int = -999
+# Breakaway / autonomy fields (added with backward-compatible defaults).
+var is_rebel: bool = false
+var parent_civ_id: int = -1
+var revolt_cause: String = ""
+var autonomy_level: float = 0.0
+var autonomy_regions: Array[int] = []
+var rebellion_cooldown_year: int = -999
+var last_revolt_id: int = -1
 
 
 func has_tech(tid: String) -> bool:
@@ -182,7 +190,12 @@ func to_dict() -> Dictionary:
 		"religious_tension": religious_tension, "society_type": society_type,
 		"social_mobility": social_mobility, "class_wealth": class_wealth.duplicate(true),
 		"next_election_year": next_election_year, "last_coup_year": last_coup_year,
-		"last_constitutional_year": last_constitutional_year
+		"last_constitutional_year": last_constitutional_year,
+		"is_rebel": is_rebel, "parent_civ_id": parent_civ_id,
+		"revolt_cause": revolt_cause, "autonomy_level": autonomy_level,
+		"autonomy_regions": autonomy_regions.duplicate(),
+		"rebellion_cooldown_year": rebellion_cooldown_year,
+		"last_revolt_id": last_revolt_id
 	}
 
 
@@ -339,6 +352,15 @@ static func from_dict(d: Dictionary, notable_lookup: Dictionary = {}) -> Civiliz
 	c.next_election_year = int(d.get("next_election_year", -1))
 	c.last_coup_year = int(d.get("last_coup_year", -999))
 	c.last_constitutional_year = int(d.get("last_constitutional_year", -999))
+	c.is_rebel = bool(d.get("is_rebel", false))
+	c.parent_civ_id = int(d.get("parent_civ_id", -1))
+	c.revolt_cause = str(d.get("revolt_cause", ""))
+	c.autonomy_level = float(d.get("autonomy_level", 0.0))
+	c.autonomy_regions.clear()
+	for arid: Variant in d.get("autonomy_regions", []):
+		c.autonomy_regions.append(int(arid))
+	c.rebellion_cooldown_year = int(d.get("rebellion_cooldown_year", -999))
+	c.last_revolt_id = int(d.get("last_revolt_id", -1))
 	return c
 
 

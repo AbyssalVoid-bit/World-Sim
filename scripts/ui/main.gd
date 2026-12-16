@@ -37,6 +37,9 @@ func _ready() -> void:
 	add_child(world_map)
 	world_map.region_clicked.connect(_on_region_clicked)
 	world_map.settlement_clicked.connect(_on_settlement_clicked)
+	world_map.army_clicked.connect(_on_army_clicked)
+	world_map.battle_clicked.connect(_on_battle_clicked)
+	world_map.revolt_clicked.connect(_on_revolt_clicked)
 	world_map.citizen_clicked.connect(_on_citizen_clicked)
 	world_map.building_clicked.connect(_on_building_clicked)
 	world_map.apply_settings(settings)
@@ -216,6 +219,8 @@ func start_new_world(seed_value: int, override: Dictionary) -> void:
 	if generated == null or generated.regions.is_empty():
 		toast("The world could not be generated. Try another seed.", "bad")
 		return
+	# Muster the opening armies so they are visible and commandable from turn one.
+	ArmySim.materialize_world(generated)
 	_enter_game(generated)
 	SaveManager.autosave(world)
 	var ms: int = Time.get_ticks_msec() - t0
@@ -384,6 +389,30 @@ func _on_settlement_clicked(sid: int) -> void:
 	set_selection({"type": "settlement", "id": sid})
 
 
+func _on_army_clicked(aid: int) -> void:
+	if state != "game" or modal != "":
+		return
+	if world == null or world.army(aid) == null:
+		return
+	set_selection({"type": "army", "id": aid})
+
+
+func _on_battle_clicked(bid: int) -> void:
+	if state != "game" or modal != "":
+		return
+	if world == null or world.battle(bid) == null:
+		return
+	set_selection({"type": "battle", "id": bid})
+
+
+func _on_revolt_clicked(rvid: int) -> void:
+	if state != "game" or modal != "":
+		return
+	if world == null or world.revolt(rvid) == null:
+		return
+	set_selection({"type": "revolt", "id": rvid})
+
+
 func _on_citizen_clicked(sid: int, cid: int) -> void:
 	if state != "game" or modal != "":
 		return
@@ -441,6 +470,17 @@ func _selection_valid(sel: Dictionary) -> bool:
 				if w.id == id:
 					return true
 			return false
+		"army":
+			return world.army(id) != null and world.army(id).active
+		"battle":
+			var b: BattleState = world.battle(id)
+			if b == null:
+				return false
+			if b.status == "active":
+				return true
+			return world.year * 12 + world.month - (b.end_year * 12 + b.end_month) <= 24
+		"revolt":
+			return world.revolt(id) != null
 		"route":
 			for rt: TradeRouteState in world.trade_routes:
 				if rt.id == id:
@@ -521,7 +561,7 @@ func toggle_follow(sel: Dictionary) -> void:
 	if state != "game" or world == null:
 		return
 	var t: String = str(sel.get("type", ""))
-	if not t in ["settlement", "citizen", "civ", "notable"]:
+	if not t in ["settlement", "citizen", "civ", "notable", "army", "battle", "revolt"]:
 		return
 	var same: bool = str(follow_target.get("type", "")) == t and int(follow_target.get("id", -2)) == int(sel.get("id", -1)) and int(follow_target.get("sid", -2)) == int(sel.get("sid", -2))
 	if same:

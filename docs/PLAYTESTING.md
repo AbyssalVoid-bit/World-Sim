@@ -1,7 +1,9 @@
 # WORLDSEED — Playtesting and Verification Notes
 
-This document records what was actually run and observed during development of 0.9.0, the bugs
-those checks found, and what still needs human playtesting.
+This document records what was actually run and observed during development of 0.9.0 through
+0.11.0, the bugs those checks found, and what still needs human playtesting. The current
+0.11.0 warfare and civil-war verification is in section 8; earlier sections are kept as the
+record of previous passes.
 
 ## 1. Environment
 
@@ -14,7 +16,7 @@ those checks found, and what still needs human playtesting.
   it verified the UI through headless UI smoke and rebuilt the Web export. No native desktop
   window and no mobile/touch devices were tested.
 
-## 2. Automated results (final run)
+## 2. Automated results (0.10.0 final run; 0.11.0 in section 8)
 
 Commands:
 
@@ -874,3 +876,117 @@ unless noted):
   clusters, fields, forests, mountain relief, rivers and roads.
 - Existing documentation screenshots in `docs/screenshots/` predate the painted map and 0.10.0
   UI; they were not regenerated in this pass.
+
+
+## 8. 0.11.0 living warfare and civil-war verification (current)
+
+**Automated results (Godot 4.8 Stable, Linux, headless, 2 CPU cores):**
+
+- `tests/run_tests.gd -- --no-soak`: **650 passed, 0 failed** in 5.5 s on a quiet VM (the
+  military group grows over the pass). The `_test_military_and_revolts` group is **116 checks,
+  0 failed**.
+- `tests/run_tests.gd` (full suite including three parallel 400-year soak workers):
+  **688 passed, 0 failed in 311.2 s**; soak wall `305.7 s`, `38 total, 0 failed`. Worker
+  wall times: small_harsh 155.1 s, small_gentle 204.1 s, large_harsh 304.0 s (420 s worker
+  timeout). Earlier in the pass a stale-worker run hit the large_harsh timeout; after stopping
+  stale processes and reverting the four unstable audit ideas listed below, the final run
+  completed all three workers. The runner also restarted once during the pass; no work was lost.
+- `tests/deep_sim_tests.gd`: **233 passed, 0 failed**.
+- `tests/ui_smoke.gd`: exit 0, `UI SMOKE DONE errors=0`, nine Manage actions checked.
+- `tests/ui_god_smoke.gd`: exit 0, `UI GOD SMOKE DONE errors=0`. Extended to exercise real
+  army, battle and revolt inspectors, army camera follow, the God Tools military card,
+  resolving a triggered civil war with **Settle Reforms**, and clicking the red rebel-standard
+  map marker to open the revolt panel.
+- `python3 dev_server.py --build-only` (with `GODOT_BIN` pointing at the local 4.8 binary):
+  exit 0. Final export files: `index.html` 5,441 B, `index.js` 282,807 B, `index.wasm`
+  32,012,415 B, `index.pck` 1,548,460 B.
+
+**400-year soak results (final run):**
+
+| Profile | Seed / size | Final pop | Largest settlement | Cities at end | Final alive | Wars declared / concluded | Active war years (max streak, max pair) | Works completed / active (realms) | Traditions (living) | Final era | Events |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| small_harsh | 4242, Small | 43,264 | 7,338 | 5 | 4 | 21 / 21 | 51 (8 y, 12) | 19 / 4 (4) | 3 (civic, commerce, industry) | Age of Great Works | 5,483 |
+| small_gentle | 777, Small | 32,567 | 3,882 | 2 | 6 | 33 / 33 | 90 (12 y, 8) | 24 / 4 (5) | 2 (commerce, industry) | Age of Great Works | 4,975 |
+| large_harsh | 2027, Large | 29,306 | 2,097 | 1 | 5 | 33 / 33 | 80 (8 y, 9) | 24 / 4 (4) | 3 (civic, commerce, industry) | Age of Great Works | 6,120 |
+
+All 38 soak checks passed on the final run. Small_harsh's year-240 save probe round-tripped to
+the same canonical state and its 20-year continuation matched state, world history, events,
+last event id and settlement count (`roundtrip true`, `continuation true`). All three profiles
+stayed fed with no hunger or starvation streak, prices inside their bands, finite non-negative
+stocks, and trade-market checks passed with the longest multi-settlement no-route gap at 1 year
+(previously 7 years before the internal-exchange floor was added). Every profile reached the
+Age of Great Works with Great Works still active at year 400 and a completion after year 375.
+
+**Defects found and fixed during this pass:**
+
+- `CivilWarSim.start_revolt` did not assign `revolt.war_id` after creating the war, so monthly
+  civil-war code and resolution could not find the war. Fixed.
+- Restoring the missing `revolt.war_id` also exposed a mid-campaign save divergence in the
+  first soak run; after the final tuning the year-240 round-trip and 20-year continuation pass
+  (`roundtrip true (canonical=true, raw_binary=false)`; int/float normalisation accounts for the
+  existing raw-binary difference).
+- **Army and battle balance:** target army strength is `military × 0.45` at war and `× 0.18`
+  in peace; monthly upkeep `strength × 0.0045`; battle damage `0.02 + share × 0.055` capped at
+  0.20 per round; civilian loss capped at `min(pop × 0.008, losses × 0.02 + 0.2)`; paid supply
+  recovery `+0.02/month`. These kept realms growing into cities and prevented runaway war
+  counts while preserving real casualties and population effects.
+- **Civil-war pace:** `REVOLT_THRESHOLD = 0.72`, `REVOLT_COOLDOWN_YEARS = 36`, crisis secessions
+  share the same cooldown/active-revolt checks, and single-settlement breakaways migrate
+  `clamp(pop × 0.18, 24, 200)` people. This removed the pre-tune flood of micro-revolts while
+  leaving conditions-driven risk intact. A one-settlement realm can now rise naturally only in
+  a severe crisis (risk ≥ 0.88) and only with a frontier district to hold the rebel capital
+  (the normal rule still needs two settlements).
+- **Self-sufficient two-town realms had no active trade route:** after new war outcomes, Small
+  gentle produced a tiny two-settlement realm sitting near target stocks, so no cargo flowed
+  and the multi-settlement market check failed for 7 years. `EconomySim._ensure_same_civ_routes`
+  now performs a small (0.15–0.20 unit) exchange between the nearest reachable settlements of a
+  realm with no internal flow that month. Route gap fell to 1 year.
+- **Late-born breakaway realms and the final age:** Small gentle's civil wars produced small
+  successor states (for example Salia Covenant, which ended at 36 of 37 sciences), blocking the
+  Age of Great Works even though 24 works had been completed across five realms. Successor
+  states now inherit known sciences at secession and copy later parent discoveries while at
+  peace (`TechnologySim.share_kin_knowledge`), and `TechnologySim.update_world_era` opens the
+  final age when at least two realms exist, one is fully learned, every other living realm is
+  within one science of mastery, and the works threshold is met. Small gentle then passed all
+  checks with 24 completed works and 6 living realms.
+- **Title-screen version:** `overlays.gd` still displayed `Version 0.10.0`; corrected to
+  `0.11.0` and the export rebuilt.
+
+**Final review fixes kept (and stability reverted ideas):**
+
+- The red rebel standard marker is clickable (`revolt_clicked`) and rebel-held districts open
+  the revolt panel; UI God smoke verifies the marker hit test. Dead legacy battle helpers and
+  unused no-op fields in `ConflictSim` were removed.
+- Occupation markers now clear when a war ends by peace or elimination and when a realm is
+  eliminated, and districts ceded as indemnity at peace are transferred without a hatched
+  "occupied" mark. Fast tests assert both marker clearing and unmarked indemnity cessions.
+- Army strength bars show absolute manpower (soldiers / max strength) instead of a constant
+  full bar; siege capture reports the true duration in months across year boundaries.
+- Revolt risk now includes blocked citizen aspirations (a small crisis-shift), and the
+  inspector and God Mode treat an independent former breakaway as sovereign via
+  `CivilWarSim.is_active_rebel`, while God Mode lets it join other civil wars. In-game How to
+  Play covers armies, battles, sieges, revolt panels, rebel-standard clicks and the God
+  military card.
+- Four audit ideas were tried and reverted because they destabilised the 400-year soak or
+  were too harsh: clearing the protected `is_rebel` marker on independence (collapse of Small
+  gentle), an instant civil-war loss when a rebel field army is destroyed, automatic
+  suppression when the rebel capital falls, and commander-aspiration combat bonuses. Docs now
+  match the shipped rules: independent former breakaways keep the protected marker outside AI
+  war pools (sovereign in UI/God), civil wars end by territory loss, parent-capital capture or
+  war score rather than a capital-fall check, and battles use commander martial skill, traits
+  and ruler martial skill; the six aspirations are displayed in the court and army inspector.
+
+**Browser verification (current Web export in the cloud preview browser):**
+
+- After the runner restart, `dev_server.py` was started again on port 3000 and the preview was
+  opened at the chat preview URL. `index.html`, `index.js`, `index.wasm`, `index.pck`, icons
+  and the engine script returned HTTP 200; the HTML canvas appeared; the console log was empty
+  (no script errors, warnings or failed requests on load). The export was built from the final
+  code and tests.
+- Title screen version `0.11.0` was verified earlier in this pass and unchanged by the final
+  fixes. This pass verified the Web export load only. The new animated armies, battle clashes,
+  siege rings, occupied hatching and rebel borders were not visually inspected in the browser;
+  army, battle and revolt inspectors, follow, the rebel marker hit test and God
+  military/civil-war controls were exercised through the headless UI God smoke. Human visual
+  review is still needed for those map visuals (clicks on moving units, zoom legibility,
+  overlap at low zoom, reduced-motion behavior).

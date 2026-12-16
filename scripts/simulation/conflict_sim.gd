@@ -125,6 +125,10 @@ static func _call_allies(world: WorldState, attacker: CivilizationState, defende
 
 
 static func simulate_month(world: WorldState) -> void:
+	# First-class armies march, fight and besiege on the map; internal revolts
+	# check their win conditions.
+	ArmySim.monthly_step(world)
+	CivilWarSim.monthly_step(world)
 	for wi: int in range(world.wars.size()):
 		var war: WarState = world.wars[wi]
 		if not war.active:
@@ -137,8 +141,6 @@ static func simulate_month(world: WorldState) -> void:
 		# Attrition and war weariness.
 		war.exhaustion_att = clampf(war.exhaustion_att + 0.013 + (0.006 if war.warscore < -10.0 else 0.0), 0.0, 1.2)
 		war.exhaustion_def = clampf(war.exhaustion_def + 0.013 + (0.006 if war.warscore > 10.0 else 0.0), 0.0, 1.2)
-		if world.tick_count % 3 == 0:
-			_battle(world, war)
 		# High exhaustion on both sides or a very long war ends in a negotiated peace.
 		if war.active:
 			var duration: int = world.year - war.start_year
@@ -157,72 +159,6 @@ static func simulate_month(world: WorldState) -> void:
 				max_exh = maxf(max_exh, war_exhaustion_for(w, c.id))
 		if max_exh > 0.0:
 			c.war_exhaustion = clampf(maxf(c.war_exhaustion * 0.9, max_exh), 0.0, 1.0)
-
-
-static func _battle(world: WorldState, war: WarState) -> void:
-	var attacker: CivilizationState = world.civ(war.attacker)
-	var defender: CivilizationState = world.civ(war.defender)
-	if attacker == null or defender == null or not attacker.alive or not defender.alive:
-		war.active = false
-		return
-	var rng: RandomNumberGenerator = world.rng("war")
-	var att_str: float = _strength(attacker, rng, false, war.exhaustion_att)
-	var def_str: float = _strength(defender, rng, true, war.exhaustion_def)
-	var share_att: float = 0.5
-	if att_str + def_str > 0.001:
-		share_att = att_str / (att_str + def_str)
-	var delta: float = (share_att - 0.5) * 46.0 + rng.randf_range(-1.4, 1.4)
-	delta = clampf(delta, -16.0, 16.0)
-	war.warscore = clampf(war.warscore + delta, -100.0, 100.0)
-	war.battles += 1
-	war.last_year = world.year
-	# Casualties: the losing side suffers more people and soldiers.
-	var pop_att: float = total_pop(world, attacker)
-	var pop_def: float = total_pop(world, defender)
-	var att_cas: float = pop_att * 0.0022 * (0.65 + (1.0 - share_att) * 1.35) * rng.randf_range(0.75, 1.25)
-	var def_cas: float = pop_def * 0.0022 * (0.65 + share_att * 1.35) * rng.randf_range(0.75, 1.25)
-	att_cas = minf(att_cas, maxf(0.0, pop_att - 20.0) * 0.3)
-	def_cas = minf(def_cas, maxf(0.0, pop_def - 20.0) * 0.3)
-	_war_casualties(world, attacker, att_cas)
-	_war_casualties(world, defender, def_cas)
-	war.casualties_att += int(round(att_cas))
-	war.casualties_def += int(round(def_cas))
-	attacker.military = maxf(1.0, attacker.military * (1.0 - clampf(0.035 + (1.0 - share_att) * 0.075, 0.0, 0.13)))
-	defender.military = maxf(1.0, defender.military * (1.0 - clampf(0.035 + share_att * 0.075, 0.0, 0.13)))
-	war.exhaustion_att = clampf(war.exhaustion_att + 0.035 + (0.025 if delta < -4.0 else 0.0), 0.0, 1.2)
-	war.exhaustion_def = clampf(war.exhaustion_def + 0.035 + (0.025 if delta > 4.0 else 0.0), 0.0, 1.2)
-	var winner: CivilizationState = attacker if delta >= 0.0 else defender
-	var loser: CivilizationState = defender if delta >= 0.0 else attacker
-	loser.stability = clampf(loser.stability - (0.014 if absf(delta) >= 7.0 else 0.006), 0.0, 1.0)
-	if absf(delta) >= 6.0 or war.battles == 1:
-		var point: String = "Year %d — %s gained the upper hand in battle (war score %+d)." % [world.year, winner.name, int(round(war.warscore))]
-		war.turning_points.append(point)
-		if war.turning_points.size() > 12:
-			war.turning_points.pop_front()
-	if absf(delta) >= 7.0:
-		var battle_title: String = "%s wins a costly battle against %s" % [winner.name, loser.name]
-		world.record_event("war", battle_title,
-			"Forces of %s prevailed in a frontier battle against %s. About %d soldiers and civilians died on both sides." % [winner.name, loser.name, int(round(att_cas + def_cas))],
-			2, {"civ_ids": [war.attacker, war.defender], "cause_ids": _war_cause_ids(world, war),
-			"causes": ["%s held %d%% of the advantage in the campaign." % [winner.name, int(round((maxf(share_att, 1.0 - share_att)) * 100.0))]],
-			"immediate": "War score now stands at %+d in favor of the attackers." % int(round(war.warscore)),
-			"location": "%s–%s frontier" % [attacker.name, defender.name], "icon": "sword"})
-	# Occupation of border districts at war-score thresholds.
-	var guard: int = 0
-	while guard < 4 and war.active and war.attacker == attacker.id and war.defender == defender.id:
-		guard += 1
-		if war.att_seized < 3 and war.warscore >= 25.0 * float(war.att_seized + 1):
-			if not _seize_region(world, war, war.attacker, war.defender):
-				break
-			war.att_seized += 1
-		elif war.def_seized < 3 and war.warscore <= -25.0 * float(war.def_seized + 1):
-			if not _seize_region(world, war, war.defender, war.attacker):
-				break
-			war.def_seized += 1
-		else:
-			break
-		if not attacker.alive or not defender.alive:
-			break
 
 
 static func _latest_war_event_id(world: WorldState, war: WarState) -> int:
@@ -258,34 +194,7 @@ static func _war_cause_ids(world: WorldState, war: WarState, extra: Array[int] =
 	return ids
 
 
-static func _strength(civ: CivilizationState, rng: RandomNumberGenerator, defending: bool, exhaustion: float) -> float:
-	var stability: float = 0.62 + 0.38 * civ.stability
-	var command: float = 1.0
-	if civ.ruler != null:
-		command = 1.0 + (civ.ruler.skill("martial") - 0.5) * 0.16
-	var supply: float = 1.0 - clampf(exhaustion, 0.0, 1.0) * 0.25
-	var fort: float = 1.14 if defending else 1.0
-	return maxf(0.2, civ.military * stability * command * supply * fort * rng.randf_range(0.84, 1.16))
-
-
-static func _war_casualties(world: WorldState, civ: CivilizationState, casualties: float) -> void:
-	if casualties <= 0.0:
-		return
-	var total: float = total_pop(world, civ)
-	if total <= 0.0:
-		return
-	for sid: int in civ.settlement_ids:
-		var s: SettlementState = world.settlement(sid)
-		if s == null or s.civ_id != civ.id or s.population <= 1.0:
-			continue
-		var kills: float = minf(casualties * (s.population / total), s.population * 0.25)
-		var share: float = kills / maxf(s.population, 1.0)
-		for cohort: String in ["children", "adults", "elders"]:
-			s.cohorts[cohort] = maxf(0.0, float(s.cohorts.get(cohort, 0.0)) * (1.0 - share))
-		s.population = maxf(0.0, s.population - kills)
-
-
-static func _seize_region(world: WorldState, war: WarState, winner_id: int, loser_id: int) -> bool:
+static func _seize_region(world: WorldState, war: WarState, winner_id: int, loser_id: int, mark_occupied: bool = true) -> bool:
 	var winner: CivilizationState = world.civ(winner_id)
 	var loser: CivilizationState = world.civ(loser_id)
 	if winner == null or loser == null or not loser.alive:
@@ -325,7 +234,14 @@ static func _seize_region(world: WorldState, war: WarState, winner_id: int, lose
 	var sett_id: int = best.settlement_id
 	var region_name: String = ""
 	var captured_settlement: SettlementState = null
+	var prev_owner: int = best.owner
 	world.set_region_owner(region_id, winner_id)
+	if mark_occupied:
+		best.occupied_from = prev_owner
+		best.occupied_year = world.year
+	else:
+		best.occupied_from = -1
+		best.occupied_year = -1
 	if sett_id >= 0:
 		captured_settlement = world.settlement(sett_id)
 		if captured_settlement != null:
@@ -388,6 +304,12 @@ static func _eliminate_civ(world: WorldState, loser: CivilizationState, winner: 
 	for r: RegionState in world.regions:
 		if r.owner == loser.id:
 			world.set_region_owner(r.id, winner.id)
+			r.occupied_from = -1
+			r.occupied_year = -1
+	for r2: RegionState in world.regions:
+		if r2.occupied_from == loser.id or r2.occupied_from == winner.id:
+			r2.occupied_from = -1
+			r2.occupied_year = -1
 	loser.settlement_ids.clear()
 	world.rebuild_civ_settlement_lists()
 	var fall_causes: Array[int] = [cause_event]
@@ -523,9 +445,25 @@ static func war_rationale(civ: CivilizationState, other: CivilizationState) -> A
 
 
 static func make_peace(world: WorldState, war: WarState, reason: String, by_player: bool = false) -> int:
+	if war.is_civil_war:
+		return CivilWarSim.resolve_civil_war(world, war, reason, "")
 	if not war.active:
 		return war.end_event_id
+	# Settle the map: occupied districts remain with their holders. If a side
+	# won a clear victory without occupying ground, it takes a frontier district
+	# as indemnity so the treaty reflects what the war decided.
+	if absf(war.warscore) >= 45.0:
+		var winner_id: int = war.attacker if war.warscore >= 0.0 else war.defender
+		var loser_id: int = war.defender if war.warscore >= 0.0 else war.attacker
+		var has_gain: bool = war.att_seized > 0 if winner_id == war.attacker else war.def_seized > 0
+		if not has_gain:
+			var extra: int = 1 + (1 if absf(war.warscore) >= 75.0 else 0)
+			for _i: int in range(extra):
+				# Indemnity districts are ceded by treaty, not held under occupation.
+				if not _seize_region(world, war, winner_id, loser_id, false):
+					break
 	war.active = false
+	ArmySim.on_war_ended(world, war)
 	var attacker: CivilizationState = world.civ(war.attacker)
 	var defender: CivilizationState = world.civ(war.defender)
 	if attacker == null or defender == null:
@@ -624,6 +562,9 @@ static func ai_quarterly(world: WorldState, civ: CivilizationState) -> void:
 			var other_id: int = w.defender if w.attacker == civ.id else w.attacker
 			sue_for_peace(world, civ.id, other_id, false)
 	# 2. Consider declaring a new war (at most one per quarter, and not while already fighting).
+	# Rebel factions fight their civil war and do not open ordinary foreign wars.
+	if civ.is_rebel:
+		return
 	if not ai_can_seek_war(world, civ):
 		return
 	var rng: RandomNumberGenerator = world.rng("war")
@@ -635,7 +576,7 @@ static func ai_quarterly(world: WorldState, civ: CivilizationState) -> void:
 	var best_target: CivilizationState = null
 	var best_score: float = -999.0
 	for other: CivilizationState in world.civs:
-		if other.id == civ.id or not other.alive:
+		if other.id == civ.id or not other.alive or other.is_rebel:
 			continue
 		if world.at_war(civ.id, other.id):
 			continue

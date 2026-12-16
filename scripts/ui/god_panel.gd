@@ -10,6 +10,9 @@ var body: VBoxContainer = null
 var _civ_id: int = -1
 var _sid: int = -1
 var _rid: int = -1
+var _army_id: int = -1
+var _battle_id: int = -1
+var _revolt_id: int = -1
 
 
 func setup(app_ref: Node, overlay_ref: Node, draft_ref: Dictionary, body_ref: VBoxContainer) -> void:
@@ -63,6 +66,28 @@ static func resolve_civ(app_ref: Node, world: WorldState) -> CivilizationState:
 					if wc != null and wc.alive:
 						return wc
 			return null
+		"army":
+			var ga: ArmyState = world.army(id)
+			if ga != null:
+				var gc: CivilizationState = world.civ(ga.civ_id)
+				return gc if gc != null and gc.alive else null
+			return null
+		"battle":
+			var gb: BattleState = world.battle(id)
+			if gb != null:
+				var gbc: CivilizationState = world.civ(gb.attacker_civ)
+				if gbc == null or not gbc.alive:
+					gbc = world.civ(gb.defender_civ)
+				return gbc if gbc != null and gbc.alive else null
+			return null
+		"revolt":
+			var gr: RevoltState = world.revolt(id)
+			if gr != null:
+				var grc: CivilizationState = world.civ(gr.parent_civ)
+				if grc == null or not grc.alive:
+					grc = world.civ(gr.rebel_civ)
+				return grc if grc != null and grc.alive else null
+			return null
 		"route":
 			for rt: TradeRouteState in world.trade_routes:
 				if rt.id == id:
@@ -101,6 +126,22 @@ static func resolve_settlement(app_ref: Node, world: WorldState) -> SettlementSt
 			var c2: CivilizationState = world.civ(id)
 			if c2 != null and c2.alive:
 				return world.settlement(c2.capital_id)
+		"army":
+			var ga2: ArmyState = world.army(id)
+			if ga2 != null:
+				var gr2: RegionState = world.region(ga2.region_id)
+				if gr2 != null and gr2.settlement_id >= 0:
+					return world.settlement(gr2.settlement_id)
+		"battle":
+			var gb2: BattleState = world.battle(id)
+			if gb2 != null:
+				var gbr: RegionState = world.region(gb2.region_id)
+				if gbr != null and gbr.settlement_id >= 0:
+					return world.settlement(gbr.settlement_id)
+		"revolt":
+			var grv: RevoltState = world.revolt(id)
+			if grv != null:
+				return world.settlement(grv.seed_settlement_id)
 	return null
 
 
@@ -133,6 +174,22 @@ static func resolve_region(app_ref: Node, world: WorldState) -> RegionState:
 				var cap2: SettlementState = world.settlement(c2.capital_id)
 				if cap2 != null:
 					return world.region(cap2.region_id)
+		"army":
+			var ga3: ArmyState = world.army(id)
+			if ga3 != null:
+				return world.region(ga3.region_id)
+		"battle":
+			var gb3: BattleState = world.battle(id)
+			if gb3 != null:
+				return world.region(gb3.region_id)
+		"revolt":
+			var gr3: RevoltState = world.revolt(id)
+			if gr3 != null:
+				var grs: SettlementState = world.settlement(gr3.seed_settlement_id)
+				if grs != null:
+					return world.region(grs.region_id)
+			if gr3 != null and not gr3.region_ids.is_empty():
+				return world.region(gr3.region_ids[0])
 	return null
 
 
@@ -147,6 +204,18 @@ func _selection_text(world: WorldState) -> String:
 	var r: RegionState = resolve_region(app, world)
 	if r != null:
 		txt += "  ·  District: %d,%d (%s)" % [r.x + 1, r.y + 1, r.biome_display()]
+	if _army_id >= 0:
+		var sa_t: ArmyState = world.army(_army_id)
+		if sa_t != null:
+			txt += "  ·  Army: %s (%d soldiers)" % [sa_t.display_name(), int(round(sa_t.strength))]
+	if _battle_id >= 0:
+		var sb_t: BattleState = world.battle(_battle_id)
+		if sb_t != null:
+			txt += "  ·  Battle: %s" % sb_t.title(world)
+	if _revolt_id >= 0:
+		var sr_t: RevoltState = world.revolt(_revolt_id)
+		if sr_t != null:
+			txt += "  ·  Revolt: %s" % sr_t.cause_text()
 	return txt
 
 
@@ -160,6 +229,21 @@ func _build() -> void:
 	_civ_id = civ.id if civ != null else -1
 	_sid = sel_settle.id if sel_settle != null else -1
 	_rid = sel_region.id if sel_region != null else -1
+	_army_id = -1
+	_battle_id = -1
+	_revolt_id = -1
+	var gsel_t: String = str(app.selection.get("type", ""))
+	var gsel_id: int = int(app.selection.get("id", -1))
+	if gsel_t == "army":
+		_army_id = gsel_id
+	elif gsel_t == "battle":
+		_battle_id = gsel_id
+	elif gsel_t == "revolt":
+		_revolt_id = gsel_id
+	elif gsel_t == "war":
+		var gw: WarState = world.war(gsel_id)
+		if gw != null and gw.is_civil_war:
+			_revolt_id = gw.revolt_id
 	var sel_card: PanelContainer = UIKit.card(12, 10)
 	var sel_v: VBoxContainer = UIKit.vbox(3)
 	sel_card.add_child(sel_v)
@@ -176,6 +260,7 @@ func _build() -> void:
 		return
 	_build_creation(world, civ, sel_region)
 	_build_realm_tools(world, civ, sel_settle)
+	_build_military(world, civ, sel_region)
 	_build_terrain_tools(world, sel_region)
 	_build_faith_culture(world, civ)
 	_build_government(world, civ)
@@ -357,6 +442,141 @@ func _build_creation(world: WorldState, civ: CivilizationState, region: RegionSt
 
 func _section_gap(parent: Control) -> void:
 	parent.add_child(UIKit.spacer(false, Vector2(0, 2)))
+
+
+# ----------------------------- ARMIES AND CIVIL WARS -----------------------
+
+func _build_military(world: WorldState, civ: CivilizationState, region: RegionState) -> void:
+	var v: VBoxContainer = _add_card("Armies and civil wars", "Spawn, strengthen, disband and command armies; trigger a real breakaway revolt, resolve it, or bring an outside realm into a civil war. Select an army, battle, revolt, realm or district on the map first.")
+	# --- selected army / spawn controls ---
+	var sel_army: ArmyState = world.army(_army_id) if _army_id >= 0 else null
+	if _army_id >= 0:
+		if sel_army != null and sel_army.active:
+			var aciv: CivilizationState = world.civ(sel_army.civ_id)
+			var acmd: NotablePerson = ArmySim.commander_of(world, sel_army)
+			v.add_child(UIKit.wrapped("Selected army: %s — %s, %d soldiers, morale %d%%, supply %d%%. Commander %s." % [sel_army.display_name(), aciv.name if aciv != null else "?", int(round(sel_army.strength)), int(round(sel_army.morale * 100.0)), int(round(sel_army.supply * 100.0)), acmd.name if acmd != null else "none"], 11, UITheme.accent()))
+		else:
+			v.add_child(UIKit.wrapped("The selected army is no longer active. Select a living army on the map.", 11, UITheme.warn()))
+	else:
+		v.add_child(UIKit.wrapped("No army selected. Spawn a new army for the current realm at the selected district (or its capital).", 11, UITheme.faint()))
+	_field_row(v, "Soldiers / reinforcement", "army_amount", "120")
+	if civ != null:
+		var rid_a: int = region.id if region != null and region.land else -1
+		_flow(v, [
+			["Spawn Army Here", "primary", func() -> void:
+				if _civ_id < 0:
+					_run(_need_civ())
+					return
+				var res: Dictionary = GodMode.spawn_army(world, {"civ_id": _civ_id, "region_id": rid_a, "strength": _num("army_amount", 120.0)})
+				var next: Dictionary = {}
+				if bool(res.get("ok", false)) and res.has("army_id"):
+					next = {"type": "army", "id": int(res["army_id"])}
+				_run(res, next), "Recruits soldiers from the selected realm's population (with a divine fill if needed) and raises a new army at the selected district or capital."],
+			["Spawn 3 Armies", "secondary", func() -> void:
+				if _civ_id < 0:
+					_run(_need_civ())
+					return
+				var last_res: Dictionary = {}
+				for _i: int in range(3):
+					last_res = GodMode.spawn_army(world, {"civ_id": _civ_id, "region_id": rid_a, "strength": _num("army_amount", 120.0) * 0.6})
+				_run(last_res), "Musters three smaller armies for the selected realm."]
+		])
+	else:
+		v.add_child(UIKit.wrapped("Select a realm or district to spawn an army.", 11, UITheme.faint()))
+	_flow(v, [
+		["Strengthen +", "secondary", func() -> void:
+			if _army_id < 0:
+				_run({"ok": false, "message": "Select an army on the map first."})
+				return
+			_run(GodMode.strengthen_army(world, _army_id, _num("army_amount", 60.0))), "Adds reinforcements to the selected army and raises its morale and supply."],
+		["March to Selected District", "primary", func() -> void:
+			if _army_id < 0:
+				_run({"ok": false, "message": "Select an army on the map first."})
+				return
+			if _rid < 0:
+				_run({"ok": false, "message": "Select a destination district on the map first."})
+				return
+			if sel_army != null and sel_army.besieging_settlement_id >= 0:
+				ArmySim._lift_siege(world, sel_army, false)
+			_run(GodMode.move_army(world, _army_id, _rid)), "Orders the selected army to march to the selected district along a real land path."],
+		["Besiege District", "secondary", func() -> void:
+			if _army_id < 0 or _rid < 0:
+				_run({"ok": false, "message": "Select an army and a destination district first."})
+				return
+			_run(GodMode.command_army(world, _army_id, _rid, "siege")), "Orders the selected army to march on the district and besiege its settlement if it is hostile."],
+		["Hold Position", "ghost", func() -> void:
+			if _army_id < 0 or sel_army == null:
+				_run({"ok": false, "message": "Select a living army first."})
+				return
+			_run(GodMode.command_army(world, _army_id, sel_army.region_id, "hold")), "Cancels the army's current order and keeps it in its district."],
+		["Disband Army", "danger", func() -> void:
+			if _army_id < 0:
+				_run({"ok": false, "message": "Select an army on the map first."})
+				return
+			_run(GodMode.disband_army(world, _army_id), {})]
+	])
+	# --- civil wars ---
+	var causes_opts: Array = [["auto", "Automatic (from society, faith, class, stability)"], ["autonomy", "Autonomy / frontier grievance"], ["class", "Class revolt"], ["religious", "Religious minority uprising"], ["pretender", "Pretender / legitimacy crisis"]]
+	v.add_child(UIKit.spacer(true, Vector2(0, 4)))
+	v.add_child(UIKit.section("Civil war and rebellion"))
+	_option_row(v, "Revolt cause", "revolt_cause", causes_opts, "auto")
+	_field_row(v, "Rebel name (optional)", "rebel_name", "Leave blank to name after the breakaway capital")
+	var trigger_btns: Array = []
+	trigger_btns.append(["Trigger Revolt", "danger", func() -> void:
+		if _civ_id < 0:
+			_run(_need_civ())
+			return
+		var args: Dictionary = {"cause": str(draft.get("revolt_cause", "auto")), "rebel_name": str(draft.get("rebel_name", ""))}
+		if _rid >= 0:
+			args["region_id"] = _rid
+		else:
+			args["settlement_id"] = _sid
+		var res: Dictionary = GodMode.trigger_civil_war(world, _civ_id, args)
+		var next: Dictionary = {}
+		if bool(res.get("ok", false)) and res.has("revolt_id"):
+			next = {"type": "revolt", "id": int(res["revolt_id"])}
+		_run(res, next), "Spawns a real breakaway realm with territory, a capital, a ruler, an army and a civil war against the selected realm."])
+	_flow(v, trigger_btns)
+	var rev_options: Array = []
+	for rv: RevoltState in world.revolts:
+		var rp: CivilizationState = world.civ(rv.parent_civ)
+		var rb: CivilizationState = world.civ(rv.rebel_civ)
+		rev_options.append([str(rv.id), "%s vs %s — %s (%s)" % [rb.name if rb != null else "Rebels", rp.name if rp != null else "Parent", rv.cause_text(), rv.outcome_label()]])
+	if rev_options.is_empty():
+		v.add_child(UIKit.wrapped("No revolts have occurred yet. Trigger one above, or push a realm into crisis through unrest, class grievance, religious tension, lost wars and low legitimacy.", 11, UITheme.faint()))
+		return
+	var default_rev: String = str(rev_options[rev_options.size() - 1][0])
+	if _revolt_id >= 0 and world.revolt(_revolt_id) != null:
+		default_rev = str(_revolt_id)
+	_option_row(v, "Revolt / civil war", "revolt_id", rev_options, default_rev)
+	var resolve_btns: Array = []
+	for pair_o: Array in [["independent", "Grant Independence", "secondary"], ["autonomy", "Settle Autonomy", "primary"], ["reform", "Settle Reforms", "primary"], ["crushed", "Crush Revolt", "danger"]]:
+		var outcome_k: String = str(pair_o[0])
+		var outcome_lbl: String = str(pair_o[1])
+		var outcome_var: String = str(pair_o[2])
+		resolve_btns.append([outcome_lbl, outcome_var, func() -> void:
+			var rv_id: int = int(str(draft.get("revolt_id", "-1")))
+			var res: Dictionary = GodMode.resolve_civil_war(world, rv_id, outcome_k)
+			var next: Dictionary = {}
+			if bool(res.get("ok", false)):
+				next = {"type": "revolt", "id": rv_id}
+			_run(res, next), "Resolves the selected civil war as %s, changing territory, government, ruler, laws or autonomy." % outcome_k])
+	_flow(v, resolve_btns)
+	v.add_child(UIKit.wrapped("The selected realm can intervene in the chosen civil war. Select an outside realm first (not one of the two belligerents).", 11, UITheme.faint()))
+	_flow(v, [
+		["Selected Realm Joins Rebels", "secondary", func() -> void:
+			if _civ_id < 0:
+				_run(_need_civ())
+				return
+			var rv_id2: int = int(str(draft.get("revolt_id", "-1")))
+			_run(GodMode.join_civil_war(world, rv_id2, _civ_id, "rebels")), "The selected outside realm declares war on the parent government and joins the rebels."],
+		["Selected Realm Joins Government", "ghost", func() -> void:
+			if _civ_id < 0:
+				_run(_need_civ())
+				return
+			var rv_id3: int = int(str(draft.get("revolt_id", "-1")))
+			_run(GodMode.join_civil_war(world, rv_id3, _civ_id, "parent")), "The selected outside realm declares war on the rebels and joins the parent government."]
+	])
 
 
 # ----------------------------- REALM TOOLS --------------------------------

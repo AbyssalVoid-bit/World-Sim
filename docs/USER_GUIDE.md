@@ -1,7 +1,7 @@
 # WORLDSEED — User Guide
 
 This guide explains how to start a world, read the interface, and act in it. It matches version
-0.10.0.
+0.11.0.
 
 ## 1. Starting a world
 
@@ -37,7 +37,10 @@ Press **Create World** to begin. Generation takes well under a second.
 ### Observer
 
 Watch only. Civilizations rule themselves, make war and peace, trade, research, and change
-government without your hand. The world still runs on its own if you never press anything.
+government without your hand. Armies march, fight, besiege and change hands on the map, and
+disloyal provinces can rise in civil war. The world still runs on its own if you never press
+anything; click any army, battle, revolt or breakaway realm to inspect it, and use **Follow**
+in an army's inspector to track it with the camera.
 
 ### Steward
 
@@ -103,9 +106,16 @@ toasts the result. With nothing selected, cards that need a target show a hint i
 - **Technology and laws** — grant or revoke any science, or enact and repeal any law.
 - **Diplomacy and war** — force or lift trade pacts, non-aggression pacts, alliances, embargoes
   and unions with another realm, and start or end wars.
-- **Shape history** — trigger a golden age, plague, migration wave, religious revival, rebellion or
-  great discovery in the selected realm. These use the same condition-driven event pipeline and
-  cause chains as natural events.
+- **Armies and civil wars** — the military card spawns an army in the selected district (choose
+  owner and soldiers), strengthens, marches, besieges, holds or disbands the selected army, and
+  triggers a rebellion or civil war in the selected realm with a cause and optional rebel name.
+  When a civil war is active it can be resolved as independence, autonomy, reforms or suppression,
+  and the selected realm can be made to join the rebels or the parent realm. All of it happens
+  live without resetting the world.
+- **Shape history** — trigger a golden age, plague, migration wave, religious revival, a general
+  unrest crisis (labelled Rebellion) or a great discovery in the selected realm. These use the
+  same condition-driven event pipeline and cause chains as natural events. For a real breakaway
+  civil war with territory and armies, use **Armies and civil wars → Trigger Revolt** instead.
 
 Every change appears immediately in the map, inspector, Atlas and chronicle. The simulation
 resumes from the new state when the panel closes.
@@ -183,7 +193,18 @@ to the selection:
 - **Notable person** — role, age, traits, skills, background, aspiration, personality, values,
   fear, loyalties, faith, culture, family, life history, and Follow where applicable.
 - **War** — attacker, defender, start year, war score, exhaustion, casualties, battles, cause and
-  linked causes, turning points, and peace.
+  linked causes, turning points, active armies and peace. Civil wars show their revolt cause,
+  rebel realm and outcome.
+- **Army** — name, realm (rebel realms included), commander with traits, personality and ambition,
+  strength and morale bars, supply, status, region, home, target, path, casualties/kills, battles
+  fought, and a **Follow army with camera** button. In God Mode the same panel's modal offers
+  orders.
+- **Battle** — place, district, terrain and fortification bonus, both armies and commanders,
+  starting and current strength, rounds, losses, morale, status, outcome summary and linked
+  chronicle entries, plus a button to open the war.
+- **Revolt / breakaway realm** — cause, parent realm, rebel realm, ruler/leader, capital, districts,
+  start year, war, risk at start, outcome, and summary text, with buttons to open the rebel realm,
+  parent realm, war or capital settlement.
 - **Trade route** — endpoints, realms, goods and volumes, value, and status.
 
 Bars use green, amber, and red colours by health. Charts are drawn from yearly snapshots recorded
@@ -256,13 +277,39 @@ bottom.
   tradition, 7 after), shows the full path as complete once all seven are done, and no longer offers
   a start button for closed branch works. The log of completed works is in the realm panel and the
   Atlas.
-- **Age of Great Works:** once every living realm has mastered all sciences and the living realms
-  have completed at least twice as many Great Works as there are living realms, the world era
-  advances to **Age of Great Works**.
+- **Age of Great Works:** once every living realm has mastered all sciences (or, if late civil
+  wars leave small successor states one science behind, while at least one realm is fully learned
+  and every other realm is within one science) and the living realms have completed at least
+  twice as many Great Works as there are living realms, the world era advances to
+  **Age of Great Works**. Breakaway realms inherit known sciences at secession and share later
+  discoveries with their parent while at peace.
 - **Truces and war weariness:** peace now brings a truce of 12 years plus 4 years for each earlier
   war between the same pair in the last 60 years (maximum 32 years), with a 15-year war cooldown.
   Autonomous rulers also avoid new wars after recent campaigns and against recent targets, so
   wars are fewer and more decisive.
+- **Living warfare on the map:** each realm recruits and maintains a field army from real
+  population and pays its upkeep monthly. Armies march along terrain-weighted paths, take
+  attrition, intercept hostile armies and fight multi-round battles decided by strength,
+  commander, technology, morale, terrain, rivers and walls; they besiege settlements over months
+  and capture them or withdraw. Captured settlements change hands, stay with the captor at peace,
+  and a decisive war without occupied ground takes a frontier district as indemnity. Armies
+  appear as animated banners and figures in realm or rebel colours with strength bars; battles
+  show a clash animation and outcome; sieges, occupied districts and rebel borders are marked.
+  In Observer, Steward and Manage worlds, field armies follow automatic operational orders
+  (intercept, march, siege, retire, reinforce); their rulers still make the diplomatic choices.
+  In Manage mode you direct your realm's building, research, laws and diplomacy while its
+  generals handle field operations.
+- **Civil wars and rebellions:** when class discontent, religious or cultural minority pressure,
+  frontier distance, weak stability or a pretender's ambition pushes risk past the threshold, a
+  real breakaway realm rises with territory, capital, ruler, army, colours and a civil war. The
+  war is fought by the same armies and sieges. It ends in independence, autonomy, reform or
+  suppression, changing borders, government, ruler, laws and autonomy; a realm that wins
+  independence keeps its own government, ruler and laws and makes peace with its former parent,
+  and its panel labels it an independent former breakaway. Watch for the red rebel standard above the
+  rebel capital and the red rebel borders: click the standard, rebel-held land, or the breakaway
+  realm's settlement or army to inspect it, and use the timeline's **Wars** filter to follow
+  battles, captures, civil wars and outcomes. Occupation hatching lasts only while the war that
+  caused it continues; captured districts stay with their holder after peace.
 
 ## 7. Saving and loading
 

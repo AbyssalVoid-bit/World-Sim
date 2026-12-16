@@ -5,7 +5,9 @@
 - **Engine:** Godot 4.8 Stable, GDScript, GL Compatibility renderer, 2D.
 - **Viewport:** 1440×900 logical, resizable, `canvas_items` stretch with `expand` aspect.
 - **Entry scene:** `res://scenes/main/Main.tscn` (root `Control` with `scripts/ui/main.gd`).
-- **41 GDScript files, ~20,500 lines**, plus JSON data packs and documentation.
+- **GDScript files and line count:** the simulation, UI and tests are split into
+  `scripts/world`, `scripts/simulation`, `scripts/saving`, `scripts/map` and `scripts/ui` (see
+  the map below), plus JSON data packs and documentation.
 
 ```
 scripts/
@@ -19,7 +21,10 @@ scripts/
     civilization_state.gd Realm state, ruler, notables, laws, techs, treaties, factions
     notable_person.gd     Named individuals with traits, skills and persona fields
     trade_route_state.gd  Visible trade flows
-    war_state.gd          Wars and battle records
+    war_state.gd          Wars, battles, sieges, war score and exhaustion
+    army_state.gd         First-class armies: strength, supply, path, commander, siege state
+    battle_state.gd       On-map battles: sides, rounds, losses, morale, outcome
+    revolt_state.gd       Civil wars and rebellions: cause, risk, rebel realm, outcome
     name_gen.gd           Procedural names
     world_gen.gd          Deterministic generation pipeline
   civilizations/
@@ -35,7 +40,9 @@ scripts/
     progress_sim.gd       Late-game Great Works: costs, starts, monthly progress, completion
     politics_sim.gd       Administration, unrest, factions, laws, taxes, reforms, secession
     diplomacy_sim.gd      Relations, reasons, gifts, treaties, embargoes, unions, AI
-    conflict_sim.gd       War declaration, battles, occupation, peace, elimination, AI
+    conflict_sim.gd       War declaration, peace terms, occupation, elimination, AI; monthly ArmySim
+    army_sim.gd           Army recruitment/upkeep, A* pathing, attrition, battles, sieges, captures
+    civil_war_sim.gd      Revolt risk, breakaway realm/war creation, outcomes, annual/monthly updates
     construction_sim.gd   Building, infrastructure, founding, abandonment
     civilization_ai.gd    Quarterly/annual strategic decisions (buildings, research, expansion)
     effects.gd            Derived modifiers, costs, refresh (incl. culture/society/faith mods)
@@ -49,13 +56,14 @@ scripts/
     save_manager.gd       Atomic saves, backups, recovery, rejection, settings
   map/
     world_map.gd          Custom-drawn organic painted map, twelve layers, animated features,
-                          settlements, citizens, pan/zoom/focus/follow, tooltips
+                          settlements, citizens, armies, battles, sieges, occupied/rebel
+                          borders, pan/zoom/focus/follow, tooltips
   ui/
     main.gd               WorldseedApp shell: loop, input, saves, toasts, modal state, follow
     hud.gd                Top bar (+10 Years, God Tools), 12-layer rail, ticker, inspector host
     inspector.gd          Inspector panels (world/citizen/building/religion/district/settlement/
-                          realm/notable/war/route) and manage/diplomacy actions
-    god_panel.gd          GodToolsPanel: complete God Mode modal
+                          realm/notable/war/army/battle/revolt/route) and manage/diplomacy actions
+    god_panel.gd          GodToolsPanel: complete God Mode modal (including army/civil-war card)
     overlays.gd           Title screen, modals (new world with God role, saves, settings, help,
                           powers, God Tools, chronicle, atlas, pause), shared modal shell
     ui_theme.gd           Colours, palette, fonts, accessibility flags, font scaling
@@ -119,8 +127,9 @@ data/
 1. Advance calendar (`month`, `year` rollover, `tick_count`).
 2. **Monthly:** `EnvironmentSim.monthly_step` → `EconomySim.simulate_month` →
    `PopulationSim.simulate_month` → `SocietySim.monthly_step` → `TechnologySim.simulate_month` →
-   `ProgressSim.simulate_month` → `ConflictSim.monthly_step` → `PoliticsSim.administer_month` →
-   `DiplomacySim.simulate_month` → food crisis response → abandoned-settlement checks.
+   `ProgressSim.simulate_month` → `ConflictSim.monthly_step` (which runs `ArmySim.monthly_step` and
+   `CivilWarSim.monthly_step`) → `PoliticsSim.administer_month` → `DiplomacySim.simulate_month` →
+   food crisis response → abandoned-settlement checks.
 3. **Quarterly (every 3rd tick):** `CivilizationAI.quarterly_step` for each living realm;
    `DiplomacySim.quarterly_ai`; `ConflictSim.ai_quarterly`; then `CultureSim.spread_step` and
    `ReligionSim.spread_step`. Player-controlled realms in Manage mode are skipped by these AI
@@ -131,8 +140,8 @@ data/
    unoccupied land district every second year for an AI realm with two or more settlements, a
    working treasury and calm unrest); `PoliticsSim.annual_step`; `GovernmentSim.annual_step`;
    `CultureSim.annual_step`; `ReligionSim.annual_step`; `SocietySim.annual_step`;
-   `TechnologySim.update_world_era`; prune inactive trade routes older than two years;
-   `capture_yearly_snapshot`.
+   `TechnologySim.update_world_era`; `CivilWarSim.annual_step`; prune inactive trade routes older
+   than two years; `capture_yearly_snapshot` (including total/active wars, battles and revolts).
    `GovernmentSim.annual_step` adds elections, coups, revolutions and condition-driven
    constitutional change; elections rotate rulers and refresh effects but do not drift realm
    personality. Dawn worldgen (`WorldGen._pick_government`) picks among the six founding-era
@@ -214,6 +223,42 @@ settlement, civ, notable, war, or trade route selection into the affected region
 chronicle event with causes and immediate outcome, starts the cooldown, and returns a result
 dictionary `{ok, message, event_id?, …}`. `power_cooldown_months` reports remaining months.
 
+- **Armies and battles (`ArmySim.monthly_step`):** materializes one army per living realm
+  (commander from notables with traits/personality/ambition), fills armies toward the target
+  strength (`civilization.military × 0.45` at war, `× 0.18` in peace) by recruiting actual
+  settlement population at 0.05 gold per soldier, deducts monthly upkeep
+  (`strength × 0.0045` green from the treasury) with supply/morale recovery when paid and
+  desertion when unpaid, refreshes war orders (intercept nearby enemy armies, otherwise march on
+  the nearest enemy settlement), moves armies one weighted A* step, resolves active battles
+  (2%–20% of the weaker side per round, modified by commander skill, technology, morale, terrain,
+  river and fortification bonuses, with civilian losses), starts battles for co-located hostile
+  armies, resolves sieges (progress from strength, siege technology, walls and supply; capture
+  transfers the settlement and district and records `occupied_from`/`occupied_year` while the
+  war continues), and cleans up destroyed/eliminated units. `ArmySim.on_war_ended` and
+  `ConflictSim._eliminate_civ` clear occupation marks when a war ends, and indemnity districts
+  ceded at peace are transferred without an occupation mark. All randomness uses the named
+  `battle` RNG stream; path caches live in `WorldState._army_path_cache` and are cleared on load.
+- **Civil wars (`CivilWarSim.monthly_step`):** updates active revolts (rebel territory loss,
+  parent capital capture, war-score resolution), lifts/merges finished revolts, and handles
+  autonomy/crushed reform application. Annual risk uses society/religion/culture/class/
+  aspiration/stability/distance conditions; `start_revolt` builds the rebel `CivilizationState`,
+  its `RevoltState` and a `WarState` with `is_civil_war = true` and `revolt_id`, and mustering
+  uses the `revolt` RNG stream. Risk includes blocked citizen aspirations; a one-settlement realm
+  can only rise naturally in a severe crisis (risk 0.88+) with a frontier district. Independent
+  former breakaways keep `is_rebel` as a protected successor marker outside AI war pools, while
+  `CivilWarSim.is_active_rebel` lets the inspector and God Mode treat them as sovereign realms.
+  Successor states inherit the parent's technologies at secession and
+  `TechnologySim.share_kin_knowledge` copies any later parent discoveries while the two remain at
+  peace (and immediately on negotiated independence). `TechnologySim.update_world_era` opens the
+  final Age of Great Works when all living realms are fully learned, or when at least two realms
+  exist, one is fully learned, every living realm is within one science of full mastery, and the
+  Great Works threshold (`2 × living realms`) is met; this keeps a small late-born successor
+  state from blocking the final age while preserving the normal all-mastered rule.
+- **Trade connectivity floor (`EconomySim._ensure_same_civ_routes`):** after normal trade flows, a
+  living multi-settlement realm with no internal flow that month exchanges a small 0.15–0.20 unit
+  shipment between its nearest reachable pair, so a self-sufficient two-town realm keeps a real
+  active trade route. External trade and prices are otherwise unchanged.
+
 ## 5. History and event model
 
 `WorldState.record_event(type, title, text, importance, opts)` delegates to
@@ -260,7 +305,13 @@ directory via `configure_for_tests`).
   from the restored RNG streams. Civilization Great Works fields (`mastery_event_id`,
   `great_works`, `active_great_work`, `great_work_progress`, `great_work_start_event`,
   `last_great_work_event`) default safely when absent, so older saves load; a legacy full-tree
-  realm gets its mastery event on the next monthly step.
+  realm gets its mastery event on the next monthly step. Army, battle and revolt state fields
+  (`is_rebel`, `parent_civ_id`, `revolt_cause`, `autonomy_level`, `autonomy_regions`,
+  `rebellion_cooldown_year`, `last_revolt_id`, region `occupied_from`/`occupied_year`, war
+  `is_civil_war`/`revolt_id`, `WorldState.armies/battles/revolts/next_*_id`) default safely when
+  absent; loading an older save with no armies materializes them through `ArmySim._ensure_world`
+  on the first monthly step, and `WorldState.from_dict` clears `_army_path_cache` and rebuilds
+  indexes so post-load continuation follows the uninterrupted run.
 - **Validation:** format name, integer version (`> SAVE_VERSION` rejected as newer, `< 1`
   rejected as too old), presence of world data, regions and civs arrays; `load_slot` additionally
   checks for non-empty regions/civs/settlements.
@@ -307,16 +358,25 @@ files, autosave, deletion, settings persistence, and legacy saves without Great 
   as organic jittered blob polygons: painted biome shading, shallow-water halos, individual
   trees/relief/fields, animated rivers, curved roads and bridges, settlements whose building
   clusters depend on tier, population, culture and owned buildings, moving citizens, caravans,
-  boats, birds, smoke, clouds and waves. Supports camera pan (drag), wheel zoom around pointer,
-  smooth focus, double-click focus, follow target, hover tooltips, selection highlights for
-  region/settlement/citizen/building/religion, twelve layers, and chrome margins that keep the
-  map clear of the HUD rail and inspector. `apply_settings` drives quality (`low`/`medium`/`high`),
-  `show_citizens`, `show_weather`, `reduced_motion`, high contrast and colorblind palette. Emits
-  `region_clicked`, `settlement_clicked`, `citizen_clicked(sid, cid)` and
+  boats, birds, smoke, clouds and waves. Draws the military layer over the map on every map
+  layer: animated army banners/figure columns in realm or rebel colours with strength bars,
+  commander/status labels, march trails, siege rings, battle clashes with side arrows and
+  health bars, occupied-district hatching, rebel borders and distinct breakaway realm tints;
+  hit-tests armies, battle clashes, revolts and rebel realms and shows tooltips for them. Supports
+  camera pan (drag), wheel zoom around pointer, smooth focus, double-click focus, follow target
+  (including army follow), hover tooltips, selection highlights for
+  region/settlement/citizen/building/religion/army/battle/revolt, twelve layers, and chrome
+  margins that keep the map clear of the HUD rail and inspector. `apply_settings` drives quality
+  (`low`/`medium`/`high`), `show_citizens`, `show_weather`, `reduced_motion`, high contrast and
+  colorblind palette. Emits `region_clicked`, `settlement_clicked`, `army_clicked(aid)`,
+  `battle_clicked(bid)`, `revolt_clicked(rvid)`, `citizen_clicked(sid, cid)` and
   `building_clicked(sid, bid)`.
 - **God Tools (`god_panel.gd`):** `GodToolsPanel` builds the scrollable action cards from the
   current selection and a persistent draft (`overlay._god_draft`). It calls `GodMode` static
   actions; `WorldseedApp.god_result` validates, toasts, refreshes map/HUD and rebuilds the modal.
+  The military card offers spawn army (owner + soldiers in the selected district), strengthen,
+  march, besiege, hold, disband, trigger rebellion/civil war (cause + optional rebel name), resolve
+  an active revolt as independence, autonomy, reforms or suppression, and join rebels or parent.
   God actions require `world.settings.mode == "god"`.
 - **`UIKit` / `UITheme`** centralize visual tokens and building blocks. `UITheme.fs(size)` applies
   a 1.08 reading-size boost times the user font scale (clamped to a minimum of 9). Realm colours
@@ -351,9 +411,10 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
   `_trade_partners_sig`, `_reach_cache`) and cleared annually or when settlements/founding change.
   Settlement lookup indexes are built lazily, neighbour/border/reach queries are cached, simulation
   context objects are reused, AI construction is staggered across the year, and stock quantities
-  are capped. In the final run the 400-year soak profiles took 109.1, 155.8 and 183.5 seconds of
-  worker time (185.0 s wall, three workers in parallel) on a two-core VM; earlier passes took
-  101–231 seconds of worker time, so expect roughly 2.5–4.5 minutes depending on machine load.
+  are capped. In the final 0.11.0 run the 400-year soak profiles took 155.1, 204.1 and 304.0
+  seconds of worker time (305.7 s wall, three workers in parallel) on a two-core VM; earlier
+  0.11.0 passes took 150–323 seconds of worker time, so expect roughly 4–6 minutes depending on
+  machine load. The parallel worker timeout is 420 seconds.
 - Balance-only probes: a development build simulated 12 months at 32 settlements in ~0.9 s
   (quarterly AI and diplomacy dominated; caching reachability reduced diplomacy cost). In the
   automated suite, a 12-year Small (32×20, 4 realms) campaign runs in roughly 1.2–1.7 s including
@@ -364,8 +425,9 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
 
 ## 9. Testing and CI
 
-- `tests/run_tests.gd` (SceneTree script, Godot headless): 536 fast checks plus 38 soak checks
-  (574 total).
+- `tests/run_tests.gd` (SceneTree script, Godot headless): 650 fast checks plus 38 soak checks
+  (688 total), including a 116-check `_test_military_and_revolts` group for on-map warfare and
+  civil wars.
   Tests use `SaveManager.configure_for_tests("user://test_saves")` and clean
   up files before and after. World-state hashing canonicalises ints/floats and sorts keys so exact
   JSON comparisons ignore numeric type representation.
@@ -405,7 +467,7 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
   menu, opens all in-game modals, switches layers, invokes the Manage inspector action handlers
   (tax, research focus, build, infrastructure, law toggle, reform, gift, founding, Great Work
   start) against the live world, and reports errors via exit code. `tests/ui_god_smoke.gd` covers
-  God Mode and the new panels separately.
+  God Mode, army/battle/revolt inspectors, army follow and God military/civil-war actions.
 - Developer probes: `tests/balance_probe.gd` accepts `-- seed1,seed2 years` and prints campaign
   diagnostics and invariants; `tests/perf_probe.gd` profiles systems; `tests/smoke_check.gd`
   performs an early generation/simulation sanity check. Not run in CI.
@@ -447,6 +509,12 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
   kept, but some very old low-importance links disappear and are reported as condensed.
 - Simulation is single-threaded and CPU-bound on large worlds; no incremental sleeping of distant
   settlements yet.
+- Armies are operational map units with monthly turns, not tactical squads; there is no
+  real-time battlefield control, naval warfare or separate unit-type roster (infantry/cavalry/
+  artillery). Battles resolve from army stats, commander, technology, morale and terrain.
+- Peace terms are settled by war score, exhaustion and occupation through the existing
+  sue-for-peace/AI peace flow; there is no player-drafted treaty-terms editor yet (God Mode can
+  end wars or resolve civil wars directly).
 - UI is built programmatically; there are no `.tscn` files per screen, so layout changes are
   code changes and headless tests do not verify pixel-level appearance. Browser verification was
   done manually through screenshots and synthetic input (see `PLAYTESTING.md`).

@@ -301,6 +301,7 @@ static func _run_trade(world: WorldState, desires_by_sid: Dictionary = {}) -> vo
 		partner_sets[int(pid_key)] = pset
 	# Temporary aggregate flows per settlement pair.
 	var flow_agg: Dictionary = {}
+	var civ_flow: Dictionary = {}
 	for res_id: String in TRADE_GOODS:
 		var sellers: Array[Dictionary] = []
 		var buyers: Array[Dictionary] = []
@@ -365,6 +366,8 @@ static func _run_trade(world: WorldState, desires_by_sid: Dictionary = {}) -> vo
 						b_civ.treasury += duty
 					if s_civ != null:
 						s_civ.treasury += duty
+				else:
+					civ_flow[buyer.civ_id] = true
 				var key_lo: int = mini(buyer.id, seller.id)
 				var key_hi: int = maxi(buyer.id, seller.id)
 				var key: int = key_lo * 100000 + key_hi
@@ -374,7 +377,104 @@ static func _run_trade(world: WorldState, desires_by_sid: Dictionary = {}) -> vo
 				agg["volume"] = float(agg["volume"]) + qty
 				agg["value"] = float(agg["value"]) + cost
 				agg["goods"][res_id] = float(agg["goods"].get(res_id, 0.0)) + qty
+	_ensure_same_civ_routes(world, active_sales, flow_agg, civ_flow)
 	_update_routes(world, flow_agg)
+
+
+static func _ensure_same_civ_routes(world: WorldState, active_sales: Array[SettlementState], flow_agg: Dictionary, civ_flow: Dictionary) -> void:
+	# Nearby settlements of one realm always exchange a little of whatever they
+	# hold in relative surplus, even when both markets sit near their target
+	# stocks. Without this floor a self-sufficient two-town realm could go
+	# years with no active internal trade route at all.
+	var by_civ: Dictionary = {}
+	for s: SettlementState in active_sales:
+		if s.civ_id < 0:
+			continue
+		var c: CivilizationState = world.civ(s.civ_id)
+		if c == null or not c.alive:
+			continue
+		if not by_civ.has(c.id):
+			by_civ[c.id] = []
+		(by_civ[c.id] as Array).append(s)
+	for cid_var: Variant in by_civ:
+		var cid: int = int(cid_var)
+		if bool(civ_flow.get(cid, false)):
+			continue
+		var list: Array = by_civ[cid]
+		if list.size() < 2:
+			continue
+		var best_pair: Array = []
+		var best_dist: int = 999999
+		for i: int in range(list.size()):
+			for j: int in range(i + 1, list.size()):
+				var pa: SettlementState = list[i]
+				var pb: SettlementState = list[j]
+				if not _can_trade(world, pa, pb):
+					continue
+				var d: int = world.hex_distance(pa.region_id, pb.region_id)
+				if d < best_dist:
+					best_dist = d
+					best_pair = [pa, pb]
+		if best_pair.is_empty():
+			continue
+		var a: SettlementState = best_pair[0]
+		var b: SettlementState = best_pair[1]
+		var da: Dictionary = _monthly_desires(world, a)
+		var db: Dictionary = _monthly_desires(world, b)
+		var ta: Dictionary = _target_stocks(world, a, da)
+		var tb: Dictionary = _target_stocks(world, b, db)
+		var best_good: String = ""
+		var best_diff: float = 0.0
+		var seller: SettlementState = null
+		var buyer: SettlementState = null
+		for res_var: Variant in ta:
+			var rid: String = str(res_var)
+			if not tb.has(rid):
+				continue
+			var xa: float = float(ta.get(rid, 0.0))
+			var xb: float = float(tb.get(rid, 0.0))
+			if xa < 0.2 or xb < 0.2:
+				continue
+			var ra: float = float(a.inventory.get(rid, 0.0)) / xa
+			var rb: float = float(b.inventory.get(rid, 0.0)) / xb
+			var diff: float = absf(ra - rb)
+			if diff > best_diff:
+				best_diff = diff
+				best_good = rid
+				if ra > rb:
+					seller = a
+					buyer = b
+				else:
+					seller = b
+					buyer = a
+		if seller == null or buyer == null or best_good == "":
+			continue
+		var unit_price: float = float(world.prices.get(best_good, 1.0)) * 1.02
+		if buyer.wealth <= 0.0:
+			continue
+		var qty: float = minf(0.2, float(seller.inventory.get(best_good, 0.0)) * 0.05)
+		qty = minf(qty, buyer.wealth / maxf(unit_price, 0.01))
+		if qty < 0.15:
+			continue
+		var cost2: float = qty * unit_price
+		buyer.wealth = maxf(0.0, buyer.wealth - cost2)
+		seller.wealth += cost2
+		buyer.inventory[best_good] = float(buyer.inventory.get(best_good, 0.0)) + qty
+		seller.inventory[best_good] = maxf(0.0, float(seller.inventory.get(best_good, 0.0)) - qty)
+		buyer.import_value += cost2
+		seller.export_value += cost2
+		buyer.trade_volume += qty
+		seller.trade_volume += qty
+		var key_lo2: int = mini(buyer.id, seller.id)
+		var key_hi2: int = maxi(buyer.id, seller.id)
+		var key2: int = key_lo2 * 100000 + key_hi2
+		if not flow_agg.has(key2):
+			flow_agg[key2] = {"a": key_lo2, "b": key_hi2, "volume": 0.0, "value": 0.0, "goods": {}}
+		var agg2: Dictionary = flow_agg[key2]
+		agg2["volume"] = float(agg2["volume"]) + qty
+		agg2["value"] = float(agg2["value"]) + cost2
+		agg2["goods"][best_good] = float(agg2["goods"].get(best_good, 0.0)) + qty
+		civ_flow[cid] = true
 
 
 static func _monthly_desires(world: WorldState, s: SettlementState) -> Dictionary:

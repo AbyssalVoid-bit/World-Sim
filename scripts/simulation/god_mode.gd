@@ -790,3 +790,266 @@ static func trigger_event(world: WorldState, kind: String, civ_id: int = -1, sid
 			return {"ok": false, "message": "%s has already mastered every science." % civ.name}
 		_:
 			return {"ok": false, "message": "Unknown event."}
+
+
+# ----------------------------- ARMIES AND CIVIL WARS -----------------------
+
+static func _living_army(world: WorldState, army_id: int) -> ArmyState:
+	var a: ArmyState = world.army(army_id)
+	if a == null or not a.active:
+		return null
+	return a
+
+
+static func spawn_army(world: WorldState, args: Dictionary = {}) -> Dictionary:
+	var guard: Dictionary = _require_god(world)
+	if not bool(guard["ok"]):
+		return guard
+	var civ: CivilizationState = world.civ(int(args.get("civ_id", -1)))
+	if civ == null or not civ.alive:
+		return {"ok": false, "message": "Select a living realm first."}
+	var rid: int = int(args.get("region_id", -1))
+	var region: RegionState = world.region(rid)
+	if region == null or not region.land:
+		var cap: SettlementState = world.settlement(civ.capital_id)
+		region = world.region(cap.region_id) if cap != null else null
+	if region == null or not region.land:
+		return {"ok": false, "message": "No land district is available to muster the army."}
+	var strength: float = clampf(float(args.get("strength", 120.0)), 5.0, 5000.0)
+	var army: ArmyState = ArmySim.spawn_army(world, civ, region, strength, true)
+	if army == null:
+		return {"ok": false, "message": "The army could not be raised."}
+	var wanted_name: String = str(args.get("name", "")).strip_edges()
+	if wanted_name != "":
+		army.name = wanted_name
+	army.home_region_id = army.region_id
+	army.manual_order = false
+	var cmd: NotablePerson = ArmySim.commander_of(world, army)
+	var s: SettlementState = world.settlement(region.settlement_id)
+	var eid: int = world.record_event("war", "%s raises the %s" % [civ.name, army.display_name()],
+		"A new army of %d soldiers musters at %s under %s. %s" % [int(round(army.strength)), s.name if s != null else "the frontier", cmd.name if cmd != null else "a captain", "Their upkeep now falls on the treasury."],
+		2, {"civ_ids": [civ.id], "region_id": region.id, "settlement_id": region.settlement_id,
+			"location": s.name if s != null else region.biome_display(),
+			"causes": ["A divine command called the realm's levies to the standards."],
+			"immediate": "The new army can be marched, strengthened, commanded or disbanded from God Mode.",
+			"icon": "flag"})
+	return {"ok": true, "army_id": army.id, "event_id": eid,
+		"message": "%s musters at %s with %d soldiers." % [army.display_name(), s.name if s != null else "the frontier", int(round(army.strength))]}
+
+
+static func command_army(world: WorldState, army_id: int, target_region_id: int, stance: String = "march", target_settlement_id: int = -1) -> Dictionary:
+	var guard: Dictionary = _require_god(world)
+	if not bool(guard["ok"]):
+		return guard
+	var army: ArmyState = _living_army(world, army_id)
+	if army == null:
+		return {"ok": false, "message": "Select a living army first."}
+	if army.battle_id >= 0:
+		return {"ok": false, "message": "%s is in the middle of a battle." % army.display_name()}
+	var tr: RegionState = null
+	if target_settlement_id >= 0:
+		var ts: SettlementState = world.settlement(target_settlement_id)
+		if ts != null:
+			tr = world.region(ts.region_id)
+	if tr == null:
+		tr = world.region(target_region_id)
+	if tr == null or not tr.land:
+		return {"ok": false, "message": "Choose a land district as the destination."}
+	if stance == "hold":
+		army.manual_order = true
+		army.target_region_id = army.region_id
+		army.target_settlement_id = -1
+		army.path.clear()
+		army.path_index = 0
+		army.move_progress = 0.0
+		if army.besieging_settlement_id >= 0:
+			ArmySim._lift_siege(world, army, false)
+		if army.status != "fighting" and army.status != "retreating":
+			army.status = "idle"
+		return {"ok": true, "message": "%s holds position in %s." % [army.display_name(), _region_place(world, army.region_id)]}
+	if tr.id == army.region_id:
+		army.manual_order = true
+		army.target_region_id = tr.id
+		army.target_settlement_id = target_settlement_id if target_settlement_id >= 0 else (tr.settlement_id if stance == "siege" else -1)
+		army.path.clear()
+		army.path_index = 0
+		army.move_progress = 0.0
+		if army.besieging_settlement_id >= 0:
+			ArmySim._lift_siege(world, army, false)
+		army.status = "idle"
+		return {"ok": true, "message": "%s is ordered to %s at %s." % [army.display_name(), "besiege" if stance == "siege" else "hold", _region_place(world, tr.id)]}
+	if not ArmySim.set_army_target(world, army, tr.id, true):
+		return {"ok": false, "message": "No land route reaches %s." % _region_place(world, tr.id)}
+	if target_settlement_id >= 0:
+		army.target_settlement_id = target_settlement_id
+	army.status = "march"
+	var verb: String = "march on" if stance != "siege" else "besiege"
+	var place: String = _region_place(world, tr.id)
+	var eid: int = world.record_event("war", "%s ordered to %s %s" % [army.display_name(), verb, place],
+		"A divine command sends the %s along a %d-district route toward %s." % [army.display_name(), maxi(0, army.path.size() - 1), place], 1,
+		{"civ_ids": [army.civ_id], "region_id": tr.id, "settlement_id": tr.settlement_id,
+			"location": place, "causes": ["A divine order directs the army's march."],
+			"immediate": "The army will march one district at a time and fight or besiege what it meets.",
+			"icon": "sword"})
+	return {"ok": true, "message": "%s marches on %s." % [army.display_name(), place], "event_id": eid}
+
+
+static func move_army(world: WorldState, army_id: int, region_id: int) -> Dictionary:
+	return command_army(world, army_id, region_id, "march", -1)
+
+
+static func strengthen_army(world: WorldState, army_id: int, amount: float = 60.0) -> Dictionary:
+	var guard: Dictionary = _require_god(world)
+	if not bool(guard["ok"]):
+		return guard
+	var army: ArmyState = _living_army(world, army_id)
+	if army == null:
+		return {"ok": false, "message": "Select a living army first."}
+	var civ: CivilizationState = world.civ(army.civ_id)
+	if civ == null or not civ.alive:
+		return {"ok": false, "message": "That army's realm no longer exists."}
+	var add: float = clampf(amount, 1.0, 2000.0)
+	var before: float = army.strength
+	var recruited: int = ArmySim.recruit(world, civ, army, add, add)
+	var missing: float = maxf(0.0, add - float(recruited))
+	if missing > 0.0:
+		army.strength += missing
+	army.strength = minf(army.strength, 6000.0)
+	army.morale = clampf(army.morale + 0.06, 0.1, 0.98)
+	army.supply = clampf(army.supply + 0.08, 0.0, 1.0)
+	var gained: int = int(round(army.strength - before))
+	var eid: int = world.record_event("war", "%s strengthened" % army.display_name(),
+		"%d new soldiers join the %s, raising its strength to %d." % [gained, army.display_name(), int(round(army.strength))], 2,
+		{"civ_ids": [civ.id], "region_id": army.region_id,
+			"settlement_id": _army_region_settlement(world, army),
+			"location": _region_place(world, army.region_id),
+			"causes": ["A divine command poured reinforcements into the army's ranks."],
+			"immediate": "Morale and supply improve along with the army's numbers.", "icon": "shield"})
+	return {"ok": true, "army_id": army.id, "event_id": eid,
+		"message": "%s grows to %d soldiers." % [army.display_name(), int(round(army.strength))]}
+
+
+static func disband_army(world: WorldState, army_id: int) -> Dictionary:
+	var guard: Dictionary = _require_god(world)
+	if not bool(guard["ok"]):
+		return guard
+	var army: ArmyState = _living_army(world, army_id)
+	if army == null:
+		return {"ok": false, "message": "Select a living army first."}
+	var civ: CivilizationState = world.civ(army.civ_id)
+	var nm: String = army.display_name()
+	var returned: int = int(round(army.strength))
+	var rid: int = army.region_id
+	ArmySim.disband_army_internal(world, army, true)
+	var eid: int = world.record_event("war", "%s disbands" % nm,
+		"%d soldiers of the %s lay down their arms and return to their homes." % [returned, nm], 2,
+		{"civ_ids": [civ.id] if civ != null else [], "region_id": rid,
+			"settlement_id": _army_region_settlement(world, army),
+			"location": _region_place(world, rid),
+			"causes": ["A divine command released the soldiers from service."],
+			"immediate": "The soldiers return to the fields and workshops; upkeep falls.",
+			"icon": "flag"})
+	return {"ok": true, "army_id": army_id, "event_id": eid, "message": "%s disbands; %d soldiers return home." % [nm, returned]}
+
+
+static func _army_region_settlement(world: WorldState, army: ArmyState) -> int:
+	var r: RegionState = world.region(army.region_id)
+	return r.settlement_id if r != null else -1
+
+
+static func _region_place(world: WorldState, rid: int) -> String:
+	var r: RegionState = world.region(rid)
+	if r == null:
+		return "unknown lands"
+	if r.settlement_id >= 0:
+		var s: SettlementState = world.settlement(r.settlement_id)
+		if s != null:
+			return s.name
+	return "%s District %d,%d" % [r.biome_display(), r.x + 1, r.y + 1]
+
+
+static func trigger_civil_war(world: WorldState, civ_id: int, args: Dictionary = {}) -> Dictionary:
+	var guard: Dictionary = _require_god(world)
+	if not bool(guard["ok"]):
+		return guard
+	var civ: CivilizationState = world.civ(civ_id)
+	if civ == null or not civ.alive:
+		return {"ok": false, "message": "Select a living realm first."}
+	var opts: Dictionary = args.duplicate(true)
+	opts["trigger"] = "god"
+	var cause_opt: String = str(opts.get("cause", "auto"))
+	if cause_opt == "auto" or not CivilWarSim.CAUSE_LABELS.has(cause_opt):
+		opts.erase("cause")
+	if int(opts.get("region_id", -1)) >= 0:
+		var r: RegionState = world.region(int(opts["region_id"]))
+		if r != null and r.owner == civ.id and r.settlement_id >= 0:
+			opts["settlement_id"] = r.settlement_id
+		else:
+			opts.erase("region_id")
+	var res: Dictionary = CivilWarSim.start_revolt(world, civ, opts)
+	if not bool(res.get("ok", false)):
+		return res
+	return res
+
+
+static func resolve_civil_war(world: WorldState, revolt_id: int, outcome: String = "negotiated") -> Dictionary:
+	var guard: Dictionary = _require_god(world)
+	if not bool(guard["ok"]):
+		return guard
+	var revolt: RevoltState = world.revolt(revolt_id)
+	if revolt == null:
+		return {"ok": false, "message": "That revolt could not be found."}
+	if revolt.status != "active":
+		return {"ok": false, "message": "That civil war has already ended (%s)." % revolt.outcome_label()}
+	var war: WarState = world.war(revolt.war_id)
+	if war == null:
+		return {"ok": false, "message": "The revolt has no active war record."}
+	var eid: int = CivilWarSim.resolve_civil_war(world, war, "A divine judgement ended the civil war.", outcome)
+	if eid <= 0:
+		return {"ok": false, "message": "The civil war could not be resolved."}
+	return {"ok": true, "revolt_id": revolt.id, "rebel_civ_id": revolt.rebel_civ, "event_id": eid, "outcome": revolt.outcome,
+		"message": "Civil war resolved: %s." % revolt.outcome_label()}
+
+
+static func join_civil_war(world: WorldState, revolt_id: int, civ_id: int, side: String = "rebels") -> Dictionary:
+	var guard: Dictionary = _require_god(world)
+	if not bool(guard["ok"]):
+		return guard
+	var revolt: RevoltState = world.revolt(revolt_id)
+	if revolt == null or revolt.status != "active":
+		return {"ok": false, "message": "Choose an active civil war first."}
+	var joiner: CivilizationState = world.civ(civ_id)
+	if joiner == null or not joiner.alive:
+		return {"ok": false, "message": "Select a living realm to intervene."}
+	if CivilWarSim.is_active_rebel(world, joiner) or joiner.id == revolt.parent_civ or joiner.id == revolt.rebel_civ:
+		return {"ok": false, "message": "Choose an outside realm to join the civil war."}
+	var target_id: int = revolt.parent_civ if side == "rebels" else revolt.rebel_civ
+	var target: CivilizationState = world.civ(target_id)
+	if target == null or not target.alive:
+		return {"ok": false, "message": "That side no longer exists."}
+	if world.at_war(joiner.id, target.id):
+		return {"ok": false, "message": "%s is already at war with %s." % [joiner.name, target.name]}
+	# Divine intervention can break a truce or pact that would block entry.
+	joiner.truces.erase(str(target.id))
+	target.truces.erase(str(joiner.id))
+	if joiner.treaty_with(target.id, "non_aggression"):
+		joiner.treaties[str(target.id)]["non_aggression"] = false
+		target.treaties[str(joiner.id)]["non_aggression"] = false
+	if joiner.treaty_with(target.id, "alliance"):
+		joiner.treaties[str(target.id)]["alliance"] = false
+		target.treaties[str(joiner.id)]["alliance"] = false
+	var side_name: String = "the rebels" if side == "rebels" else "the lawful government"
+	var war: WarState = ConflictSim.declare_war(world, joiner.id, target.id,
+		["%s intervenes in the civil war on the side of %s." % [joiner.name, side_name],
+		 "A divine command drew the realm into the internal conflict of %s." % (world.civ(revolt.parent_civ).name if world.civ(revolt.parent_civ) != null else "its neighbour")],
+		[revolt.start_event_id], 1)
+	if war == null:
+		return {"ok": false, "message": "War could not be declared against %s." % target.name}
+	var eid: int = world.record_event("war", "%s enters the civil war" % joiner.name,
+		"%s declares war on %s and joins the civil war in %s on the side of %s." % [joiner.name, target.name, GameData.government_name(world.civ(revolt.parent_civ).government) if world.civ(revolt.parent_civ) != null else "the realm", side_name],
+		3, {"civ_ids": [joiner.id, target.id, revolt.parent_civ, revolt.rebel_civ],
+			"location": joiner.name, "causes": ["A divine command brought an outside power into the civil war."],
+			"cause_ids": [revolt.start_event_id], "immediate": "The conflict widens beyond the original borders.",
+			"icon": "sword"})
+	return {"ok": true, "war_id": war.id, "event_id": eid,
+		"message": "%s joins the civil war on the side of %s against %s." % [joiner.name, side_name, target.name]}

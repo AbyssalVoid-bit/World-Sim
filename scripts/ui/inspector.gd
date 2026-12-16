@@ -100,6 +100,12 @@ func refresh() -> void:
 			_build_religion(world, int(sel.get("id", -1)))
 		"war":
 			_build_war(world, int(sel.get("id", -1)))
+		"army":
+			_build_army(world, int(sel.get("id", -1)))
+		"battle":
+			_build_battle(world, int(sel.get("id", -1)))
+		"revolt":
+			_build_revolt(world, int(sel.get("id", -1)))
 		"route":
 			_build_route(world, int(sel.get("id", -1)))
 		_:
@@ -269,6 +275,18 @@ func _build_world(world: WorldState) -> void:
 	for w: WarState in world.wars:
 		if w.active:
 			active_wars += 1
+	var field_armies: int = 0
+	for a_c: ArmyState in world.armies:
+		if a_c.active:
+			field_armies += 1
+	var active_clashes: int = 0
+	for b_c: BattleState in world.battles:
+		if b_c.status == "active":
+			active_clashes += 1
+	var active_revolts: int = 0
+	for rv_c: RevoltState in world.revolts:
+		if rv_c.status == "active":
+			active_revolts += 1
 	var trade_total: float = 0.0
 	for rt: TradeRouteState in world.trade_routes:
 		if rt.active:
@@ -300,9 +318,46 @@ func _build_world(world: WorldState) -> void:
 	_kv(card, "Average stability", "%d%%" % int(round(stability * 100.0)), UITheme.value_color(stability))
 	_kv(card, "Combined treasury", UIKit.fmt_money(treasury), UITheme.accent())
 	_kv(card, "Active wars", str(active_wars), UITheme.bad() if active_wars > 0 else UITheme.good())
+	_kv(card, "Armies in the field", str(field_armies), UITheme.accent())
+	_kv(card, "Battles fought", "%d (%d active)" % [world.battles.size(), active_clashes], UITheme.bad() if active_clashes > 0 else UITheme.text())
+	_kv(card, "Civil wars / revolts", "%d active of %d" % [active_revolts, world.revolts.size()], UITheme.bad() if active_revolts > 0 else UITheme.text())
 	_kv(card, "Trade value", "%s gold/mo" % UIKit.fmt_int(trade_total), UITheme.accent())
 	_kv(card, "Grain price", "%.2f gold" % float(world.prices.get("grain", 2.0)))
 	_kv(card, "Food coverage", "%d%%" % int(round(_world_food(world) * 100.0)), UITheme.value_color(_world_food(world)))
+	# Armies, battles and civil wars.
+	if not world.armies.is_empty():
+		_section("Armies in the field")
+		var army_card: VBoxContainer = _card_vbox(10, 8)
+		var shown_armies: int = 0
+		for a_w: ArmyState in world.armies:
+			if shown_armies >= 8:
+				break
+			if not a_w.active:
+				continue
+			var a_id: int = a_w.id
+			var a_civ: CivilizationState = world.civ(a_w.civ_id)
+			_list_button(army_card, a_w.display_name(), "%s · %s · %d soldiers · morale %d%%" % [a_civ.name if a_civ != null else "Unknown", a_w.status_label(), int(round(a_w.strength)), int(round(a_w.morale * 100.0))], func() -> void: app.set_selection({"type": "army", "id": a_id}), "Inspect")
+			shown_armies += 1
+		if shown_armies == 0:
+			army_card.add_child(UIKit.dim_label("No field armies are mustered."))
+	if not world.battles.is_empty():
+		_section("Battles")
+		var battle_card: VBoxContainer = _card_vbox(10, 8)
+		for i_b: int in range(world.battles.size() - 1, maxi(-1, world.battles.size() - 7), -1):
+			var b_w: BattleState = world.battles[i_b]
+			var b_id: int = b_w.id
+			var w_c: CivilizationState = world.civ(b_w.winner_civ) if b_w.winner_civ >= 0 else null
+			var b_sub: String = ("Active · round %d" % maxi(1, b_w.rounds)) if b_w.is_active() else ("%s won · %d losses" % [w_c.name if w_c != null else "Ended", b_w.losses_att + b_w.losses_def])
+			_list_button(battle_card, b_w.title(world), "%s · Year %d" % [b_sub, b_w.start_year], func() -> void: app.set_selection({"type": "battle", "id": b_id}), "Inspect")
+	if not world.revolts.is_empty():
+		_section("Civil wars and revolts")
+		var revolt_card: VBoxContainer = _card_vbox(10, 8)
+		for i_r: int in range(world.revolts.size() - 1, maxi(-1, world.revolts.size() - 7), -1):
+			var rv_w: RevoltState = world.revolts[i_r]
+			var r_id: int = rv_w.id
+			var r_rebel: CivilizationState = world.civ(rv_w.rebel_civ)
+			var r_parent: CivilizationState = world.civ(rv_w.parent_civ)
+			_list_button(revolt_card, "%s vs %s" % [r_rebel.name if r_rebel != null else "Rebels", r_parent.name if r_parent != null else "Parent"], "%s · %s · began Year %d" % [rv_w.cause_text(), rv_w.outcome_label(), rv_w.start_year], func() -> void: app.set_selection({"type": "revolt", "id": r_id}), "Inspect")
 	# Charts.
 	_section("Long trends")
 	var p1: Array = _hist_points(world.world_history, "population")
@@ -646,10 +701,17 @@ func _build_civ(world: WorldState, cid: int) -> void:
 		_set_header("Realm", "Realm vanished", "")
 		return
 	var can_manage: bool = app.is_manage() and app.player_civ() != null and app.player_civ().id == civ.id
+	var active_rebel: bool = CivilWarSim.is_active_rebel(world, civ)
 	var sub: String = "%s · %s · founded Year %d" % [GameData.government_name(civ.government), civ.culture_name, civ.founded_year]
+	if active_rebel:
+		var pciv: CivilizationState = world.civ(civ.parent_civ_id)
+		sub = "Rebel faction against %s · %s · founded Year %d" % [pciv.name if pciv != null else "its parent realm", GameData.government_name(civ.government), civ.founded_year]
+	elif civ.is_rebel and civ.parent_civ_id >= 0:
+		var pciv2: CivilizationState = world.civ(civ.parent_civ_id)
+		sub = "Independent former breakaway from %s · %s · founded Year %d" % [pciv2.name if pciv2 != null else "its parent realm", GameData.government_name(civ.government), civ.founded_year]
 	if can_manage:
 		sub += " · your realm"
-	_set_header("Realm" + (" · Your realm" if can_manage else ""), civ.name, sub)
+	_set_header("Realm" + (" · Rebel faction" if active_rebel else (" · Your realm" if can_manage else "")), civ.name, sub)
 	var pop: float = _civ_pop(world, civ)
 	# Vital statistics.
 	var card: VBoxContainer = _card_vbox()
@@ -665,6 +727,16 @@ func _build_civ(world: WorldState, cid: int) -> void:
 	_kv(card, "Army", "%s soldiers · prestige %d" % [UIKit.fmt_int(civ.military), int(round(civ.prestige))])
 	_kv(card, "Administration", "%d districts capacity · load %d%%" % [int(round(civ.admin_capacity)), int(round(PoliticsSim.admin_load(world, civ) / maxf(civ.admin_capacity, 0.1) * 100.0))], UITheme.bad() if PoliticsSim.overstretch(world, civ) > 0.1 else UITheme.text())
 	_kv(card, "Unrest", "%d%%" % int(round(civ.unrest * 100.0)), UITheme.value_color(1.0 - civ.unrest))
+	if civ.is_rebel:
+		var rv_here: RevoltState = world.revolt(civ.last_revolt_id)
+		if rv_here != null:
+			var rvhid: int = rv_here.id
+			_list_button(card, "Civil war: %s" % rv_here.cause_text(), "%s · began Year %d · rebel capital %s" % [rv_here.outcome_label(), rv_here.start_year, world.settlement(rv_here.capital_settlement_id).name if world.settlement(rv_here.capital_settlement_id) != null else "?"], func() -> void: app.set_selection({"type": "revolt", "id": rvhid}), "Revolt")
+	if civ.autonomy_level > 0.0:
+		_kv(card, "Provincial autonomy", "%d%% · %d district(s)" % [int(round(civ.autonomy_level * 100.0)), civ.autonomy_regions.size()], UITheme.teal())
+	var revolt_risk_now: float = CivilWarSim.revolt_risk(world, civ) if not civ.is_rebel else 0.0
+	if not civ.is_rebel:
+		_kv(card, "Revolt risk", "%d%%" % int(round(revolt_risk_now * 100.0)), UITheme.bad() if revolt_risk_now >= 0.5 else (UITheme.warn() if revolt_risk_now >= 0.3 else UITheme.good()))
 	# Ruler.
 	if civ.ruler != null:
 		var rid: int = civ.ruler.id
@@ -683,6 +755,18 @@ func _build_civ(world: WorldState, cid: int) -> void:
 		var start_i: int = maxi(0, civ.decision_log.size() - 5)
 		for i: int in range(civ.decision_log.size() - 1, start_i - 1, -1):
 			dcard.add_child(UIKit.label("· " + civ.decision_log[i], 10, UITheme.faint(), false, true))
+	# Armies of this realm.
+	var own_armies: Array[ArmyState] = []
+	for aa: ArmyState in world.armies:
+		if aa.active and aa.civ_id == civ.id:
+			own_armies.append(aa)
+	if not own_armies.is_empty():
+		_section("Armies")
+		var acard: VBoxContainer = _card_vbox(10, 8)
+		for oa: ArmyState in own_armies:
+			var oaid: int = oa.id
+			var ocmd: NotablePerson = ArmySim.commander_of(world, oa)
+			_list_button(acard, oa.display_name(), "%s · %d soldiers · morale %d%% · led by %s" % [oa.status_label(), int(round(oa.strength)), int(round(oa.morale * 100.0)), ocmd.name if ocmd != null else "no commander"], func() -> void: app.set_selection({"type": "army", "id": oaid}), "Inspect")
 	# Settlements.
 	_section("Settlements")
 	var scard: VBoxContainer = _card_vbox(10, 8)
@@ -1340,7 +1424,13 @@ func _build_war(world: WorldState, wid: int) -> void:
 		return
 	var att: CivilizationState = world.civ(war.attacker)
 	var def: CivilizationState = world.civ(war.defender)
-	_set_header("War · " + ("Active" if war.active else "Ended"), war.display_name(world), "Began Year %d · %d battles · %s" % [war.start_year, war.battles, ("ongoing" if war.active else "peace agreed")])
+	_set_header(("Civil war · " if war.is_civil_war else "War · ") + ("Active" if war.active else "Ended"), war.display_name(world), "Began Year %d · %d battles · %s" % [war.start_year, war.battles, ("ongoing" if war.active else ("resolved" if war.is_civil_war else "peace agreed"))])
+	if war.is_civil_war:
+		var rv_w: RevoltState = world.revolt(war.revolt_id)
+		if rv_w != null:
+			var rvwid: int = rv_w.id
+			var rcard_w: VBoxContainer = _card_vbox(12, 8)
+			_list_button(rcard_w, "Revolt: " + rv_w.cause_text(), "%s · began Year %d" % [rv_w.outcome_label(), rv_w.start_year], func() -> void: app.set_selection({"type": "revolt", "id": rvwid}), "Inspect revolt")
 	# War score.
 	var wcard: VBoxContainer = _card_vbox(12, 10)
 	var names_h: HBoxContainer = UIKit.hbox(6)
@@ -1378,6 +1468,33 @@ func _build_war(world: WorldState, wid: int) -> void:
 			var ac: VBoxContainer = _card_vbox(12, 10)
 			ac.add_child(UIKit.wrapped("Your envoys can ask for peace. The other side accepts if it is losing badly, exhausted, or weary after years of war — or if the war is truly deadlocked.", 11, UITheme.dim()))
 			_action_button(ac, "Sue for Peace", func() -> void: _do_sue_peace(wid, other_id), "primary")
+	# On-map armies and battles of this war.
+	_section("Armies in this war")
+	var w_army_card: VBoxContainer = _card_vbox(10, 8)
+	var w_army_count: int = 0
+	for wa: ArmyState in world.armies:
+		if not wa.active or (wa.civ_id != war.attacker and wa.civ_id != war.defender):
+			continue
+		var waid: int = wa.id
+		var wac: CivilizationState = world.civ(wa.civ_id)
+		_list_button(w_army_card, wa.display_name(), "%s · %s · %d soldiers · %s" % [wac.name if wac != null else "?", wa.status_label(), int(round(wa.strength)), "besieging " + (world.settlement(wa.besieging_settlement_id).name if world.settlement(wa.besieging_settlement_id) != null else "a town") if wa.besieging_settlement_id >= 0 else "in " + (world.region(wa.region_id).biome_display() if world.region(wa.region_id) != null else "the field")], func() -> void: app.set_selection({"type": "army", "id": waid}), "Inspect")
+		w_army_count += 1
+	if w_army_count == 0:
+		w_army_card.add_child(UIKit.dim_label("No armies of either side remain in the field."))
+	_section("Battles of this war")
+	var w_battle_card: VBoxContainer = _card_vbox(10, 8)
+	var w_battle_count: int = 0
+	for wb: BattleState in world.battles:
+		if wb.war_id != war.id:
+			continue
+		var wbid: int = wb.id
+		var wb_win: CivilizationState = world.civ(wb.winner_civ) if wb.winner_civ >= 0 else null
+		_list_button(w_battle_card, wb.title(world), "%s · %s · losses %d vs %d" % ["Active clash" if wb.is_active() else ("%s won" % wb_win.name if wb_win != null else "Ended"), wb.terrain, wb.losses_att, wb.losses_def], func() -> void: app.set_selection({"type": "battle", "id": wbid}), "Inspect")
+		w_battle_count += 1
+		if w_battle_count >= 8:
+			break
+	if w_battle_count == 0:
+		w_battle_card.add_child(UIKit.dim_label("No battles have been fought on the map yet."))
 	# Causes and turning points.
 	_section("Causes of the war")
 	var ccard: VBoxContainer = _card_vbox(10, 8)
@@ -1591,3 +1708,205 @@ func _do_sue_peace(wid: int, other_id: int) -> void:
 		return
 	var res: Dictionary = ConflictSim.sue_for_peace(app.world, me.id, other_id, true)
 	_after_action(bool(res.get("ok", false)), str(res.get("reason", "Peace could not be agreed.")))
+
+# ------------------------------ ARMY PANEL ---------------------------------
+func _find_revolt_by_rebel(world: WorldState, rebel_cid: int) -> RevoltState:
+	for rv: RevoltState in world.revolts:
+		if rv.rebel_civ == rebel_cid:
+			return rv
+	return null
+
+
+func _build_army(world: WorldState, aid: int) -> void:
+	var army: ArmyState = world.army(aid)
+	if army == null:
+		_set_header("Army", "Army not found", "")
+		return
+	var civ: CivilizationState = world.civ(army.civ_id)
+	var cmd: NotablePerson = ArmySim.commander_of(world, army)
+	_set_header("Army · " + army.status_label(), army.display_name(), "%s · raised Year %d" % [civ.name if civ != null else "Unknown realm", army.raised_year])
+	var sel_a: Dictionary = {"type": "army", "id": aid}
+	var fcard: VBoxContainer = _card_vbox(12, 10)
+	_action_button(fcard, "Stop following" if app.is_following(sel_a) else "Follow army with camera", func() -> void: app.toggle_follow(sel_a), "primary" if not app.is_following(sel_a) else "secondary")
+	_kv(fcard, "Status", army.status_label())
+	_kv(fcard, "Strength", "%d soldiers" % int(round(army.strength)), UITheme.accent())
+	_bar_stat(fcard, "Morale", clampf(army.morale, 0.0, 1.0), "%d%%" % int(round(army.morale * 100.0)), UITheme.info())
+	_bar_stat(fcard, "Supply", clampf(army.supply, 0.0, 1.0), "%d%%" % int(round(army.supply * 100.0)), UITheme.good())
+	_kv(fcard, "Upkeep", "%.1f gold/month" % army.upkeep_monthly(), UITheme.warn())
+	_kv(fcard, "Losses / attrition", "%d battle · %d attrition" % [army.losses_total, army.attrition_total])
+	_kv(fcard, "Battles fought", str(army.battles_fought))
+	if not army.active:
+		_section("This army is no longer in the field")
+		return
+	if civ != null:
+		var cid: int = civ.id
+		_section("Realm and commander")
+		var ccard: VBoxContainer = _card_vbox(10, 8)
+		_list_button(ccard, civ.name + (" (rebel faction)" if CivilWarSim.is_active_rebel(world, civ) else ""), "%s · %d districts · %d people" % [GameData.government_name(civ.government), world.region_count(civ.id), int(round(ConflictSim.total_pop(world, civ)))], func() -> void: app.set_selection({"type": "civ", "id": cid}), "Realm")
+		if cmd != null:
+			var cmid: int = cmd.id
+			var cmcid: int = civ.id
+			_list_button(ccard, "%s — Commander" % cmd.name, "Age %d · martial %d%% · ambition %s · %s" % [cmd.age, int(round(cmd.skill("martial") * 100.0)), cmd.aspiration if cmd.aspiration != "" else "unknown", cmd.trait_names()], func() -> void: app.set_selection({"type": "notable", "civ_id": cmcid, "id": cmid}), "View")
+		if civ.is_rebel:
+			var rv_reb: RevoltState = _find_revolt_by_rebel(world, civ.id)
+			if rv_reb != null:
+				var rv_reb_id: int = rv_reb.id
+				_list_button(ccard, "Civil war: " + rv_reb.cause_text(), "%s · begun Year %d" % [rv_reb.outcome_label(), rv_reb.start_year], func() -> void: app.set_selection({"type": "revolt", "id": rv_reb_id}), "Revolt")
+	_section("Position and orders")
+	var pcard: VBoxContainer = _card_vbox(12, 10)
+	var reg: RegionState = world.region(army.region_id)
+	_kv(pcard, "Location", "%s (%s)" % [reg.biome_display() if reg != null else "Unknown", world.civ(reg.owner).name if reg != null and reg.owner >= 0 and world.civ(reg.owner) != null else "unclaimed"])
+	_kv(pcard, "Home district", world.region(army.home_region_id).biome_display() if world.region(army.home_region_id) != null else "unknown")
+	var dist_home: int = world.land_distance(army.region_id, army.home_region_id, 60) if army.home_region_id >= 0 else -1
+	_kv(pcard, "Distance from home", "%d district(s)" % maxi(0, dist_home))
+	if army.target_region_id >= 0:
+		var trg: RegionState = world.region(army.target_region_id)
+		_kv(pcard, "Objective", GameDev_place(world, trg, army.target_settlement_id))
+	if army.besieging_settlement_id >= 0:
+		var bset: SettlementState = world.settlement(army.besieging_settlement_id)
+		_kv(pcard, "Besieging", bset.name if bset != null else "settlement")
+		_bar_stat(pcard, "Siege progress", clampf(army.siege_progress / 100.0, 0.0, 1.0), "%d%%" % int(round(army.siege_progress)), UITheme.warn())
+	if army.battle_id >= 0:
+		var ab: BattleState = world.battle(army.battle_id)
+		if ab != null:
+			var abid: int = ab.id
+			_list_button(pcard, ab.title(world), "Battle in progress", func() -> void: app.set_selection({"type": "battle", "id": abid}), "View battle")
+	if not (army.status == "march" and army.path.size() > 1) and army.target_region_id < 0 and app.is_god():
+		pcard.add_child(UIKit.dim_label("Select a district on the map and use God Mode → Armies and civil wars to march this army there."))
+
+
+func GameDev_place(world: WorldState, trg: RegionState, target_sid: int = -1) -> String:
+	if target_sid >= 0:
+		var ts: SettlementState = world.settlement(target_sid)
+		if ts != null:
+			return ts.name
+	if trg == null:
+		return "Unknown"
+	if trg.settlement_id >= 0:
+		var s: SettlementState = world.settlement(trg.settlement_id)
+		if s != null:
+			return s.name
+	return "%s District %d,%d" % [trg.biome_display(), trg.x + 1, trg.y + 1]
+
+
+# ------------------------------ BATTLE PANEL -------------------------------
+func _build_battle(world: WorldState, bid: int) -> void:
+	var b: BattleState = world.battle(bid)
+	if b == null:
+		_set_header("Battle", "Battle not found", "")
+		return
+	var att_c: CivilizationState = world.civ(b.attacker_civ)
+	var def_c: CivilizationState = world.civ(b.defender_civ)
+	_set_header("Battle · " + ("Active" if b.is_active() else "Ended"), b.title(world), "Year %d · %s · %d round(s)" % [b.start_year, b.terrain, b.rounds])
+	var sel_b: Dictionary = {"type": "battle", "id": bid}
+	var fcard: VBoxContainer = _card_vbox(12, 10)
+	_action_button(fcard, "Stop following" if app.is_following(sel_b) else "Follow battle with camera", func() -> void: app.toggle_follow(sel_b), "primary" if not app.is_following(sel_b) else "secondary")
+	_kv(fcard, "Status", "Active clash" if b.is_active() else ("%s won" % (world.civ(b.winner_civ).name if b.winner_civ >= 0 and world.civ(b.winner_civ) != null else "Ended")))
+	_kv(fcard, "Terrain / fortifications", "%s · fort bonus %d%%" % [b.terrain, int(round(b.fort_bonus * 100.0))])
+	_kv(fcard, "Attacker losses", "%d of %d engaged" % [b.losses_att, int(round(b.attacker_start))], UITheme.warn())
+	_kv(fcard, "Defender losses", "%d of %d engaged" % [b.losses_def, int(round(b.defender_start))], UITheme.warn())
+	if b.is_civil_war:
+		_kv(fcard, "Conflict", "Civil war")
+	_section("Combatants")
+	var ccard: VBoxContainer = _card_vbox(10, 8)
+	if att_c != null:
+		var att_cid: int = att_c.id
+		_list_button(ccard, "Attacker: " + att_c.name, "%s · %d soldiers at start" % [GameData.government_name(att_c.government), int(round(b.attacker_start))], func() -> void: app.set_selection({"type": "civ", "id": att_cid}), "Realm")
+	var att_a: ArmyState = world.army(b.attacker_army)
+	if att_a != null:
+		var att_aid: int = att_a.id
+		_list_button(ccard, "Army: " + att_a.display_name(), "%s · %d soldiers now" % [att_a.status_label(), int(round(att_a.strength))], func() -> void: app.set_selection({"type": "army", "id": att_aid}), "Inspect")
+	if def_c != null:
+		var def_cid: int = def_c.id
+		_list_button(ccard, "Defender: " + def_c.name, "%s · %d soldiers at start" % [GameData.government_name(def_c.government), int(round(b.defender_start))], func() -> void: app.set_selection({"type": "civ", "id": def_cid}), "Realm")
+	var def_a: ArmyState = world.army(b.defender_army)
+	if def_a != null:
+		var def_aid: int = def_a.id
+		_list_button(ccard, "Army: " + def_a.display_name(), "%s · %d soldiers now" % [def_a.status_label(), int(round(def_a.strength))], func() -> void: app.set_selection({"type": "army", "id": def_aid}), "Inspect")
+	_section("Battlefield")
+	var lcard: VBoxContainer = _card_vbox(10, 8)
+	var rr: RegionState = world.region(b.region_id)
+	if rr != null:
+		var rrid: int = rr.id
+		_list_button(lcard, "District", "%s · %s" % [rr.biome_display(), "occupied" if rr.occupied_from >= 0 else "in local hands"], func() -> void: app.set_selection({"type": "region", "id": rrid}), "View")
+	_kv(lcard, "War", "Civil war" if b.is_civil_war else "Interstate war")
+	if b.summary != "":
+		lcard.add_child(UIKit.wrapped(b.summary, 11, UITheme.dim()))
+	if b.end_event_id > 0:
+		var eid_b: int = b.end_event_id
+		_action_button(lcard, "Read battle chronicle", func() -> void: app.open_chronicle(eid_b), "ghost")
+
+
+# ------------------------------ REVOLT PANEL -------------------------------
+func _build_revolt(world: WorldState, rvid: int) -> void:
+	var rv: RevoltState = world.revolt(rvid)
+	if rv == null:
+		_set_header("Civil war", "Revolt not found", "")
+		return
+	var parent: CivilizationState = world.civ(rv.parent_civ)
+	var rebel: CivilizationState = world.civ(rv.rebel_civ)
+	_set_header("Civil war · " + rv.outcome_label(), "%s vs %s" % [rebel.name if rebel != null else "Rebels", parent.name if parent != null else "Parent"], "%s · began Year %d" % [rv.cause_text(), rv.start_year])
+	var sel_r: Dictionary = {"type": "revolt", "id": rvid}
+	var fcard: VBoxContainer = _card_vbox(12, 10)
+	_action_button(fcard, "Stop following" if app.is_following(sel_r) else "Follow revolt with camera", func() -> void: app.toggle_follow(sel_r), "primary" if not app.is_following(sel_r) else "secondary")
+	_kv(fcard, "Cause", rv.cause_text())
+	_kv(fcard, "Trigger", "Divine command" if rv.trigger == "god" else ("Crisis in the old order" if rv.trigger == "crisis" else "Society, class and faith pressures"))
+	_kv(fcard, "Status", rv.outcome_label())
+	_kv(fcard, "Risk at outbreak", "%d%%" % int(round(rv.risk_at_start * 100.0)), UITheme.bad() if rv.risk_at_start >= 0.5 else UITheme.warn())
+	_kv(fcard, "Districts held", str(world.region_count(rv.rebel_civ) if rebel != null and rebel.alive else rv.region_ids.size()))
+	if rv.outcome_text != "":
+		fcard.add_child(UIKit.wrapped(rv.outcome_text, 12, UITheme.text()))
+	_section("Sides")
+	var scard: VBoxContainer = _card_vbox(10, 8)
+	if parent != null:
+		var pid: int = parent.id
+		_list_button(scard, "Parent realm: " + parent.name, "%s · %d districts · stability %d%%" % [GameData.government_name(parent.government), world.region_count(parent.id), int(round(parent.stability * 100.0))], func() -> void: app.set_selection({"type": "civ", "id": pid}), "Realm")
+	if rebel != null:
+		var ridc: int = rebel.id
+		_list_button(scard, "Rebel faction: " + rebel.name, "%s · %d districts · %d people" % [GameData.government_name(rebel.government), world.region_count(rebel.id), int(round(ConflictSim.total_pop(world, rebel)))], func() -> void: app.set_selection({"type": "civ", "id": ridc}), "Realm")
+		if rebel.ruler != null:
+			var lid: int = rebel.ruler.id
+			var lcid: int = rebel.id
+			_list_button(scard, "Leaders: %s" % rebel.ruler.name, "Age %d · %s" % [rebel.ruler.age, rebel.ruler.trait_names()], func() -> void: app.set_selection({"type": "notable", "civ_id": lcid, "id": lid}), "View")
+	var rwar: WarState = world.war(rv.war_id)
+	if rwar != null:
+		var rwid: int = rwar.id
+		_list_button(scard, "Civil war: " + rwar.display_name(world), "War score %s · %d battles · %s" % [UIKit.signed_int(rwar.warscore), rwar.battles, "active" if rwar.active else "ended"], func() -> void: app.set_selection({"type": "war", "id": rwid}), "War")
+	var rseed: SettlementState = world.settlement(rv.seed_settlement_id)
+	if rseed != null:
+		var rsid: int = rseed.id
+		_list_button(scard, "Rebel capital: " + rseed.name, "%s · %s people" % [rseed.tier, UIKit.fmt_int(rseed.population)], func() -> void: app.set_selection({"type": "settlement", "id": rsid}), "View")
+	_section("Rebel armies and battles")
+	var mcard: VBoxContainer = _card_vbox(10, 8)
+	var m_count: int = 0
+	for ra: ArmyState in world.armies:
+		if not ra.active or (ra.civ_id != rv.rebel_civ and ra.civ_id != rv.parent_civ):
+			continue
+		if rebel != null and rebel.alive and ra.civ_id != rv.rebel_civ and ra.civ_id != rv.parent_civ:
+			continue
+		var raid: int = ra.id
+		var rac: CivilizationState = world.civ(ra.civ_id)
+		_list_button(mcard, ra.display_name(), "%s · %s · %d soldiers" % [rac.name if rac != null else "?", ra.status_label(), int(round(ra.strength))], func() -> void: app.set_selection({"type": "army", "id": raid}), "Inspect")
+		m_count += 1
+		if m_count >= 8:
+			break
+	for rb: BattleState in world.battles:
+		if rb.war_id != rv.war_id:
+			continue
+		var rbid: int = rb.id
+		var rb_win: CivilizationState = world.civ(rb.winner_civ) if rb.winner_civ >= 0 else null
+		_list_button(mcard, rb.title(world), "%s · %s" % ["Active clash" if rb.is_active() else ("%s won" % rb_win.name if rb_win != null else "Ended"), rb.terrain], func() -> void: app.set_selection({"type": "battle", "id": rbid}), "Inspect")
+		m_count += 1
+	if m_count == 0:
+		mcard.add_child(UIKit.dim_label("No armies or battles remain from this conflict."))
+	if parent != null and parent.alive and rv.status == "active":
+		_section("Why rebellion grew")
+		var wcard: VBoxContainer = _card_vbox(10, 8)
+		var info: Dictionary = CivilWarSim.revolt_risk_breakdown(world, parent)
+		wcard.add_child(UIKit.wrapped("Current revolt risk: %d%%." % int(round(float(info.get("risk", 0.0)) * 100.0)), 12, UITheme.warn()))
+		for rsn: Variant in info.get("reasons", []):
+			wcard.add_child(UIKit.wrapped("• " + str(rsn), 11, UITheme.dim()))
+	if rv.end_event_id > 0:
+		var reid: int = rv.end_event_id
+		var ecard: VBoxContainer = _card_vbox(10, 8)
+		_action_button(ecard, "Read civil war outcome", func() -> void: app.open_chronicle(reid), "ghost")

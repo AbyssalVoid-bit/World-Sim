@@ -35,6 +35,8 @@ var temp_current: float = 12.0
 var rain_current: float = 0.0
 var owner_history: Array[Dictionary] = []
 var was_settled: bool = false
+var occupied_from: int = -1
+var occupied_year: int = -1
 
 
 func is_water() -> bool:
@@ -83,7 +85,8 @@ func to_dict() -> Dictionary:
 		"anomaly_severity": anomaly_severity, "anomaly_event": anomaly_event,
 		"disaster_cooldown": disaster_cooldown, "temp_current": temp_current,
 		"rain_current": rain_current, "owner_history": owner_history.duplicate(true),
-		"was_settled": was_settled
+		"was_settled": was_settled, "occupied_from": occupied_from,
+		"occupied_year": occupied_year
 	}
 
 
@@ -130,4 +133,6 @@ static func from_dict(d: Dictionary) -> RegionState:
 		if typeof(h) == TYPE_DICTIONARY:
 			r.owner_history.append({"year": int(h.get("year", 0)), "civ": int(h.get("civ", -1))})
 	r.was_settled = bool(d.get("was_settled", false))
+	r.occupied_from = int(d.get("occupied_from", -1))
+	r.occupied_year = int(d.get("occupied_year", -1))
 	return r

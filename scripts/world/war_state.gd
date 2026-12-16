@@ -22,6 +22,8 @@ var def_seized: int = 0
 var turning_points: Array[String] = []
 var start_event_id: int = 0
 var end_event_id: int = 0
+var is_civil_war: bool = false
+var revolt_id: int = -1
 
 
 func display_name(world: WorldState) -> String:
@@ -50,7 +52,8 @@ func to_dict() -> Dictionary:
 		"cause": cause.duplicate(), "cause_ids": cause_ids.duplicate(),
 		"att_seized": att_seized, "def_seized": def_seized,
 		"turning_points": turning_points.duplicate(), "start_event_id": start_event_id,
-		"end_event_id": end_event_id
+		"end_event_id": end_event_id, "is_civil_war": is_civil_war,
+		"revolt_id": revolt_id
 	}
 
 
@@ -82,4 +85,6 @@ static func from_dict(d: Dictionary) -> WarState:
 		w.turning_points.append(str(c))
 	w.start_event_id = int(d.get("start_event_id", 0))
 	w.end_event_id = int(d.get("end_event_id", 0))
+	w.is_civil_war = bool(d.get("is_civil_war", false))
+	w.revolt_id = int(d.get("revolt_id", -1))
 	return w

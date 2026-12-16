@@ -5,7 +5,7 @@ config_version=5
 
 config/name="WORLDSEED"
 config/description="A living-world civilization simulation. Watch societies rise, trade, struggle, and write their own history."
-config/version="0.10.0"
+config/version="0.11.0"
 run/main_scene="res://scenes/main/Main.tscn"
 config/features=PackedStringArray("4.8", "GL Compatibility")
 boot_splash/show_image=false

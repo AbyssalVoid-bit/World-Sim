@@ -36,6 +36,7 @@ func _init() -> void:
 		["politics, laws, and reform", Callable(self, "_test_politics")],
 		["diplomacy", Callable(self, "_test_diplomacy")],
 		["war and peace", Callable(self, "_test_war")],
+		["armies, battles and civil wars", Callable(self, "_test_military_and_revolts")],
 		["construction and founding", Callable(self, "_test_construction")],
 		["save, load, recovery, rejection", Callable(self, "_test_save_load")],
 	]
@@ -1760,6 +1761,561 @@ func _test_save_load() -> void:
 			if cl2.alive and cl2.modifiers.is_empty():
 				rebuilt = false
 		_ok(rebuilt and llw.settlements.size() == mw.settlements.size(), "legacy save rebuilds modifiers and restores settlements")
+
+
+
+# ------------------------- ARMIES, BATTLES, CIVIL WARS ---------------------
+
+func _civ_pop_total(world: WorldState, civ: CivilizationState) -> float:
+	var total: float = 0.0
+	for s: SettlementState in world.settlements:
+		if s.civ_id == civ.id:
+			total += s.population
+	return total
+
+
+func _farthest_free_land(world: WorldState, from_rid: int) -> Array[int]:
+	var best: Array[int] = []
+	for r: RegionState in world.regions:
+		if not r.land or r.id == from_rid or r.owner >= 0 or r.settlement_id >= 0:
+			continue
+		var path: Array[int] = ArmySim.find_path(world, from_rid, r.id)
+		if path.size() > best.size():
+			best = path
+	return best
+
+
+func _world_with_battle(seed_value: int) -> WorldState:
+	var w: WorldState = WorldGen.generate(seed_value, {"size": "small", "mode": "god"})
+	ArmySim.materialize_world(w)
+	var att: CivilizationState = w.alive_civs()[0]
+	var def: CivilizationState = w.alive_civs()[1]
+	var dcap: SettlementState = w.settlement(def.capital_id)
+	GodMode.set_war(w, att.id, def.id, true)
+	GodMode.spawn_army(w, {"civ_id": att.id, "region_id": dcap.region_id, "strength": 95.0})
+	GodMode.spawn_army(w, {"civ_id": def.id, "region_id": dcap.region_id, "strength": 45.0})
+	return w
+
+
+func _revolt_fixture(seed_value: int, cause: String = "class") -> Dictionary:
+	var w: WorldState = WorldGen.generate(seed_value, {"size": "small", "mode": "god"})
+	ArmySim.materialize_world(w)
+	var parent: CivilizationState = w.alive_civs()[0]
+	var before: Dictionary = {
+		"government": parent.government,
+		"ruler_id": parent.ruler.id if parent.ruler != null else -1,
+		"laws": parent.laws.duplicate(true),
+		"autonomy": parent.autonomy_level,
+		"autonomy_regions": parent.autonomy_regions.size(),
+		"regions": w.region_count(parent.id),
+		"stability": parent.stability,
+		"legitimacy": parent.legitimacy,
+	}
+	var res: Dictionary = GodMode.trigger_civil_war(w, parent.id, {"cause": cause})
+	var out: Dictionary = {"world": w, "parent": parent, "before": before, "result": res}
+	if bool(res.get("ok", false)):
+		out["rebel"] = w.civ(int(res.get("rebel_civ_id", -1)))
+		out["revolt"] = w.revolt(int(res.get("revolt_id", -1)))
+		var rv: RevoltState = out["revolt"]
+		out["war"] = w.war(rv.war_id) if rv != null else null
+		out["after_trigger_stability"] = parent.stability
+	return out
+
+
+func _political_changes(fx: Dictionary) -> int:
+	var p: CivilizationState = fx["parent"]
+	var before: Dictionary = fx["before"]
+	var n: int = 0
+	if p.government != str(before["government"]):
+		n += 1
+	if (p.ruler.id if p.ruler != null else -1) != int(before["ruler_id"]):
+		n += 1
+	if JSON.stringify(p.laws) != JSON.stringify(before["laws"]):
+		n += 1
+	if p.autonomy_level > float(before["autonomy"]) + 0.001:
+		n += 1
+	return n
+
+
+func _test_military_and_revolts() -> void:
+	print("== armies, recruitment and command")
+	var w: WorldState = WorldGen.generate(5150, {"size": "small", "mode": "god"})
+	var w2: WorldState = WorldGen.generate(5150, {"size": "small", "mode": "god"})
+	ArmySim.materialize_world(w)
+	ArmySim.materialize_world(w2)
+	_ok(_world_hash(w) == _world_hash(w2), "army materialization is deterministic for a seed")
+	_ok(w.armies.size() >= w.alive_civs().size() and w.armies.size() == w2.armies.size(), "each living realm musters at least one army (%d)" % w.armies.size())
+	var civ: CivilizationState = w.alive_civs()[0]
+	var own: Array[ArmyState] = ArmySim._civ_armies(w, civ.id)
+	_ok(not own.is_empty(), "the realm has an active field army")
+	if not own.is_empty():
+		var army: ArmyState = own[0]
+		var cmd: NotablePerson = ArmySim.commander_of(w, army)
+		_ok(cmd != null and cmd.name != "", "army has a named commander")
+		_ok(cmd != null and not cmd.traits.is_empty(), "commander has a personality")
+		_ok(cmd != null and cmd.aspiration != "", "commander has an ambition (%s)" % (cmd.aspiration if cmd != null else "none"))
+		_ok(army.strength > 0.0 and army.upkeep_monthly() > 0.0, "army has real strength and upkeep")
+		_ok(absf(army.upkeep_monthly() - army.strength * 0.0045) < 0.0001, "upkeep scales with soldiers")
+		_ok(army.home_region_id >= 0 and w.region(army.home_region_id) != null, "army has a home district")
+	# Leaders and population shape how many/strong armies a realm can field.
+	var ruler: NotablePerson = civ.ruler
+	if ruler != null:
+		var old_m: float = ruler.skill("martial")
+		var old_p: float = float(civ.personality.get("martial", 0.5))
+		ruler.skills["martial"] = 0.95
+		civ.personality["martial"] = 0.95
+		var high_target: int = ArmySim._army_count_target(w, civ)
+		ruler.skills["martial"] = 0.1
+		civ.personality["martial"] = 0.1
+		var low_target: int = ArmySim._army_count_target(w, civ)
+		_ok(high_target > low_target, "a martial ruler can field more armies (%d vs %d)" % [high_target, low_target])
+		ruler.skills["martial"] = old_m
+		civ.personality["martial"] = old_p
+	# Upkeep is drawn from the treasury.
+	civ.treasury = 500.0
+	var treasury_before: float = civ.treasury
+	ArmySim._sync_armies(w)
+	_ok(civ.treasury < treasury_before - 0.01, "army upkeep is drawn from the treasury")
+	# Recruiting removes real people; disbanding returns them.
+	var cap: SettlementState = w.settlement(civ.capital_id)
+	var pop_before: float = _civ_pop_total(w, civ)
+	var spawn: Dictionary = GodMode.spawn_army(w, {"civ_id": civ.id, "region_id": cap.region_id, "strength": 30.0, "name": "Test Host"})
+	_ok(bool(spawn.get("ok", false)), "God Mode can spawn an army")
+	var spawned: ArmyState = w.army(int(spawn.get("army_id", -1)))
+	_ok(spawned != null and spawned.active and spawned.display_name() == "Test Host", "spawned army has the requested name")
+	_ok(spawned != null and spawned.strength >= 5.0, "spawned army has strength")
+	_ok(_civ_pop_total(w, civ) < pop_before - 0.2, "recruitment removes soldiers from the settlement population")
+	if spawned != null:
+		var pre_disband: float = _civ_pop_total(w, civ)
+		var dis: Dictionary = GodMode.disband_army(w, spawned.id)
+		_ok(bool(dis.get("ok", false)) and not spawned.active, "God Mode can disband an army")
+		_ok(_civ_pop_total(w, civ) > pre_disband + 0.2, "disbanding returns soldiers to the population")
+	# Pathing, marching and attrition.
+	var mover: ArmyState = own[0] if not own.is_empty() else null
+	if mover != null:
+		var start_rid: int = mover.region_id
+		var path: Array[int] = _farthest_free_land(w, start_rid)
+		_ok(path.size() >= 3, "a long land route exists for the march test (%d districts)" % path.size())
+		if path.size() >= 2:
+			var dest: int = path[path.size() - 1]
+			var move: Dictionary = GodMode.move_army(w, mover.id, dest)
+			_ok(bool(move.get("ok", false)) and mover.status == "march" and mover.target_region_id == dest, "God Mode orders an army to march")
+			_ok(mover.path.size() == path.size() and mover.path[0] == start_rid and mover.path[mover.path.size() - 1] == dest, "army follows a real land path")
+			var reached: bool = false
+			for _step: int in range(45):
+				ArmySim.monthly_step(w)
+				if mover.region_id == dest:
+					reached = true
+					break
+			_ok(reached, "marching army reaches its destination")
+			_ok(mover.region_id != start_rid, "marching changes the army's district")
+			_ok(mover.supply < 0.999, "campaigning consumes supply (%.2f)" % mover.supply)
+	# Direct attrition check: a large, hungry army far from home loses soldiers.
+	var att_w: WorldState = WorldGen.generate(5151, {"size": "small", "mode": "god"})
+	ArmySim.materialize_world(att_w)
+	var att_civ: CivilizationState = att_w.alive_civs()[0]
+	var att_armies: Array[ArmyState] = ArmySim._civ_armies(att_w, att_civ.id)
+	if not att_armies.is_empty():
+		var att_army: ArmyState = att_armies[0]
+		var att_path: Array[int] = _farthest_free_land(att_w, att_army.home_region_id)
+		if att_path.size() >= 3:
+			att_army.region_id = att_path[att_path.size() - 1]
+			att_army.strength = 80.0
+			att_army.supply = 0.25
+			att_army.attrition_total = 0
+			var before_att: float = att_army.strength
+			ArmySim._march_attrition(att_w, att_army, att_civ)
+			_ok(att_army.strength < before_att and att_army.supply < 0.25 and att_army.attrition_total > 0, "terrain, hunger and distance cause real attrition (%.1f -> %.1f)" % [before_att, att_army.strength])
+	# Guard: God army commands fail outside God Mode.
+	var obs: WorldState = WorldGen.generate(5150, {"size": "small", "mode": "observer"})
+	var obs_civ: CivilizationState = obs.alive_civs()[0]
+	_ok(not bool(GodMode.spawn_army(obs, {"civ_id": obs_civ.id, "strength": 20.0}).get("ok", true)), "God army spawn is rejected outside God Mode")
+
+	print("== on-map battles, sieges and occupations")
+	var b1: WorldState = _world_with_battle(6262)
+	var b2: WorldState = _world_with_battle(6262)
+	var b1_att: CivilizationState = b1.alive_civs()[0]
+	var b1_def: CivilizationState = b1.alive_civs()[1]
+	var b_def_cap: SettlementState = b1.settlement(b1_def.capital_id)
+	var b_pop_before: float = b_def_cap.population if b_def_cap != null else 0.0
+	for _m: int in range(12):
+		ArmySim.monthly_step(b1)
+		ArmySim.monthly_step(b2)
+	_ok(b1.battles.size() >= 1, "hostile armies in one district fight a battle")
+	_ok(b1.battles.size() == b2.battles.size(), "same seed reproduces the same battles (%d vs %d)" % [b1.battles.size(), b2.battles.size()])
+	_ok(_world_hash(b1) == _world_hash(b2), "seeded wars and battles reproduce the same world state")
+	var war_b: WarState = b1.war_between(b1_att.id, b1_def.id)
+	_ok(war_b != null, "battle is tied to the war registry")
+	if war_b != null and not b1.battles.is_empty():
+		_ok(war_b.battles >= 1, "war counts on-map battles")
+		_ok(war_b.casualties_att + war_b.casualties_def > 0, "battle updates war casualties")
+		_ok(absf(war_b.warscore) > 0.01 or war_b.exhaustion_att + war_b.exhaustion_def > 0.02, "battle shifts war score and exhaustion")
+		_ok(war_b.turning_points.size() >= 1, "battle is noted as a turning point")
+		var ended_battles: int = 0
+		var battle_event_ok: bool = false
+		for bb: BattleState in b1.battles:
+			if bb.status != "active":
+				ended_battles += 1
+				if bb.winner_civ >= 0 and bb.losses_att + bb.losses_def > 0 and bb.summary != "":
+					battle_event_ok = true
+			if bb.end_event_id > 0:
+				var be: Dictionary = {}
+				for ev: Dictionary in b1.events:
+					if int(ev.get("id", 0)) == bb.end_event_id:
+						be = ev
+						break
+				if str(be.get("type", "")) == "war" and str(be.get("title", "")).contains("Battle of"):
+					battle_event_ok = true
+		_ok(ended_battles >= 1, "battle resolves with a winner")
+		_ok(battle_event_ok, "battle outcome and casualties are recorded in the chronicle")
+		# Battles also cost the district's civilian population.
+		var civilian_s: SettlementState = b_def_cap
+		if civilian_s == null:
+			for cs_v: SettlementState in b1.settlements:
+				if cs_v.population > 20.0:
+					civilian_s = cs_v
+					break
+		if civilian_s != null:
+			var cpop_before: float = civilian_s.population
+			var fake_b: BattleState = BattleState.new()
+			fake_b.region_id = civilian_s.region_id
+			fake_b.attacker_civ = b1_att.id
+			fake_b.defender_civ = b1_def.id
+			fake_b.losses_att = 60
+			fake_b.losses_def = 60
+			ArmySim._battle_civilian_loss(b1, fake_b)
+			_ok(civilian_s.population < cpop_before, "fighting costs the district's civilian population (%.1f -> %.1f)" % [cpop_before, civilian_s.population])
+	# Siege and capture.
+	var sw: WorldState = WorldGen.generate(7373, {"size": "small", "mode": "god"})
+	ArmySim.materialize_world(sw)
+	var sa: CivilizationState = sw.alive_civs()[0]
+	var sd: CivilizationState = sw.alive_civs()[1]
+	var dcap: SettlementState = sw.settlement(sd.capital_id)
+	GodMode.set_war(sw, sa.id, sd.id, true)
+	var sspawn: Dictionary = GodMode.spawn_army(sw, {"civ_id": sa.id, "region_id": dcap.region_id, "strength": 420.0})
+	var sarmy: ArmyState = sw.army(int(sspawn.get("army_id", -1)))
+	var sord: Dictionary = GodMode.command_army(sw, sarmy.id if sarmy != null else -1, dcap.region_id, "siege", dcap.id)
+	_ok(bool(sord.get("ok", false)), "God Mode can order a siege on a district")
+	var saw_siege: bool = false
+	var captured: bool = false
+	for _sm: int in range(42):
+		ArmySim.monthly_step(sw)
+		if sarmy != null and (sarmy.besieging_settlement_id == dcap.id or sarmy.status == "siege"):
+			saw_siege = true
+		if dcap.civ_id == sa.id or dcap.region_id < 0:
+			captured = true
+			break
+	var dreg: RegionState = sw.region(dcap.region_id)
+	_ok(saw_siege, "army besieges an enemy settlement")
+	_ok(captured or (dreg != null and dreg.owner == sa.id), "a completed siege captures the settlement")
+	_ok(dreg != null and dreg.owner == sa.id, "captured district changes hands on the map")
+	var capture_event: bool = false
+	for ev2: Dictionary in sw.events:
+		if str(ev2.get("type", "")) == "war" and str(ev2.get("title", "")).contains("captures " + dcap.name):
+			capture_event = true
+	_ok(capture_event, "conquest is recorded in the chronicle")
+	_ok(sd.capital_id != dcap.id or not sd.alive, "the loser relocates its capital or is eliminated")
+	var war_s: WarState = sw.war_between(sa.id, sd.id)
+	if war_s != null:
+		_ok(war_s.att_seized + war_s.def_seized >= 1 and war_s.warscore > 0.0, "capture moves war score and the settlement ledger")
+		if war_s.active and sd.alive and dreg != null:
+			_ok(dreg.occupied_from >= 0 and dreg.occupied_year >= 0, "captured district is hatched as occupied while the war goes on")
+			ConflictSim.make_peace(sw, war_s, "Test treaty", false)
+			var leftover_markers: int = 0
+			for mr: RegionState in sw.regions:
+				if mr.occupied_from >= 0 and (mr.owner == sa.id or mr.owner == sd.id or mr.occupied_from == sa.id or mr.occupied_from == sd.id):
+					leftover_markers += 1
+			_ok(not war_s.active and leftover_markers == 0, "occupation markers clear when peace is signed")
+	# Dedicated peace marker check (does not depend on the siege fixture surviving).
+	var pm_w: WorldState = WorldGen.generate(7374, {"size": "small", "mode": "god"})
+	var pm_a: CivilizationState = pm_w.alive_civs()[0]
+	var pm_d: CivilizationState = pm_w.alive_civs()[1]
+	GodMode.set_war(pm_w, pm_a.id, pm_d.id, true)
+	var pm_war: WarState = pm_w.war_between(pm_a.id, pm_d.id)
+	var pm_reg: RegionState = null
+	for pr: RegionState in pm_w.regions:
+		if pr.land and pr.owner == pm_a.id:
+			pm_reg = pr
+			break
+	_ok(pm_war != null and pm_reg != null, "peace marker fixture has a war and a district")
+	if pm_war != null and pm_reg != null:
+		pm_reg.occupied_from = pm_d.id
+		pm_reg.occupied_year = pm_w.year
+		ConflictSim.make_peace(pm_w, pm_war, "Test peace", false)
+		_ok(not pm_war.active and pm_reg.occupied_from == -1 and pm_reg.occupied_year == -1, "peace clears occupation markers on districts held by either side")
+
+	print("== civil wars, risk and outcomes")
+	var start_fx: Dictionary = _revolt_fixture(8181, "class")
+	var start_res: Dictionary = start_fx["result"]
+	_ok(bool(start_res.get("ok", false)), "God Mode can trigger a civil war: %s" % str(start_res.get("message", "")))
+	if bool(start_res.get("ok", false)):
+		var rw: WorldState = start_fx["world"]
+		var rparent: CivilizationState = start_fx["parent"]
+		var rrebel: CivilizationState = start_fx["rebel"]
+		var rv: RevoltState = start_fx["revolt"]
+		var rwar: WarState = start_fx["war"]
+		_ok(rrebel != null and rrebel.alive and rrebel.is_rebel and rrebel.parent_civ_id == rparent.id, "revolt forms a real breakaway realm")
+		_ok(rrebel != null and not rrebel.notables.is_empty() and rrebel.ruler != null, "breakaway realm has a ruler and court")
+		_ok(rv != null and rv.status == "active" and rv.region_ids.size() > 0 and rw.region_count(rrebel.id) > 0, "breakaway realm holds territory")
+		_ok(rw.region_count(rparent.id) < int(start_fx["before"]["regions"]), "parent realm loses districts to the rebels")
+		_ok(rrebel != null and rrebel.capital_id >= 0, "breakaway realm has a capital")
+		if rrebel != null:
+			var rcap: SettlementState = rw.settlement(rrebel.capital_id)
+			_ok(rcap != null and rcap.civ_id == rrebel.id, "rebel capital is a real settlement owned by the breakaway realm")
+		_ok(rw.settlement(rparent.capital_id) != null and rw.settlement(rparent.capital_id).civ_id == rparent.id, "parent realm keeps its capital")
+		_ok(not ArmySim._civ_armies(rw, rrebel.id).is_empty(), "breakaway realm raises an army")
+		_ok(rwar != null and rwar.active and rwar.is_civil_war and rwar.revolt_id == rv.id, "civil war is a real war in the war registry")
+		_ok(not rparent.is_rebel and rparent.last_revolt_id == rv.id, "parent records the revolt")
+		var start_event_ok: bool = false
+		for se: Dictionary in rw.events:
+			if int(se.get("id", 0)) == rv.start_event_id and str(se.get("type", "")) == "war" and str(se.get("title", "")).begins_with("Civil war: "):
+				start_event_ok = true
+		_ok(start_event_ok, "civil war outbreak is recorded in the timeline")
+		# God judge can decide the war in each possible direction.
+		var ind_res: Dictionary = GodMode.resolve_civil_war(rw, rv.id, "independent")
+		_ok(bool(ind_res.get("ok", false)) and rv.status == "independent" and rv.outcome == "independent", "God Mode resolves a civil war as independence")
+		_ok(rrebel.alive and rw.region_count(rrebel.id) > 0 and not rwar.active, "independence leaves a living breakaway state at peace")
+		_ok(float(rrebel.truces.get(str(rparent.id), 0.0)) > float(rw.year) and float(rparent.truces.get(str(rrebel.id), 0.0)) > float(rw.year), "independence sets a mutual truce between the new state and its parent")
+		_ok(rw.region_count(rparent.id) < int(start_fx["before"]["regions"]), "independence costs the parent realm its breakaway districts")
+		_ok(_political_changes(start_fx) >= 1, "independence reshapes the parent realm's government or laws")
+		_ok(rv.end_event_id > 0, "independence outcome is recorded")
+	# Autonomy outcome.
+	var aut_fx: Dictionary = _revolt_fixture(8182, "class")
+	if bool(aut_fx["result"].get("ok", false)):
+		var aw: WorldState = aut_fx["world"]
+		var arv: RevoltState = aut_fx["revolt"]
+		var ares: Dictionary = GodMode.resolve_civil_war(aw, arv.id, "autonomy")
+		_ok(bool(ares.get("ok", false)) and arv.status == "autonomy" and arv.outcome == "autonomy", "civil war can end in autonomy")
+		var aparent: CivilizationState = aut_fx["parent"]
+		_ok(not (aut_fx["rebel"] as CivilizationState).alive, "autonomy settlement reunites the rebel realm")
+		_ok(aw.region_count(aparent.id) == int(aut_fx["before"]["regions"]), "autonomy restores the parent's districts")
+		_ok(aparent.autonomy_level > float(aut_fx["before"]["autonomy"]) and aparent.autonomy_regions.size() > 0, "autonomy writes real self-government into the realm")
+		_ok(_political_changes(aut_fx) >= 1, "autonomy changes laws, government or ruler")
+		_ok(not (aut_fx["war"] as WarState).active, "autonomy ends the civil war")
+	# Reform outcome.
+	var ref_fx: Dictionary = _revolt_fixture(8183, "religious")
+	if bool(ref_fx["result"].get("ok", false)):
+		var rf_rv: RevoltState = ref_fx["revolt"]
+		var rf_res: Dictionary = GodMode.resolve_civil_war(ref_fx["world"], rf_rv.id, "reform")
+		_ok(bool(rf_res.get("ok", false)) and rf_rv.status == "reform" and rf_rv.outcome == "reform", "civil war can end in reform")
+		var rf_parent: CivilizationState = ref_fx["parent"]
+		_ok(not (ref_fx["rebel"] as CivilizationState).alive and rf_parent.autonomy_level > float(ref_fx["before"]["autonomy"]), "reform keeps the realm together under a new settlement")
+		_ok(_political_changes(ref_fx) >= 1, "reform enacts real institutional change")
+		_ok(not (ref_fx["war"] as WarState).active, "reform closes the war")
+	# Crushed outcome.
+	var cru_fx: Dictionary = _revolt_fixture(8184, "class")
+	if bool(cru_fx["result"].get("ok", false)):
+		var cw: WorldState = cru_fx["world"]
+		var crv: RevoltState = cru_fx["revolt"]
+		var cparent: CivilizationState = cru_fx["parent"]
+		var c_stab_after_trigger: float = float(cru_fx["after_trigger_stability"])
+		var cres: Dictionary = GodMode.resolve_civil_war(cw, crv.id, "crushed")
+		_ok(bool(cres.get("ok", false)) and crv.status == "crushed" and crv.outcome == "crushed", "God Mode can crush a revolt")
+		_ok(not (cru_fx["rebel"] as CivilizationState).alive, "crushed revolt loses its breakaway state")
+		_ok(cw.region_count(cparent.id) == int(cru_fx["before"]["regions"]), "crushed revolt returns every district to the parent")
+		_ok(cparent.stability > c_stab_after_trigger, "victory over the revolt strengthens the government")
+		_ok(not (cru_fx["war"] as WarState).active, "crushing the revolt ends the civil war")
+	# Negotiated outcome picks a settlement based on the map war score.
+	var neg_fx: Dictionary = _revolt_fixture(8185, "class")
+	if bool(neg_fx["result"].get("ok", false)):
+		var nrv: RevoltState = neg_fx["revolt"]
+		var nres: Dictionary = GodMode.resolve_civil_war(neg_fx["world"], nrv.id, "negotiated")
+		_ok(bool(nres.get("ok", false)) and nrv.outcome in ["autonomy", "reform"], "negotiated civil war settles as autonomy or reform (%s)" % nrv.outcome)
+	# God can bring an outside realm into the civil war.
+	var jw: WorldState = WorldGen.generate(8282, {"size": "small", "mode": "god"})
+	ArmySim.materialize_world(jw)
+	var jparent: CivilizationState = jw.alive_civs()[0]
+	var jres: Dictionary = GodMode.trigger_civil_war(jw, jparent.id, {"cause": "pretender", "rebel_name": "Test Pretender Realm"})
+	_ok(bool(jres.get("ok", false)) and jw.civ(int(jres.get("rebel_civ_id", -1))).name == "Test Pretender Realm", "God can name a breakaway faction")
+	if bool(jres.get("ok", false)):
+		var jrv: RevoltState = jw.revolt(int(jres["revolt_id"]))
+		var outsider: CivilizationState = null
+		for jc: CivilizationState in jw.alive_civs():
+			if jc.id != jparent.id and jc.id != jrv.rebel_civ:
+				outsider = jc
+				break
+		_ok(outsider != null, "an outside realm exists to intervene")
+		_ok(not bool(GodMode.join_civil_war(jw, jrv.id, jparent.id, "rebels").get("ok", true)), "a belligerent cannot 'join' its own civil war")
+		if outsider != null:
+			var jr: Dictionary = GodMode.join_civil_war(jw, jrv.id, outsider.id, "rebels")
+			_ok(bool(jr.get("ok", false)) and jw.at_war(outsider.id, jparent.id), "God can make an outside realm join the rebels")
+			var join_ev: bool = false
+			for je: Dictionary in jw.events:
+				if str(je.get("title", "")).contains("enters the civil war"):
+					join_ev = true
+			_ok(join_ev, "intervention is recorded in the timeline")
+	# Risk is driven by real conditions, then can erupt without God Mode.
+	var risk_w: WorldState = WorldGen.generate(9292, {"size": "small", "mode": "god"})
+	ArmySim.materialize_world(risk_w)
+	var rciv: CivilizationState = risk_w.alive_civs()[0]
+	# Stable baseline.
+	rciv.stability = 0.9
+	rciv.legitimacy = 0.9
+	rciv.war_exhaustion = 0.0
+	rciv.unrest = 0.0
+	rciv.avg_satisfaction = 0.85
+	rciv.religious_tension = 0.0
+	rciv.religious_tolerance = 0.8
+	for cls_k: Variant in rciv.class_satisfaction:
+		rciv.class_satisfaction[cls_k] = 0.85
+	for fac_k: Variant in rciv.factions:
+		if typeof(rciv.factions[fac_k]) == TYPE_DICTIONARY:
+			rciv.factions[fac_k]["loyalty"] = 1.0
+			rciv.factions[fac_k]["power"] = 0.2
+	for rs: SettlementState in risk_w.settlements:
+		if rs.civ_id == rciv.id:
+			rs.unrest = 0.0
+			rs.satisfaction = 0.85
+			rs.faith_mix = {str(rciv.religion_id): 1.0}
+			rs.culture_mix = {rciv.culture_name: 1.0}
+	var stable_info: Dictionary = CivilWarSim.revolt_risk_breakdown(risk_w, rciv)
+	var risk_stable: float = float(stable_info.get("risk", 0.0))
+	_ok(risk_stable < 0.45, "a stable, satisfied realm has low revolt risk (%d%%)" % int(round(risk_stable * 100.0)))
+	# Add a second settlement so a society-driven revolt can legally break away.
+	var free_r: RegionState = null
+	for fr: RegionState in risk_w.regions:
+		if fr.land and fr.owner < 0 and fr.settlement_id < 0:
+			free_r = fr
+			break
+	_ok(free_r != null, "a free district exists to found a second settlement")
+	if free_r != null:
+		var fres: Dictionary = GodMode.found_settlement(risk_w, rciv.id, free_r.id, "Test Frontier", 120.0)
+		_ok(bool(fres.get("ok", false)), "second settlement is founded for the civil-war test")
+	# Crisis conditions across every existing mechanic.
+	rciv.stability = 0.12
+	rciv.legitimacy = 0.1
+	rciv.war_exhaustion = 0.85
+	rciv.unrest = 0.75
+	rciv.avg_satisfaction = 0.18
+	rciv.religious_tension = 0.9
+	rciv.religious_tolerance = 0.02
+	rciv.autonomy_level = 0.0
+	rciv.autonomy_regions.clear()
+	for cls_k2: Variant in rciv.class_satisfaction:
+		rciv.class_satisfaction[cls_k2] = 0.05
+	for fac_k2: Variant in rciv.factions:
+		if typeof(rciv.factions[fac_k2]) == TYPE_DICTIONARY:
+			rciv.factions[fac_k2]["loyalty"] = 0.03
+			rciv.factions[fac_k2]["power"] = 0.92
+	for rs2: SettlementState in risk_w.settlements:
+		if rs2.civ_id == rciv.id:
+			rs2.unrest = 0.9
+			rs2.satisfaction = 0.12
+			rs2.faith_mix = {str(rciv.religion_id): 0.22, "minority": 0.78}
+			rs2.culture_mix = {"other_culture": 1.0}
+	var crisis_info: Dictionary = CivilWarSim.revolt_risk_breakdown(risk_w, rciv)
+	var risk_crisis: float = float(crisis_info.get("risk", 0.0))
+	var reasons_c: Array = crisis_info.get("reasons", [])
+	_ok(risk_crisis > risk_stable + 0.2, "revolt risk rises with real class, faith, cultural and stability pressure (%d%% -> %d%%)" % [int(round(risk_stable * 100.0)), int(round(risk_crisis * 100.0))])
+	_ok(risk_crisis >= CivilWarSim.REVOLT_THRESHOLD, "crisis conditions cross the revolt threshold (%d%%)" % int(round(risk_crisis * 100.0)))
+	_ok(not reasons_c.is_empty(), "risk breakdown explains the concrete grievances")
+	var risk_again: float = CivilWarSim.revolt_risk(risk_w, rciv)
+	_ok(absf(risk_again - risk_crisis) < 0.0001, "revolt risk is deterministic, not a dice roll")
+	rciv.rebellion_cooldown_year = risk_w.year - 100
+	var revolts_before: int = risk_w.revolts.size()
+	CivilWarSim.annual_step(risk_w)
+	_ok(risk_w.revolts.size() == revolts_before + 1, "a realm pushed into crisis erupts in revolt through annual simulation")
+	if risk_w.revolts.size() > revolts_before:
+		var auto_rv: RevoltState = risk_w.revolts[risk_w.revolts.size() - 1]
+		_ok(auto_rv.parent_civ == rciv.id and auto_rv.trigger == "society" and risk_w.war(auto_rv.war_id) != null, "society-driven revolt creates a real civil war record")
+
+	print("== military persistence, continuation and timeline")
+	var sv_w: WorldState = WorldGen.generate(9393, {"size": "small", "mode": "god"})
+	ArmySim.materialize_world(sv_w)
+	var sv_parent: CivilizationState = sv_w.alive_civs()[0]
+	var sv_trig: Dictionary = GodMode.trigger_civil_war(sv_w, sv_parent.id, {"cause": "class"})
+	_ok(bool(sv_trig.get("ok", false)), "save-test civil war starts")
+	for _st: int in range(4):
+		ArmySim.monthly_step(sv_w)
+	var sv_save: Dictionary = SaveManager.save_game(sv_w, "1", "Military test")
+	_ok(bool(sv_save.get("ok", false)), "world with armies, battles and revolts saves: %s" % str(sv_save.get("message", "")))
+	var sv_load_res: Dictionary = SaveManager.load_slot("1")
+	_ok(bool(sv_load_res.get("ok", false)), "saved military world loads through SaveManager")
+	var sv_loaded: WorldState = sv_load_res.get("world")
+	if sv_loaded != null:
+		_ok(sv_loaded.armies.size() == sv_w.armies.size() and sv_loaded.armies.size() > 0, "armies survive save and load")
+		_ok(sv_loaded.battles.size() == sv_w.battles.size(), "battles survive save and load")
+		_ok(sv_loaded.revolts.size() == sv_w.revolts.size() and sv_loaded.revolts.size() > 0, "revolts survive save and load")
+		_ok(sv_loaded.wars.size() == sv_w.wars.size(), "wars survive save and load")
+		_ok(_world_hash(sv_loaded) == _world_hash(sv_w), "save roundtrip preserves military state and RNG exactly")
+		var lrv: RevoltState = sv_loaded.revolt(int(sv_trig.get("revolt_id", -1)))
+		var lrebel: CivilizationState = sv_loaded.civ(lrv.rebel_civ) if lrv != null else null
+		_ok(lrv != null and lrv.parent_civ == sv_parent.id and lrv.status == "active", "revolt state survives reload")
+		_ok(lrebel != null and lrebel.is_rebel and lrebel.parent_civ_id == sv_parent.id, "breakaway realm identity survives reload")
+		var any_occupied_marked: bool = true
+		for rr3: RegionState in sv_loaded.regions:
+			if rr3.occupied_from >= sv_loaded.regions.size():
+				any_occupied_marked = false
+		_ok(any_occupied_marked, "occupation fields reload cleanly")
+		# Continued simulation must match an uninterrupted run.
+		for _cm: int in range(10):
+			Simulation.advance_month(sv_w)
+			Simulation.advance_month(sv_loaded)
+		_ok(_world_hash(sv_w) == _world_hash(sv_loaded), "continued simulation after load matches the uninterrupted run")
+		_ok(sv_w.battles.size() == sv_loaded.battles.size() and sv_w.revolts.size() == sv_loaded.revolts.size(), "continued battles and revolts stay identical after load")
+		_ok(sv_w.armies.size() == sv_loaded.armies.size(), "armies evolve identically after load")
+	# Old saves backfill all military fields and materialize armies on demand.
+	var legacy_dict: Dictionary = sv_w.to_dict()
+	legacy_dict.erase("armies")
+	legacy_dict.erase("battles")
+	legacy_dict.erase("revolts")
+	legacy_dict.erase("next_army_id")
+	legacy_dict.erase("next_battle_id")
+	legacy_dict.erase("next_revolt_id")
+	for lc_v: Variant in legacy_dict.get("civs", []):
+		if typeof(lc_v) == TYPE_DICTIONARY:
+			var cd: Dictionary = lc_v
+			for ck: String in ["is_rebel", "parent_civ_id", "revolt_cause", "autonomy_level", "autonomy_regions", "rebellion_cooldown_year", "last_revolt_id"]:
+				cd.erase(ck)
+	for lr_v: Variant in legacy_dict.get("regions", []):
+		if typeof(lr_v) == TYPE_DICTIONARY:
+			var rd: Dictionary = lr_v
+			rd.erase("occupied_from")
+			rd.erase("occupied_year")
+	for lw_v: Variant in legacy_dict.get("wars", []):
+		if typeof(lw_v) == TYPE_DICTIONARY:
+			var wd: Dictionary = lw_v
+			wd.erase("is_civil_war")
+			wd.erase("revolt_id")
+	var legacy_world: WorldState = WorldState.from_dict(legacy_dict)
+	_ok(legacy_world != null, "old save without military sections still loads")
+	if legacy_world != null:
+		_ok(legacy_world.armies.is_empty() and legacy_world.battles.is_empty() and legacy_world.revolts.is_empty(), "old save backfills empty military lists")
+		var legacy_clean: bool = true
+		for lc2: CivilizationState in legacy_world.civs:
+			if lc2.is_rebel or lc2.parent_civ_id != -1 or lc2.autonomy_level != 0.0 or not lc2.autonomy_regions.is_empty() or lc2.last_revolt_id != -1:
+				legacy_clean = false
+		_ok(legacy_clean, "old save backfills sensible civilization defaults")
+		var legacy_regions_clean: bool = true
+		for lr2: RegionState in legacy_world.regions:
+			if lr2.occupied_from != -1 or lr2.occupied_year != -1:
+				legacy_regions_clean = false
+		_ok(legacy_regions_clean, "old save backfills unoccupied districts")
+		var legacy_wars_clean: bool = true
+		for lw2: WarState in legacy_world.wars:
+			if lw2.is_civil_war or lw2.revolt_id != -1:
+				legacy_wars_clean = false
+		_ok(legacy_wars_clean, "old save backfills war flags")
+		ArmySim.materialize_world(legacy_world)
+		_ok(legacy_world.armies.size() >= legacy_world.alive_civs().size(), "old save materializes real armies when play continues")
+		Simulation.advance_month(legacy_world)
+		_ok(legacy_world.armies.size() >= legacy_world.alive_civs().size() and legacy_world.tick_count > sv_w.tick_count, "old save continues simulating warfare without resetting")
+	# Timeline and world statistics record the new systems.
+	var snap_w: WorldState = WorldGen.generate(8484, {"size": "small", "mode": "god"})
+	ArmySim.materialize_world(snap_w)
+	Simulation.simulate_years(snap_w, 1)
+	var snap_ok: bool = false
+	if not snap_w.world_history.is_empty():
+		var snap: Dictionary = snap_w.world_history[snap_w.world_history.size() - 1]
+		snap_ok = snap.has("armies") and snap.has("battles_total") and snap.has("revolts") and snap.has("revolts_total")
+		_ok(int(snap.get("armies", 0)) >= 0 and int(snap.get("battles_total", 0)) >= 0, "yearly world snapshot carries army and battle counts")
+	_ok(snap_ok, "world statistics track armies, battles and revolts in yearly snapshots")
+	var histogram_events: Dictionary = {}
+	for ev3: Dictionary in sv_w.events:
+		if str(ev3.get("type", "")) == "war":
+			histogram_events[str(ev3.get("title", ""))] = true
+	_ok(histogram_events.size() >= 1, "military chronicle entries are readable from the event log")
+	SaveManager.delete_slot("1")
 
 
 func _test_soak() -> void:

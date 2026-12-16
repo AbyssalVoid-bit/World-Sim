@@ -71,6 +71,7 @@ static func _annual_step(world: WorldState) -> void:
 			CivilizationAI.annual_step(world, civ)
 	PoliticsSim.annual_step(world)
 	GovernmentSim.annual_step(world)
+	CivilWarSim.annual_step(world)
 	CultureSim.annual_step(world)
 	ReligionSim.annual_step(world)
 	SocietySim.annual_step(world)
@@ -187,6 +188,14 @@ static func capture_yearly_snapshot(world: WorldState) -> void:
 	for w: WarState in world.wars:
 		if w.active:
 			active_wars += 1
+	var active_armies: int = 0
+	for a: ArmyState in world.armies:
+		if a.active:
+			active_armies += 1
+	var active_revolts: int = 0
+	for rv: RevoltState in world.revolts:
+		if rv.status == "active":
+			active_revolts += 1
 	var entry: Dictionary = {
 		"year": snap_year, "population": total_pop, "settlements": active_settlements,
 		"civs": alive.size(), "techs": techs_sum, "stability": stability_sum / float(maxi(1, alive.size())),
@@ -198,6 +207,8 @@ static func capture_yearly_snapshot(world: WorldState) -> void:
 		"forest": forest_sum / float(maxi(1, land_count)),
 		"pollution": pollution_sum / float(maxi(1, land_count)),
 		"trade": trade_sum, "wars": active_wars, "treasury": treasury_sum,
+		"armies": active_armies, "battles_total": world.battles.size(),
+		"revolts": active_revolts, "revolts_total": world.revolts.size(),
 		"era_index": world.era_index, "era": world.era_name
 	}
 	var replaced: bool = false

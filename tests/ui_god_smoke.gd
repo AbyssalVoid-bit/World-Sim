@@ -293,6 +293,87 @@ func _run() -> void:
 	await process_frame
 	if app.world.year < 3:
 		_fail("simulate_years did not advance history")
+	# Armies, battles and civil wars: selection, inspection, follow and God controls.
+	app.close_modal()
+	await process_frame
+	var mworld: WorldState = app.world
+	ArmySim.materialize_world(mworld)
+	var mciv: CivilizationState = mworld.alive_civs()[0]
+	var m_armies: Array[ArmyState] = ArmySim._civ_armies(mworld, mciv.id)
+	if m_armies.is_empty():
+		_fail("no army mustered for inspector smoke")
+	else:
+		var marmy: ArmyState = m_armies[0]
+		app.set_selection({"type": "army", "id": marmy.id})
+		await process_frame
+		await process_frame
+		if not app.hud.inspector._kicker.text.to_lower().contains("army"):
+			_fail("army inspector did not open")
+		if _find_button(app.hud.inspector, "Follow army with camera") == null:
+			_fail("army inspector follow button missing")
+		app.toggle_follow({"type": "army", "id": marmy.id})
+		await process_frame
+		if str(app.follow_target.get("type", "")) != "army":
+			_fail("follow army did not set follow target")
+		app.toggle_follow({"type": "army", "id": marmy.id})
+		await process_frame
+		if not app.follow_target.is_empty():
+			_fail("toggle follow army did not clear target")
+	# Battle inspector from a real on-map battle.
+	var other_c: CivilizationState = mworld.alive_civs()[1] if mworld.alive_civs().size() > 1 else null
+	if other_c != null:
+		var ocap: SettlementState = mworld.settlement(other_c.capital_id)
+		mciv.truces.erase(str(other_c.id))
+		other_c.truces.erase(str(mciv.id))
+		mciv.war_cooldown = 0
+		other_c.war_cooldown = 0
+		var war_res_smoke: Dictionary = GodMode.set_war(mworld, mciv.id, other_c.id, true)
+		if not bool(war_res_smoke.get("ok", false)):
+			_fail("could not start war for battle smoke: " + str(war_res_smoke.get("message", "")))
+		GodMode.spawn_army(mworld, {"civ_id": mciv.id, "region_id": ocap.region_id, "strength": 90.0})
+		GodMode.spawn_army(mworld, {"civ_id": other_c.id, "region_id": ocap.region_id, "strength": 40.0})
+		for _bt: int in range(3):
+			ArmySim.monthly_step(mworld)
+		if mworld.battles.is_empty():
+			_fail("on-map battle did not start for inspector smoke")
+		else:
+			var mb: BattleState = mworld.battles[mworld.battles.size() - 1]
+			app.set_selection({"type": "battle", "id": mb.id})
+			await process_frame
+			await process_frame
+			if not app.hud.inspector._kicker.text.to_lower().contains("battle"):
+				_fail("battle inspector did not open")
+		GodMode.set_war(mworld, mciv.id, other_c.id, false)
+	# Civil war inspector and God resolution controls.
+	app.set_selection({"type": "civ", "id": mciv.id})
+	await process_frame
+	var cw_res: Dictionary = GodMode.trigger_civil_war(mworld, mciv.id, {"cause": "class"})
+	if not bool(cw_res.get("ok", false)):
+		_fail("God trigger_civil_war failed in UI smoke: " + str(cw_res.get("message", "")))
+	else:
+		var mrv: RevoltState = mworld.revolt(int(cw_res.get("revolt_id", -1)))
+		app.set_selection({"type": "revolt", "id": mrv.id})
+		await process_frame
+		await process_frame
+		if not app.hud.inspector._kicker.text.to_lower().contains("civil war"):
+			_fail("revolt inspector did not open")
+		var rv_hit: int = app.world_map._revolt_at(app.world_map._revolt_pos(mrv))
+		if rv_hit != mrv.id:
+			_fail("map hit test did not find the active rebel standard")
+		app.open_modal("god")
+		await process_frame
+		await process_frame
+		if _find_button(app.overlays, "Settle Autonomy") == null or _find_button(app.overlays, "Crush Revolt") == null:
+			_fail("God civil war resolution controls missing")
+		if _find_button(app.overlays, "Spawn Army Here") == null and _find_button(app.overlays, "Spawn Army") == null:
+			_fail("God army controls missing")
+		_press("Settle Reforms")
+		await process_frame
+		await process_frame
+		if mrv.status != "reform" and mrv.outcome != "reform":
+			_fail("Settle Reforms button did not resolve the civil war")
+		app.close_modal()
+		await process_frame
 	# Settlement features refresh when buildings change.
 	var civ_a: CivilizationState = app.world.alive_civs()[0]
 	var cap_a: SettlementState = app.world.settlement(civ_a.capital_id)

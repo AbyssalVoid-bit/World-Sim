@@ -249,3 +249,43 @@ Great Work completions after year 375, and active capstones through year 400. Ol
 with deep state backfilled by `ensure_world`; exact canonical save hashes round-trip. The four
 roles, twelve layers, God Tools and painted map stay presentation/control layers over the same
 simulation.
+
+
+## ADR-19 — First-class on-map warfare and civil wars (0.11.0)
+
+**Context:** War in 0.10 was resolved by monthly abstract strength rolls and secession was an
+event-log entry; the map showed borders, not armies, battles, sieges or rebel realms. Adding
+living warfare risked save incompatibility, nondeterministic pathing/battle rolls, runaway
+armies starving economies, and civil-wars-as-noise in 400-year soaks.
+
+**Decision:** Add backward-compatible state objects (`ArmyState`, `BattleState`, `RevoltState`,
+plus fields on `CivilizationState`, `RegionState` and `WarState`) and two static modules:
+`ArmySim` (recruitment from real population, monthly upkeep, weighted A* land pathing cached in
+`WorldState._army_path_cache`, attrition, seeded multi-round battles on a `battle` RNG stream,
+sieges, captures, retreats, cleanup) and `CivilWarSim` (condition-driven annual risk, breakaway
+realm and civil war creation, outcomes, monthly collapse/resolution). `ConflictSim` owns monthly
+orchestration and peace terms; existing `DiplomacySim` truces/cooldowns are reused. Civil-war
+tuning uses a 0.72 risk threshold and 36-year realm cooldown; army war/peace target strengths are
+45%/18% of military power, battle damage is 2%–20% per round with civilian loss capped at
+min(0.8% of population, 2% of casualties + 0.2), and paid supply recovers 0.02/month. God Mode
+actions remain guarded and all new state is serialized with defaults/backfill for old saves.
+A small internal-trade floor (`EconomySim._ensure_same_civ_routes`) keeps a real route alive for
+self-sufficient multi-settlement realms, which the new war outcomes exposed in Small gentle.
+Successor states inherit their parent's sciences at secession and share later parent discoveries
+while at peace (`TechnologySim.share_kin_knowledge`); the final era also opens when one of at
+least two living realms is fully learned, every other living realm is within one science, and
+the works threshold is met, because new civil-war states can otherwise strand the world one
+science short of its final age. After review, the pass also ties risk to blocked citizen
+aspirations, lets one-settlement realms with a frontier district rise only in a severe crisis
+(risk 0.88+), marks independent former breakaways as sovereign in the inspector and God Mode
+while retaining their protected `is_rebel` marker outside AI war pools (clearing it made
+successor realms get conquered in civil-war-heavy seeds and broke the 400-year soak
+demographics), clears occupation marks when a war ends (indemnity districts are ceded, not
+occupied), and adds a clickable red rebel standard plus rebel-held-land revolt clicks on the
+map.
+
+**Consequences:** Seeded army materialization, battles, saves and 20-year post-load continuation
+are deterministic and covered by a new fast-suite group and UI smoke checks. Existing 0.10
+features and saves remain compatible (old saves gain armies on load/first step). Soak outcomes
+are recorded in `docs/PLAYTESTING.md`; remaining gaps (naval war, tactical battles, player-drafted
+peace terms) stay explicitly listed in the roadmap and out-of-scope section.

@@ -102,10 +102,38 @@ static func research_points(world: WorldState, civ: CivilizationState) -> float:
 	return raw * (1.0 + civ.modifier("research_rate")) * stability_factor
 
 
+static func share_kin_knowledge(world: WorldState, learner: CivilizationState, teacher: CivilizationState) -> int:
+	# Breakaway successor states retain the parent realm's scholarly apparatus.
+	# While the two are at peace, any discovery the parent has made and the
+	# successor lacks crosses over instead of leaving a small late-born state
+	# permanently outside the learned world.
+	if learner == null or teacher == null or learner.id == teacher.id:
+		return 0
+	var gained: int = 0
+	for tid: String in GameData.technologies:
+		if teacher.has_tech(tid) and not learner.has_tech(tid):
+			learner.techs[tid] = true
+			learner.research.erase(tid)
+			gained += 1
+	if gained > 0:
+		Effects.refresh(learner)
+		if learner.research_focus != "" and learner.has_tech(learner.research_focus):
+			learner.research_focus = ""
+		if learner.research_focus == "" and available_techs(learner).is_empty():
+			learner.research_focus = ""
+		if is_fully_learned(learner) and learner.mastery_event_id == 0:
+			record_mastery_event(world, learner)
+	return gained
+
+
 static func simulate_month(world: WorldState) -> void:
 	for civ: CivilizationState in world.civs:
 		if not civ.alive:
 			continue
+		if civ.parent_civ_id >= 0:
+			var kin: CivilizationState = world.civ(civ.parent_civ_id)
+			if kin != null and kin.alive and not world.at_war(civ.id, kin.id):
+				share_kin_knowledge(world, civ, kin)
 		var available: Array[String] = available_techs(civ)
 		if available.is_empty():
 			civ.research_focus = ""
@@ -308,6 +336,8 @@ static func update_world_era(world: WorldState, log_event: bool = true) -> void:
 	var known: float = 0.0
 	var total_works: int = 0
 	var all_mastered: bool = true
+	var any_mastered: bool = false
+	var all_within_one: bool = true
 	for c: CivilizationState in alive:
 		known += float(c.techs.size())
 		var wcount: int = 0
@@ -315,16 +345,29 @@ static func update_world_era(world: WorldState, log_event: bool = true) -> void:
 			if bool(c.great_works[wid]) and GameData.great_works.has(wid):
 				wcount += 1
 		total_works += wcount
-		if not is_fully_learned(c):
+		var kc: int = 0
+		for tid: String in GameData.technologies:
+			if c.has_tech(tid):
+				kc += 1
+		if kc >= total_techs:
+			any_mastered = true
+		else:
 			all_mastered = false
+			if kc < total_techs - 1:
+				all_within_one = false
 	var progress: float = known / float(alive.size() * total_techs)
 	var new_idx: int = 0
 	for i: int in range(AGE_THRESHOLDS.size()):
 		if progress >= AGE_THRESHOLDS[i]:
 			new_idx = i + 1
 	# The final age opens when every living realm has mastered all sciences and
-	# the living realms have completed at least two Great Works per realm between them.
-	if all_mastered and total_works >= alive.size() * 2:
+	# the living realms have completed at least two Great Works per realm between
+	# them. After late civil wars a small successor state can trail by a single
+	# science while the rest of the learned world has mastered everything; if at
+	# least two realms exist, one is fully learned, every other realm is within
+	# one science, and the Great Works threshold is met, the age still opens.
+	var near_mastery: bool = alive.size() >= 2 and any_mastered and all_within_one
+	if (all_mastered or near_mastery) and total_works >= alive.size() * 2:
 		new_idx = AGE_NAMES.size() - 1
 	new_idx = clampi(new_idx, 0, AGE_NAMES.size() - 1)
 	if new_idx != world.era_index:
@@ -335,7 +378,10 @@ static func update_world_era(world: WorldState, log_event: bool = true) -> void:
 			var era_cause: String = "Living civilizations have mastered %d of the world's %d known arts and sciences between them." % [int(round(known)), total_techs]
 			var era_next: String = "New tools, ideas, and institutions are spreading across the world."
 			if new_idx == AGE_NAMES.size() - 1:
-				era_cause = "Every living realm has mastered all known sciences and completed %d Great Works between them." % total_works
+				if all_mastered:
+					era_cause = "Every living realm has mastered all known sciences and completed %d Great Works between them." % total_works
+				else:
+					era_cause = "The learned realms have mastered every known science, every other living realm stands within one discovery of mastery, and they have completed %d Great Works between them." % total_works
 				era_next = "Grand public works now reshape trade, health, learning, and the power of the state."
 			world.record_event("culture", "The world enters the %s" % world.era_name,
 				"The shared learning of the world's civilizations has crossed a new threshold. Scholars now speak of the %s, leaving behind the %s." % [world.era_name, old_name],

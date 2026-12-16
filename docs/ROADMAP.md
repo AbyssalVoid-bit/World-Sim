@@ -37,12 +37,42 @@ Delivered in this pass:
   multi-decade efforts.
 - **Verification:** deep-system tests, God UI smoke, existing tests and 400-year soak kept green.
 
-## 0.11 — Deeper simulation and emergent story
+## 0.11 — Living warfare and civil wars (delivered)
+
+**Goal:** make war visible on the map and internal conflict a real system.
+
+Delivered in this pass:
+
+- **Armies:** first-class recruitable, movable `ArmyState` units with real population
+
+  recruitment and returns, weighted A* land pathing, terrain/distance/supply attrition, treasury
+  upkeep and desertion, named commanders with personalities and ambitions, and AI operational
+  orders (intercept, march, siege, retire, reinforce).
+- **Battles and sieges:** hostile armies intercept and fight seeded multi-round battles shaped by
+  strength, command, technology, morale, terrain, rivers and fortifications; casualties update
+  population, morale, war score and exhaustion. Sieges last months and succeed or fail; captured
+  settlements transfer with their districts, stay changed in peace, and decisive war scores win
+  frontier indemnities. Peace and truces use the existing diplomacy rules.
+- **Civil wars:** condition-driven annual risk (class, faith, culture, distance, society,
+  government, stability, autonomy) and crisis secessions share one system; revolts create real
+  breakaway realms with territory, capital, ruler, army, colours and a civil war, resolving as
+  independence, autonomy, reform or suppression and changing government, ruler, laws and borders.
+- **Presentation and controls:** animated army banners/figures, battle clashes, siege rings,
+  occupied hatching and rebel borders on the map; clickable armies, battles, revolts and rebel
+  realms with inspectors; army camera follow. God Tools can spawn, strengthen, march, besiege,
+  hold and disband armies and trigger, join or resolve civil wars live.
+- **History, saves, tests:** chronicle and snapshots record wars, battles, conquests, revolts and
+  outcomes; deterministic seeded battles; old-save backfill and post-load continuation tests; new
+  fast-suite group and expanded God UI smoke; 400-year soak profiles kept green.
+
+## 0.12 — Deeper simulation and emergent story (next)
+
 
 - **Economy and infrastructure depth:** guilds, credit, tolls, more visible trade goods and
   disruption events; Great Works and wonders shown on the map as monuments.
-- **Conflict and diplomacy:** armies visibly marching with named generals, occupied territory
-  overlays, peace negotiations with terms, and civil wars between factions.
+- **Conflict and diplomacy follow-ups:** a player-drafted peace-terms screen (cession,
+  indemnity, truce length), naval warfare and blockades, and ruler war aims beyond the current
+  war-score settlement.
 - **Faith and culture on the map:** temples and cathedrals sized by congregation, pilgrim roads,
   festival crowds, and visible cultural architecture variants per settlement.
 - **Dynamic ecology:** longer climate cycles, deforestation and reforestation feedback,
@@ -88,7 +118,7 @@ Delivered in this pass:
 - **Map readability:** settlement label decluttering at low zoom, optional icon toggles, search
   for realm/settlement, clickable trade routes and war arrows.
 
-## 0.11 — Interface, onboarding, and accessibility
+## 0.13 — Interface, onboarding, and accessibility
 
 - Guided first-world hints that explain layers, the ticker, and the chronicle without blocking.
 - Full keyboard navigation (focus traversal, visible focus rings, shortcuts for every top-bar
@@ -115,7 +145,7 @@ Delivered in this pass:
 ## Longer-term ideas
 
 - Deeper institutions: councils/parliaments with named members, courts, corruption, taxation
-  reforms, and civil wars.
+  reforms, and richer constitutional bargaining after civil wars.
 - Epidemics with visible spread along routes and quarantine laws.
 - Deeper economy: credit, guilds, insurance, merchant companies, and infrastructure tolls.
 - Multi-map worlds (several continents/planets connected by sea lanes) and multiplayer shared

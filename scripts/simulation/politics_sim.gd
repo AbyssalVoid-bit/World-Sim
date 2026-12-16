@@ -516,119 +516,25 @@ static func _revolutionary_government(civ: CivilizationState) -> String:
 
 
 static func _try_secession(world: WorldState, civ: CivilizationState, settlements: Array[SettlementState], causes: Array[String], cause_ids: Array[int], faction: String) -> void:
-	# Pick the most disaffected non-capital settlement with enough people.
-	var capital: SettlementState = world.settlement(civ.capital_id)
-	var rebel: SettlementState = null
-	var worst: float = 999.0
-	for s: SettlementState in settlements:
-		if s.id == civ.capital_id or s.population < 130.0:
-			continue
-		var score: float = s.satisfaction + 0.15 * (float(s.services.get("health", 0.5)) - 0.5)
-		if capital != null:
-			score -= minf(0.15, float(world.land_distance(s.region_id, capital.region_id, 30)) * 0.01)
-		if score < worst:
-			worst = score
-			rebel = s
-	if rebel == null:
+	# Crises that split a realm now create a real breakaway faction with an
+	# army and a civil war, so the conflict can be fought and negotiated.
+	if world.year - civ.rebellion_cooldown_year < CivilWarSim.REVOLT_COOLDOWN_YEARS:
 		return
-	var rng: RandomNumberGenerator = world.rng("politics")
-	# Build a successor state.
-	var new_civ: CivilizationState = CivilizationState.new()
-	new_civ.id = world.civs.size()
-	new_civ.alive = true
-	new_civ.culture_id = civ.culture_id
-	new_civ.culture_name = civ.culture_name
-	new_civ.culture_traditions = civ.culture_traditions.duplicate()
-	new_civ.culture_architecture = civ.culture_architecture
-	new_civ.language_family = civ.language_family
-	new_civ.culture_identity = civ.culture_identity.duplicate(true)
-	new_civ.culture_influence = civ.culture_influence
-	# The successor state inherits the parent's faith and social structure.
-	new_civ.religion_id = civ.religion_id
-	new_civ.state_religion_id = civ.state_religion_id
-	new_civ.religion_mix = civ.religion_mix.duplicate(true)
-	new_civ.denomination_id = civ.denomination_id
-	new_civ.religious_tolerance = civ.religious_tolerance
-	new_civ.secularism = civ.secularism
-	new_civ.clergy_power = civ.clergy_power
-	new_civ.society_type = civ.society_type
-	new_civ.social_mobility = civ.social_mobility
-	new_civ.class_wealth = civ.class_wealth.duplicate(true)
-	new_civ.color_hex = _fresh_color(world, new_civ.id)
-	new_civ.founded_year = world.year
-	var used_names: Dictionary = {}
-	for c: CivilizationState in world.civs:
-		used_names[c.name] = true
-	new_civ.name = NameGen.civ_name(new_civ.culture_id, rng, used_names)
-	new_civ.adjective = NameGen.adjective_for(new_civ.culture_id, new_civ.name)
-	new_civ.government = _revolutionary_government(civ)
-	new_civ.treasury = maxf(30.0, civ.treasury * 0.22)
-	civ.treasury = maxf(0.0, civ.treasury - new_civ.treasury)
-	new_civ.tax_rate = clampf(civ.tax_rate - 0.03, 0.08, 0.3)
-	new_civ.stability = 0.46
-	new_civ.legitimacy = 0.58
-	new_civ.prestige = 2.0
-	new_civ.personality = civ.personality.duplicate(true)
-	for tid: String in civ.techs:
-		if bool(civ.techs[tid]):
-			new_civ.techs[tid] = true
-	for lid: String in civ.laws:
-		if bool(civ.laws[lid]) and not ["land_reform", "military_conscription", "tariff_walls"].has(lid):
-			new_civ.laws[lid] = true
-	new_civ.ruler = null
-	new_civ.ruler = _new_ruler(world, new_civ, false, null, "led the secession")
-	new_civ.capital_id = rebel.id
-	world.civs.append(new_civ)
-	# Transfer the rebel settlement and nearby regions.
-	rebel.civ_id = new_civ.id
-	new_civ.settlement_ids = [rebel.id]
-	Effects.refresh(civ)
-	Effects.refresh(new_civ)
-	var parent_regions: Array[int] = []
-	for r: RegionState in world.regions:
-		if r.owner == civ.id:
-			parent_regions.append(r.id)
-	for rid: int in parent_regions:
-		var rr: RegionState = world.region(rid)
-		var d_rebel: float = world.hex_distance(rid, rebel.region_id)
-		var d_cap: float = world.hex_distance(rid, capital.region_id) if capital != null else 99.0
-		if rr.settlement_id == rebel.id or (d_rebel < d_cap and d_rebel <= 2.6):
-			world.set_region_owner(rid, new_civ.id)
-			if rr.settlement_id >= 0 and rr.settlement_id != rebel.id:
-				var other_s: SettlementState = world.settlement(rr.settlement_id)
-				if other_s != null:
-					other_s.civ_id = new_civ.id
-					if not new_civ.settlement_ids.has(other_s.id):
-						new_civ.settlement_ids.append(other_s.id)
-	world.rebuild_civ_settlement_lists()
-	new_civ.notables.append(NotableFactory.courtier(world, new_civ, rng, "scholar"))
-	new_civ.notables.append(NotableFactory.courtier(world, new_civ, rng, "merchant"))
-	new_civ.notables.append(NotableFactory.courtier(world, new_civ, rng, "magistrate"))
-	# Settlements that joined the secession keep the faith they had.
-	for ns: SettlementState in world.civ_settlements(new_civ.id):
-		if ns.faith_mix.is_empty():
-			ns.faith_mix = new_civ.religion_mix.duplicate(true)
-		if ns.citizens.is_empty():
-			SocietySim._populate_citizens(world, new_civ, ns, rng)
-	# Acknowledge independence for the seed of a new state.
-	world.record_event("politics", "%s declares independence from %s" % [new_civ.name, civ.name],
-		"After months of unrest, %s has broken away from %s and proclaimed a %s. %s leads the new state from %s." % [rebel.name, civ.name, GameData.government_name(new_civ.government).to_lower(), new_civ.ruler.name, rebel.name],
-		3, {"civ_ids": [civ.id, new_civ.id], "settlement_id": rebel.id, "region_id": rebel.region_id,
-		"causes": causes, "cause_ids": cause_ids,
-		"immediate": "The old realm loses %s and its surrounding districts. The dispute may turn to war." % rebel.name,
-		"location": rebel.name, "icon": "flag"})
-	# Set relations and start a war of secession.
-	for c: CivilizationState in world.civs:
-		if c.id == new_civ.id or c.id == civ.id or not c.alive:
-			continue
-		c.relations[str(new_civ.id)] = c.relation_with(civ.id) * 0.5
-		new_civ.relations[str(c.id)] = c.relation_with(new_civ.id)
-	civ.relations[str(new_civ.id)] = -60.0
-	new_civ.relations[str(civ.id)] = -55.0
-	if civ.stability < 0.24:
-		ConflictSim.declare_war(world, civ.id, new_civ.id, ["Secession of %s" % rebel.name, "The old government refuses to accept the loss of its province."], cause_ids, 0)
-	civ.stability = clampf(civ.stability - 0.05, 0.0, 1.0)
-	civ.crisis_months = 0
+	if CivilWarSim.active_revolt_for(world, civ.id) != null:
+		return
+	var cause: String = "autonomy"
+	if faction in ["farmers", "laborers", "artisans", "scholars"]:
+		cause = "class"
+	elif faction == "landowners" or faction == "officials":
+		cause = "pretender"
+	elif faction == "merchants":
+		cause = "autonomy"
+	var res: Dictionary = CivilWarSim.start_revolt(world, civ, {
+		"cause": cause, "causes": causes, "cause_ids": cause_ids, "trigger": "crisis"
+	})
+	if bool(res.get("ok", false)):
+		civ.stability = clampf(civ.stability - 0.05, 0.0, 1.0)
+		civ.crisis_months = 0
 
 
 static func _fresh_color(world: WorldState, new_id: int) -> String:

@@ -22,6 +22,9 @@ var settlements: Array[SettlementState] = []
 var civs: Array[CivilizationState] = []
 var trade_routes: Array[TradeRouteState] = []
 var wars: Array[WarState] = []
+var armies: Array[ArmyState] = []
+var battles: Array[BattleState] = []
+var revolts: Array[RevoltState] = []
 var events: Array[Dictionary] = []
 var year: int = 1
 var month: int = 0
@@ -29,6 +32,9 @@ var tick_count: int = 0
 var next_settlement_id: int = 0
 var next_route_id: int = 1
 var next_war_id: int = 1
+var next_army_id: int = 1
+var next_battle_id: int = 1
+var next_revolt_id: int = 1
 var next_notable_id: int = 1
 var prices: Dictionary = {}
 var market_supply: Dictionary = {}
@@ -52,6 +58,7 @@ var _border_cache: Dictionary = {}
 # Non-serialized lookup caches. Rebuilt lazily when the underlying lists change.
 var _settlement_index: Dictionary = {}
 var _land_neighbors_cache: Dictionary = {}
+var _army_path_cache: Dictionary = {}
 
 const MONTH_NAMES: Array[String] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
 const SEASON_NAMES: Array[String] = ["Winter", "Winter", "Spring", "Spring", "Spring", "Summer", "Summer", "Summer", "Autumn", "Autumn", "Autumn", "Winter"]
@@ -300,6 +307,34 @@ func set_region_owner(rid: int, new_owner: int, record: bool = true) -> void:
 			r.owner_history.pop_front()
 
 
+func army(aid: int) -> ArmyState:
+	for a: ArmyState in armies:
+		if a.id == aid:
+			return a
+	return null
+
+
+func battle(bid: int) -> BattleState:
+	for b: BattleState in battles:
+		if b.id == bid:
+			return b
+	return null
+
+
+func revolt(rvid: int) -> RevoltState:
+	for rv: RevoltState in revolts:
+		if rv.id == rvid:
+			return rv
+	return null
+
+
+func war(wid: int) -> WarState:
+	for w: WarState in wars:
+		if w.id == wid:
+			return w
+	return null
+
+
 func rebuild_civ_settlement_lists() -> void:
 	_rebuild_settlement_index()
 	for c: CivilizationState in civs:
@@ -327,12 +362,24 @@ func to_dict() -> Dictionary:
 	var war_list: Array = []
 	for w: WarState in wars:
 		war_list.append(w.to_dict())
+	var army_list: Array = []
+	for a: ArmyState in armies:
+		army_list.append(a.to_dict())
+	var battle_list: Array = []
+	for b: BattleState in battles:
+		battle_list.append(b.to_dict())
+	var revolt_list: Array = []
+	for rv: RevoltState in revolts:
+		revolt_list.append(rv.to_dict())
 	return {
 		"save_version": save_version, "sim_version": sim_version, "seed_value": seed_value,
 		"world_name": world_name, "width": width, "height": height,
 		"settings": settings.duplicate(true), "regions": region_list,
 		"settlements": settlement_list, "civs": civ_list, "trade_routes": route_list,
-		"wars": war_list, "events": events.duplicate(true), "year": year, "month": month,
+		"wars": war_list, "armies": army_list, "battles": battle_list,
+		"revolts": revolt_list, "next_army_id": next_army_id,
+		"next_battle_id": next_battle_id, "next_revolt_id": next_revolt_id,
+		"events": events.duplicate(true), "year": year, "month": month,
 		"tick_count": tick_count, "next_settlement_id": next_settlement_id,
 		"next_route_id": next_route_id, "next_war_id": next_war_id,
 		"next_notable_id": next_notable_id, "prices": prices.duplicate(true),
@@ -386,6 +433,18 @@ static func from_dict(d: Dictionary) -> WorldState:
 	for wd: Variant in d.get("wars", []):
 		if typeof(wd) == TYPE_DICTIONARY:
 			w.wars.append(WarState.from_dict(wd))
+	w.armies.clear()
+	for ad: Variant in d.get("armies", []):
+		if typeof(ad) == TYPE_DICTIONARY:
+			w.armies.append(ArmyState.from_dict(ad))
+	w.battles.clear()
+	for bd: Variant in d.get("battles", []):
+		if typeof(bd) == TYPE_DICTIONARY:
+			w.battles.append(BattleState.from_dict(bd))
+	w.revolts.clear()
+	for rvd: Variant in d.get("revolts", []):
+		if typeof(rvd) == TYPE_DICTIONARY:
+			w.revolts.append(RevoltState.from_dict(rvd))
 	w.events.clear()
 	for ed: Variant in d.get("events", []):
 		if typeof(ed) == TYPE_DICTIONARY:
@@ -396,6 +455,9 @@ static func from_dict(d: Dictionary) -> WorldState:
 	w.next_settlement_id = int(d.get("next_settlement_id", w.settlements.size()))
 	w.next_route_id = int(d.get("next_route_id", 1))
 	w.next_war_id = int(d.get("next_war_id", 1))
+	w.next_army_id = int(d.get("next_army_id", 1))
+	w.next_battle_id = int(d.get("next_battle_id", 1))
+	w.next_revolt_id = int(d.get("next_revolt_id", 1))
 	w.next_notable_id = int(d.get("next_notable_id", 1))
 	w.prices = _float_dict(d.get("prices", {}))
 	w.market_supply = _float_dict(d.get("market_supply", {}))
@@ -425,6 +487,7 @@ static func from_dict(d: Dictionary) -> WorldState:
 	w._rngs.clear()
 	w._settlement_index.clear()
 	w._land_neighbors_cache.clear()
+	w._army_path_cache.clear()
 	w._trade_partners.clear()
 	w._trade_partners_sig = ""
 	w._reach_cache.clear()

@@ -182,10 +182,13 @@ goods, workers, terrain requirements where relevant, optional technology require
   Capstone completions remain possible after year 400, so late-game paths stay distinct instead of
   converging on one max-prestige finish. Capstone projects have diminishing returns on the
   research-point part of monthly progress (capped at the equivalent of 50 research points), so
-  the final works remain multi-decade efforts even for very learned realms. A new final world
-  era, **Age of Great Works**, opens when
-  every living realm has mastered all sciences and the living realms have completed at least twice
-  as many Great Works as there are living realms.
+  the final works remain multi-decade efforts even for very learned realms. The final world
+  era, **Age of Great Works**, opens when every living realm has mastered all sciences and the
+  living realms have completed at least twice as many Great Works as there are living realms. If
+  late civil wars leave one small successor state a single science behind while at least one
+  living realm is fully learned and every other living realm is within one science of mastery,
+  the works threshold still opens the age; late-born breakaway realms also share their parent's
+  later discoveries while at peace, so they are not stranded outside the learned world.
 
 ### 4.5 Politics, culture, religion and society
 
@@ -242,21 +245,98 @@ goods, workers, terrain requirements where relevant, optional technology require
   peace. AI realms use the same actions quarterly based on personality, needs, and relations.
 - Treaties are stored by both sides. Breaking a treaty or embargo harms relations and goodwill.
 
-### 4.7 War and peace
+### 4.7 War, armies, and civil conflict
 
-- War declaration requires a living attacker, no existing war, no active truce, and sufficient
-  military. Declaring tears up treaties and records a war event with its causes (relations,
-  border friction, ambition, old grudges).
-- Each month battles are resolved from military strength, quality, morale, exhaustion, luck, and
-  ruler martial skill. Results shift war score, casualties, exhaustion, and turning points.
-  Logistics, occupation, and exhaustion shape outcomes; regions can be seized and settlements
-  occupied or transferred. A realm whose settlements are all lost is eliminated and its remaining
-  regions are released.
-- Peace can be negotiated by AI or by the player (suing for peace), or forced by exhaustion. Peace
-  records a truce year and a linked event. Truces last 12 years plus 4 years for each earlier war
-  between the same pair in the last 60 years (capped at 32), and both sides get a 15-year war
-  cooldown. AI war scoring penalizes recent own wars (last 30 years) and recent wars against the
-  same target (last 45 years) and declines to start wars above 0.38 war exhaustion;
+#### 4.7.1 Armies on the map
+
+- Every living realm fields one or more first-class `ArmyState` units. They recruit real people
+  from their settlements (0.05 gold per soldier, paid from the treasury as available; unpaid
+  levies arrive with lower spirits), so mustering lowers population; disbanding returns
+  soldiers to their home settlement, while battle, attrition and desertion deaths do not.
+- Desired field strength scales with realm military power, ruler traits and population: about 45%
+  of military power while at war and 18% in peace. Each army has a named notable commander with
+  traits, personality and one of six aspirations (glory, conquest, duty, legacy, wealth,
+  security) shown in the court and army inspector. Commander martial skill, traits (martial,
+  cautious, reckless, ambitious) and ruler martial skill shape battle power.
+- Armies march with weighted A* land pathing (mountains, wetlands, forests and deserts cost more
+  movement than plains). Each month a marching army advances along its path, suffers terrain and
+  distance attrition, and checks supply. Monthly upkeep is `strength × 0.0045` gold; paid months
+  recover supply and morale, while an empty treasury causes supply loss, morale loss and
+  desertion. Armies also forage poorly in hostile or devastated land and recover slowly when
+  idle at home.
+- Army strength is real people, not an abstract counter. Recruitment draws from settlements,
+  battles and attrition kill soldiers and civilians, and captured or destroyed units are removed
+  from the map and the world.
+
+#### 4.7.2 Battles and sieges
+
+- War declaration requires a living attacker, no existing war, no active truce, a free war
+  cooldown and sufficient military. Declaring tears up treaties and records a linked war event
+  with its causes (relations, border friction, ambition, old grudges). Diplomacy, alliances,
+  guarantees and peace all go through the existing `ConflictSim` and `DiplomacySim` rules.
+- Hostile armies that occupy the same district intercept each other and begin a `BattleState`.
+  Battles last up to several monthly rounds. Each round compares effective strength: raw
+  strength, morale, commander martial skill, technology, terrain defence (biomes, rivers),
+  fortification bonus (walls, capital, settlement size) and a seeded luck roll. Damage is
+  bounded per round (2%–20% of the weaker side) so battles are decisive without instantly
+  erasing armies. Casualties reduce army strength, kill civilians in the district, and update
+  the war's casualties, war score, exhaustion and both realms' morale and military power.
+- A broken army retreats toward its home region; a destroyed army is disbanded. Each battle
+  records a linked chronicle entry with place, terrain, generals, losses and outcome, plus the
+  war's turning-point list.
+- Armies march on enemy settlements and besiege them. Siege progress depends on besieger
+  strength, siege technology, fortifications and supply; a siege that stalls or whose army
+  leaves is lifted, one that succeeds captures the settlement and transfers its district.
+  Captured settlements keep their new owner at peace and are marked as occupied only while the
+  war continues: peace, elimination or another war ending clears the occupation marks, and
+  districts ceded as indemnity at peace are not marked occupied.
+- A realm whose settlements are all lost is eliminated; its armies are removed and its remaining
+  regions released. Peace can be negotiated by AI or the player (suing for peace) or forced by
+  exhaustion; the map result stands, and a decisive war score (≥45) with no occupied ground
+  takes a frontier district as indemnity. Peace records truces that last 12 years plus 4 years
+  for each earlier war between the same pair in the last 60 years (capped at 32), and both sides
+  get a 15-year war cooldown. AI war scoring penalizes recent own wars and wars against the same
+  target and declines to start wars above 0.38 war exhaustion.
+
+#### 4.7.3 Civil wars, rebellions and coups
+
+- Internal conflict is a real system (`CivilWarSim`, `RevoltState`), not only an event. Annual
+  risk is computed from conditions: lowest class satisfaction and faction power/loyalty,
+  religious minority share against toleration and religious tension, cultural minority share,
+  distance from the capital, unrest, stability/legitimacy, government type, existing autonomy
+  and blocked personal aspirations among the seed settlement's citizens (stalled aims for land,
+  office, learning, military honour or advancement). Existing crisis secession events delegate
+  to the same system, so there is one path.
+- When risk exceeds 0.72 and the realm is off its 36-year revolt cooldown, a disloyal settlement
+  (the most discontented non-capital) rises. A one-settlement realm can also split when it holds
+  a frontier district for the new rebel capital and risk is severe (0.88+), so tiny successor
+  states do not endlessly fracture. The cause is chosen from the dominant pressure: `autonomy`
+  (frontier/cultural distance), `class` (disaffected lower classes or blocked aspirations),
+  `religious` (minority faith) or `pretender` (dynastic claimant). A real breakaway
+  `CivilizationState` is created with `is_rebel`, parent realm, cause, government, ruler,
+  capital, territory (the seed settlement and nearby districts of the same class/faith/culture
+  cluster), population (migrated from the parent), army, colours and a `WarState` with
+  `is_civil_war` and `revolt_id`.
+- The war is fought by the same on-map armies, battles and sieges. If the rebel realm loses its
+  last district or its government collapses, the revolt ends crushed; if the old parent capital
+  falls to the rebels, they win independence. Active revolts can also
+  resolve through war score or negotiation. Outcomes are `independent` (breakaway realm keeps
+  its territory), `autonomy` (rebel districts return with a raised autonomy level/regions),
+  `reform` (parent keeps territory but changes government/laws/ruler concessions and stability),
+  or `crushed` (parent restores control, territory returns and the rebellion is suppressed).
+  Independence leaves the breakaway state alive with its own government, ruler and laws under a
+  mutual 18-year truce with its parent; `parent_civ_id` keeps the historical kin link for
+  scholarship sharing. The inspector and God Mode treat an independent former breakaway as a
+  sovereign realm, while its protected `is_rebel` marker keeps it out of AI war pools so
+  400-year successor demographics remain stable.
+  Outcomes change borders, government type, ruler, laws, autonomy, legitimacy, stability and
+  realm statistics, record linked civil-war events, and can spawn follow-up claims/revolts.
+  Breakaway realms keep their parent's scholarship: they inherit known sciences at secession and
+  share later parent discoveries while at peace, so an independent successor is not permanently
+  stranded outside the learned world.
+- God Mode can trigger a civil war in a selected realm with a chosen cause and name, and can
+  resolve an active one as independence, autonomy, reform or suppression, or make the selected
+  realm join the rebels or the parent.
 
 ### 4.8 History and causality
 
@@ -300,18 +380,25 @@ and Manage worlds.
   biome shading, individual trees, mountain relief, animated rivers, curved roads, bridges,
   caravans, boats, birds, smoke, fields, ports, weather clouds and settlement clusters that grow
   with population, tier, culture and buildings. Citizens visibly move near their homes at close
-  zoom. Smooth zoom, pan, focus on double-click, camera follow, hover tooltips and selection
-  highlights. Graphics quality presets, LOD, reduced motion and citizen/weather toggles.
+  zoom. Armies appear as animated banners and moving figure columns in realm or rebel colours
+  with strength and health bars, march/siege/retreat labels and commander names; battles show
+  an animated clash, side arrows, both health bars and a victor flash; besieged settlements show
+  a siege ring; occupied districts are hatched; breakaway realms and civil-war borders use rebel
+  colours. Armies, battle clashes, revolts and rebel realms are clickable (inspect) and armies
+  can be followed by the camera. Smooth zoom, pan, focus on double-click, camera follow, hover
+  tooltips and selection highlights. Graphics quality presets, LOD, reduced motion and
+  citizen/weather toggles.
 - **Top bar:** identity and date, time controls (+ Month, + Year, + 10 Years), God Tools in God
   Mode, and modal shortcuts.
 - **Left rail:** twelve-layer selector and fit-map button; control hints.
 - **Inspector:** world, citizen, building, religion, district, settlement, realm, notable, war,
-  and route panels, with charts, lists, deep culture/faith/society/citizen sections, Follow
-  controls, and role-appropriate action controls.
+  army, battle, revolt/breakaway realm, and route panels, with charts, lists, deep
+  culture/faith/society/citizen sections, Follow controls, and role-appropriate action controls.
 - **Ticker:** latest important event and a Timeline shortcut.
 - **Overlays:** title screen over a live generated showcase world; New World dialog with a real
-  preview and four roles; Save/Load; Settings; How to Play; Powers; God Tools; Chronicle (with
-  Religion and Society filters); World Atlas; pause menu.
+  preview and four roles; Save/Load; Settings; How to Play; Powers; God Tools (including army
+  and civil-war controls); Chronicle (with Religion and Society filters; wars, battles, sieges,
+  conquests, revolts and civil wars are `war` entries); World Atlas; pause menu.
 - **Theme:** deep blue-slate surfaces, warm gold accent, Cormorant Garamond display type, Manrope
   body type, realm colour palette (plus a colorblind-safe alternative), high-contrast option,
   text scaling, reduced motion, graphics quality, animation toggles and soft population limits.
@@ -335,6 +422,8 @@ and Manage worlds.
 | Disasters | 5 plus configurable epidemics |
 | Map layers | 12 |
 | World powers | 4 (Steward) plus full God Tools |
+| Civil war causes | 4 (autonomy, class, religious, pretender) |
+| Civil war outcomes | 4 (independence, autonomy, reform, crushed) |
 | Candidate roles | 4 (Observer, Steward, Manage, God Mode) |
 | Save slots | 6 + autosave |
 
@@ -356,6 +445,13 @@ and Manage worlds.
   victor cannot return every decade to take one more district. War score is driven by ruler
   traits, relative strength, exhaustion, and luck; peace follows exhaustion or negotiated
   settlement.
+- **Armies and civil wars:** army target strength is tuned to about 45% of military power in
+  war and 18% in peace, battle damage to 2%–20% of the weaker side per round, civilian loss to
+  at most 0.8% of district population per battle round (bounded by casualties), and monthly
+  upkeep to 0.0045 gold per soldier. Paid months recover 0.02 supply; unpaid months cost supply,
+  morale and deserters. Civil war risk triggers at 0.72 with a 36-year cooldown per realm, so
+  civil wars are serious crises rather than frequent noise. The 400-year soak profiles were
+  re-measured after these values were set; results are in `docs/PLAYTESTING.md`.
 - **Late game:** after full mastery (about years 203–240; measured 204–239 for the first realm
   across the soak profiles), Great Works turn surplus treasury, stores, and research into national
   projects that take years and leave permanent effects on the realm. Exclusive traditions and long
@@ -376,13 +472,16 @@ and Manage worlds.
 Balance is checked with `tests/balance_probe.gd` and the headless test suite; see
 `docs/PLAYTESTING.md` for measured outcomes and known rough edges.
 
-## 8. Out of scope for 0.10.0
+## 8. Out of scope for 0.11.0
 
 - Full per-person simulation of every inhabitant: population is simulated by cohorts and classes,
   while 2–6 named representative citizens per settlement carry visible individual lives,
-  aspirations and histories; rulers, governors and notables are individually simulated.
+  aspirations and histories; rulers, governors, generals and notables are individually simulated.
 - Navies and naval warfare (sea lanes affect trade, migration and visible boats only).
-- Armies as individual map units: war is resolved by monthly campaign/battle abstraction, not
-  tactical micromanagement.
+- Tactical battle control: armies are simulated units with operational orders (march, besiege,
+  hold, retreat), not a real-time tactical battlefield; battles resolve automatically each month.
+- A player-drafted peace-terms screen: peace is mediated by war score, exhaustion and the
+  existing sue-for-peace/AI-peace system (occupation and decisive war results are already
+  reflected), with God Mode able to end wars and resolve civil wars directly.
 - Multiple planets or maps in one world, mod browser, multiplayer, cloud saves, localisation, and
   audio.

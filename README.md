@@ -32,6 +32,18 @@ culture, governments and history directly in **God Mode**.
   and industrial — shape class wealth, mobility, stability, taxation and development.
 - **Politics that reacts.** 13 governments, 13 laws, legitimacy, stability, factions, reforms,
   elections, coups, revolutions, successions, secessions, taxes, and administration capacity.
+- **Living warfare on the map.** Real armies are raised from actual population, march along
+  weighted land routes, eat, desert and draw upkeep from the treasury, and are led by named
+  commanders with personalities and ambitions. Hostile armies fight animated battles decided by
+  strength, command, technology, morale, terrain, rivers and fortifications; sieges run for
+  months and can succeed or fail; captured settlements and districts change hands and stay
+  changed in the peace. War score, exhaustion, casualties, population, diplomacy and truces
+  follow what happened on the map.
+- **Civil wars and rebellions.** Disloyal classes, religious or cultural minorities, frontier
+  districts and rival pretenders can break away into a real rebel realm with its own territory,
+  capital, ruler, army and war. Civil wars can end in independence, autonomy, reform or a
+  crushing victory, changing borders, governments, rulers, laws and autonomy; risk grows from
+  society, faith, culture, class satisfaction, aspirations, distance and stability.
 - **Diplomacy with reasons.** Relations are explained line by line (borders, trade, culture,
   rulers, grudges). Gifts, non-aggression pacts, trade agreements, alliances, embargoes, unions,
   wars, truces, and absorption.
@@ -52,11 +64,14 @@ culture, governments and history directly in **God Mode**.
   support. Click or double-click citizens, buildings, settlements or districts to inspect or
   focus; follow a citizen or settlement.
 - **Twelve map layers:** Terrain, Political, Population, Climate, Resources, Economy, Infrastructure,
-  Trade, Culture, Religion, Society, and Environment.
+  Trade, Culture, Religion, Society, and Environment. Armies, battles, sieges, occupied districts,
+  rebel borders and breakaway realms are drawn over the map on every layer.
 - **Four roles:** Observer, Steward (four world powers with cooldowns), Manage (rule one realm),
   and God Mode (direct creation and editing of realms, settlements, borders, populations,
   resources, terrain, climate, faith, culture, governments, leaders, technology, laws, treaties,
-  wars and historical events without resetting the world).
+  wars and historical events without resetting the world; in God Mode, spawn, strengthen, move,
+  besiege, hold and disband armies, trigger civil wars and resolve them as independence, autonomy,
+  reform or suppression).
 - **Condition-driven world events.** Schisms, new faiths, cultural movements, charismatic leaders,
   dynasties ending, rebellions, government changes, golden ages, plagues, migrations, revivals,
   discoveries and new realms from ruins all arise from simulation state and appear in the causal
@@ -127,7 +142,9 @@ The main scene is `res://scenes/main/Main.tscn`.
 | Input | Action |
 | --- | --- |
 | Click citizen / building / settlement marker / district | Inspect that individual, structure, settlement or district |
+| Click army banner / battle clash / rebel realm or revolt marker | Inspect the army, battle, breakaway realm or civil war |
 | Double-click citizen, building, settlement or district | Smoothly focus the camera there |
+| Follow button in an inspector | Track a citizen, settlement, notable or army with the camera |
 | Drag / mouse wheel | Pan / zoom the map |
 | `G` | Open God Tools (God Mode only) |
 | `Space` | Pause or resume time |
@@ -146,8 +163,9 @@ window.
 The repository ships four headless Godot test entry points:
 
 ```bash
-# 574 data, simulation, causality, economy, diplomacy, war, Great Works, save/load and 400-year soak checks
-# (the soak runs three seeded 400-year worlds in parallel and takes about 3 minutes)
+# 688 data, simulation, causality, economy, diplomacy, war, armies, civil wars, Great Works,
+# save/load and 400-year soak checks
+# (the soak runs three seeded 400-year worlds in parallel and takes about 5 minutes)
 godot --headless --path . --script res://tests/run_tests.gd
 
 # Quick run without the soak during development (about 5 seconds)
@@ -166,9 +184,9 @@ godot --headless --path . --script res://tests/deep_sim_tests.gd
 godot --headless --path . --script res://tests/ui_god_smoke.gd
 ```
 
-Current result on Godot 4.8 Stable (Linux): **574 passed, 0 failed** (536 fast checks plus 38
-soak checks, about 4–5 minutes), deep-system tests pass (**233 checks**), UI smoke and God UI smoke
-exit with **0 errors**. The suite covers:
+Current result on Godot 4.8 Stable (Linux): **688 passed, 0 failed** (650 fast checks plus 38
+soak checks, about 5–6 minutes on the shared VM), deep-system tests pass (**233 checks**), UI smoke
+and God UI smoke exit with **0 errors**. The suite covers:
 
 - data pack integrity and cross-references;
 - world generation validity (4 seeds: sizes, neighbours, biomes, deposits, capitals, rulers);
@@ -189,6 +207,13 @@ exit with **0 errors**. The suite covers:
 - laws, cooldowns, tax clamping, reforms, costs, and cooldowns;
 - gifts, cooldowns, treaties, refusals, embargoes, and invalid kinds;
 - war declaration, battles, invariants during war, negotiated peace and truces;
+- on-map armies, battles and civil wars: seeded army materialization and battles, named
+  commanders with traits and ambitions, ruler and population effects on army size, recruitment
+  and disband population flows, upkeep and desertion, A* pathing and march attrition, battle
+  outcomes and civilian losses, sieges, capture and occupation, every revolt cause and outcome
+  (independence, autonomy, reform, crushed and negotiated), God Mode spawn/command/join/resolve
+  actions and guards, save/load continuation and legacy-save backfill, snapshots and chronicle
+  entries;
 - building, infrastructure upgrade, and founding a new settlement;
 - save/load round-trip equality, backup recovery, corruption/newer-version/truncated rejection,
   settings persistence, and deterministic continuation after loading;
@@ -260,7 +285,7 @@ export_presets.cfg     Web (no-threads) export preset
 - [Playtesting](docs/PLAYTESTING.md) — automated results, browser verification notes, findings,
   balance probes, and a manual checklist.
 - [Roadmap](docs/ROADMAP.md) — near- and long-term plans.
-- [Changelog](CHANGELOG.md) — what is in 0.10.0, 0.9.0 and what was fixed along the way.
+- [Changelog](CHANGELOG.md) — what is in 0.11.0, 0.10.0, 0.9.0 and what was fixed along the way.
 
 ## Design principles
 
