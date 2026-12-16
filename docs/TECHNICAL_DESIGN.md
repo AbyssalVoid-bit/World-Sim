@@ -134,8 +134,15 @@ and steps manually via `step_months(n)`, which pauses automatic time.
   and average admin efficiency, and completes it with permanent modifiers, prestige, a linked
   event, and a start event on the next project. Player-controlled realms start works from the
   realm panel in Manage mode; Spark of Insight adds 50 progress to an active work after mastery.
+  Completion uses the saved start event for duration when it survives, omits that cause and says
+  "After long effort" when compaction or a legacy save left no start event, and never invents a
+  one-year build.
 - **Conflict:** resolves battles for active wars, updates occupation and war score, checks for
-  peace and elimination, and records linked events.
+  peace and elimination, and records linked events. Quarterly AI war decisions call
+  `ai_can_seek_war` (at-war, 0.38 exhaustion, stability, treasury and cooldown gates),
+  `war_score_for_target` (with recent own-war and pair-war penalties and the shared
+  `war_strength_ratio`), and `war_rationale` separately, so penalty sentences affect only the
+  score and never become declaration causes.
 - **Politics:** monthly administration and updates of stability, legitimacy, unrest, military,
   and war exhaustion; annual step handles aging and ruler death/succession, factions, crises, and
   possible secession.
@@ -273,8 +280,8 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
   `_trade_partners_sig`, `_reach_cache`) and cleared annually or when settlements/founding change.
   Settlement lookup indexes are built lazily, neighbour/border/reach queries are cached, simulation
   context objects are reused, AI construction is staggered across the year, and stock quantities
-  are capped. In the final run the 400-year soak profiles took 124.8, 150.9 and 175.1 seconds of
-  worker time (176.8 s wall, three workers in parallel) on a two-core VM; earlier passes took
+  are capped. In the final run the 400-year soak profiles took 100.9, 138.1 and 162.9 seconds of
+  worker time (164.3 s wall, three workers in parallel) on a two-core VM; earlier passes took
   150–228 seconds of worker time, so expect roughly 2–4 minutes depending on machine load.
 - Balance-only probes: a development build simulated 12 months at 32 settlements in ~0.9 s
   (quarterly AI and diplomacy dominated; caching reachability reduced diplomacy cost). In the
@@ -286,8 +293,8 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
 
 ## 9. Testing and CI
 
-- `tests/run_tests.gd` (SceneTree script, Godot headless): 14 groups, 516 checks (481 fast checks
-  plus 35 soak checks). Tests use `SaveManager.configure_for_tests("user://test_saves")` and clean
+- `tests/run_tests.gd` (SceneTree script, Godot headless): 14 groups, 539 checks (501 fast checks
+  plus 38 soak checks). Tests use `SaveManager.configure_for_tests("user://test_saves")` and clean
   up files before and after. World-state hashing canonicalises ints/floats and sorts keys so exact
   JSON comparisons ignore numeric type representation.
 - `tests/soak_core.gd`, `tests/soak_worker.gd`, and `tests/soak_test.gd`: the deterministic
@@ -297,8 +304,9 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
   concurrently, collects JSON reports under `user://test_soak_results/`, adds three cross-seed
   checks, and integrates every check into `run_tests.gd`. Each profile checks Great Works starts
   and completions after mastery, state/prestige/effects, war totals and per-pair caps, and the
-  final Age of Great Works era; the save probe runs at year 240 so it covers active and completed
-  works. Save round-trip and 20-year continuation comparisons use the same canonical int/float and
+  final Age of Great Works era; every war declaration event and saved war record is scanned with
+  `ConflictSim.penalty_cause_fragments` to prove no weariness penalty text appears in a cause. The
+  save probe runs at year 240 so it covers active and completed works. Save round-trip and 20-year continuation comparisons use the same canonical int/float and
   sorted-key digest as the main suite. Run `-- --no-soak` to skip the soak during quick development.
 - `tests/ui_smoke.gd`: instantiates `res://scenes/main/Main.tscn` using an isolated save
   directory (`user://test_ui_saves`, configured with `SaveManager.configure_for_tests` and cleaned

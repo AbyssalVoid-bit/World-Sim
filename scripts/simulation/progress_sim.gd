@@ -9,15 +9,6 @@ static func is_mastered(civ: CivilizationState) -> bool:
 	return TechnologySim.is_fully_learned(civ)
 
 
-static func total_pop(world: WorldState, civ: CivilizationState) -> float:
-	var total: float = 0.0
-	for sid: int in civ.settlement_ids:
-		var s: SettlementState = world.settlement(sid)
-		if s != null and s.civ_id == civ.id:
-			total += s.population
-	return total
-
-
 static func completed_count(civ: CivilizationState) -> int:
 	var n: int = 0
 	for wid: String in civ.great_works:
@@ -30,23 +21,11 @@ static func work_cost(world: WorldState, civ: CivilizationState, wid: String) ->
 	var def: Dictionary = GameData.great_works.get(wid, {})
 	if def.is_empty():
 		return {"gold": 0.0, "goods": {}}
-	var scale: float = 1.0 + 0.02 * float(civ.settlement_ids.size()) + total_pop(world, civ) / 2500.0
+	var scale: float = 1.0 + 0.02 * float(civ.settlement_ids.size()) + ConflictSim.total_pop(world, civ) / 2500.0
 	var goods: Dictionary = {}
 	for gid: String in def.get("goods", {}):
 		goods[gid] = float(def["goods"][gid])
 	return {"gold": ceil(float(def.get("gold", 0.0)) * scale * 100.0) / 100.0, "goods": goods}
-
-
-static func available_works(civ: CivilizationState) -> Array[String]:
-	var out: Array[String] = []
-	var done: int = completed_count(civ)
-	for wid: String in GameData.great_works:
-		if bool(civ.great_works.get(wid, false)):
-			continue
-		if done < int(GameData.great_works[wid].get("min_works", 0)):
-			continue
-		out.append(wid)
-	return out
 
 
 static func _realm_stock(world: WorldState, civ: CivilizationState, gid: String) -> float:
@@ -206,8 +185,13 @@ static func _complete_work(world: WorldState, civ: CivilizationState, extra_caus
 	var wname: String = str(def.get("name", wid))
 	var start_event: int = civ.great_work_start_event
 	var start_ev: Dictionary = Chronicle.event_by_id(world, start_event)
-	var start_year: int = int(start_ev.get("year", world.year))
-	var duration: int = maxi(1, world.year - start_year)
+	var has_start_event: bool = not start_ev.is_empty()
+	var duration: int = 0
+	if has_start_event:
+		duration = maxi(1, world.year - int(start_ev.get("year", world.year)))
+	var span_text: String = "After long effort,"
+	if has_start_event:
+		span_text = "After %d %s," % [duration, "year" if duration == 1 else "years"]
 	civ.great_works[wid] = true
 	civ.active_great_work = ""
 	civ.great_work_progress = 0.0
@@ -224,7 +208,7 @@ static func _complete_work(world: WorldState, civ: CivilizationState, extra_caus
 	var eff_text: String = TechnologySim.effects_summary(def.get("effects", {}))
 	var causes: Array[String] = ["%s invested years of scholarly and public effort in the %s." % [civ.name, wname]]
 	var cause_ids: Array[int] = []
-	if start_event > 0:
+	if start_event > 0 and has_start_event:
 		cause_ids.append(start_event)
 	if extra_cause_id > 0 and not cause_ids.has(extra_cause_id):
 		cause_ids.append(extra_cause_id)
@@ -234,7 +218,7 @@ static func _complete_work(world: WorldState, civ: CivilizationState, extra_caus
 	if first_world:
 		title = "%s completes the first %s in the world" % [civ.name, wname]
 	var eid: int = world.record_event("work", title,
-		"After %d years, %s has completed the %s in %s. %s %s" % [duration, civ.name, wname, loc, str(def.get("description", "")), "It will long serve the realm: %s." % eff_text],
+		"%s %s has completed the %s in %s. %s %s" % [span_text, civ.name, wname, loc, str(def.get("description", "")), "It will long serve the realm: %s." % eff_text],
 		3, {"civ_ids": [civ.id], "settlement_id": cap.id if cap != null else -1, "region_id": region_id,
 			"causes": causes, "cause_ids": cause_ids,
 			"immediate": "The realm gains %s and %d prestige." % [eff_text, int(round(float(def.get("prestige", 6.0))))],

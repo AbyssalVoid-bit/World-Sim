@@ -3,6 +3,10 @@ extends RefCounted
 ## Abstract strategic conflict: war declarations, quarterly battles, casualties,
 ## occupation of border districts, peace treaties, and state collapse.
 
+const WAR_CAUSE_BANNED: Array[String] = [
+	"unpopular at home", "war weariness", "weighs on the realm", "recent wars with",
+]
+
 
 static func civ_at_war(world: WorldState, cid: int) -> bool:
 	for w: WarState in world.wars:
@@ -19,7 +23,7 @@ static func war_exhaustion_for(war: WarState, cid: int) -> float:
 	return war.exhaustion_att if war.attacker == cid else war.exhaustion_def
 
 
-static func _total_pop(world: WorldState, civ: CivilizationState) -> float:
+static func total_pop(world: WorldState, civ: CivilizationState) -> float:
 	var total: float = 0.0
 	for sid: int in civ.settlement_ids:
 		var s: SettlementState = world.settlement(sid)
@@ -178,8 +182,8 @@ static func _battle(world: WorldState, war: WarState) -> void:
 	war.battles += 1
 	war.last_year = world.year
 	# Casualties: the losing side suffers more people and soldiers.
-	var pop_att: float = _total_pop(world, attacker)
-	var pop_def: float = _total_pop(world, defender)
+	var pop_att: float = total_pop(world, attacker)
+	var pop_def: float = total_pop(world, defender)
 	var att_cas: float = pop_att * 0.0022 * (0.65 + (1.0 - share_att) * 1.35) * rng.randf_range(0.75, 1.25)
 	var def_cas: float = pop_def * 0.0022 * (0.65 + share_att * 1.35) * rng.randf_range(0.75, 1.25)
 	att_cas = minf(att_cas, maxf(0.0, pop_att - 20.0) * 0.3)
@@ -272,7 +276,7 @@ static func _strength(civ: CivilizationState, rng: RandomNumberGenerator, defend
 static func _war_casualties(world: WorldState, civ: CivilizationState, casualties: float) -> void:
 	if casualties <= 0.0:
 		return
-	var total: float = _total_pop(world, civ)
+	var total: float = total_pop(world, civ)
 	if total <= 0.0:
 		return
 	for sid: int in civ.settlement_ids:
@@ -439,6 +443,100 @@ static func recent_pair_wars(world: WorldState, a_id: int, b_id: int, years: int
 	return count
 
 
+static func ai_can_seek_war(world: WorldState, civ: CivilizationState) -> bool:
+	if civ == null or not civ.alive or Simulation.is_player_controlled(world, civ):
+		return false
+	if civ_at_war(world, civ.id) or civ.war_exhaustion > 0.38 or civ.stability < 0.36 or civ.treasury < 22.0:
+		return false
+	if civ.war_cooldown > world.tick_count:
+		return false
+	return true
+
+
+static func war_strength_ratio(civ: CivilizationState, other: CivilizationState) -> float:
+	var my_str: float = civ.military * (0.62 + 0.38 * civ.stability)
+	var their_str: float = other.military * (0.62 + 0.38 * other.stability) * 1.14
+	return my_str / maxf(their_str, 1.0)
+
+
+static func war_score_for_target(world: WorldState, civ: CivilizationState, other: CivilizationState, my_pop: float, other_pop: float, recent_own_count: int, pair_wars_recent: int) -> float:
+	var rel: float = civ.relation_with(other.id)
+	var ratio: float = war_strength_ratio(civ, other)
+	var score: float = 0.0
+	score += (float(civ.personality.get("martial", 0.5)) - 0.5) * 0.9
+	score += (float(civ.personality.get("expansive", 0.5)) - 0.5) * 0.7
+	score += (float(civ.personality.get("risk", 0.5)) - 0.5) * 0.5
+	score += Effects.ai_bias(civ, "war") * 0.55
+	score += (0.25 - clampf(rel / 100.0, -0.4, 0.6)) * 0.9
+	score += clampf((ratio - 1.0) * 0.8, -0.45, 0.45)
+	score += (civ.stability - 0.55) * 0.5
+	# Repeated campaigns against the same neighbour are costly and unpopular.
+	# These are decision penalties only; war_rationale never cites them.
+	score -= float(pair_wars_recent) * 0.24
+	score -= float(recent_own_count) * 0.10
+	if civ.ruler != null:
+		if civ.ruler.traits.has("martial"):
+			score += 0.16
+		if civ.ruler.traits.has("ambitious"):
+			score += 0.12
+		if civ.ruler.traits.has("reckless"):
+			score += 0.1
+		if civ.ruler.traits.has("diplomatic") or civ.ruler.traits.has("just") or civ.ruler.traits.has("cautious"):
+			score -= 0.14
+	if civ.food_security < 0.9:
+		score += 0.2
+	if other.stability < 0.4:
+		score += 0.15
+	var allied_threat: bool = false
+	for ally: CivilizationState in world.civs:
+		if ally.alive and ally.id != other.id and ally.id != civ.id:
+			if ally.treaty_with(other.id, "alliance") and ally.relation_with(other.id) > 50.0 and ally.military > civ.military * 0.7:
+				allied_threat = true
+				break
+	if allied_threat:
+		score -= 0.28
+	# AI should not attack a much weaker harmless neighbor without reason.
+	if other_pop < civ_pop_ratio_target(my_pop) and rel > 10.0:
+		score -= 0.2
+	return score
+
+
+static func war_rationale(civ: CivilizationState, other: CivilizationState) -> Array[String]:
+	# Pro-war motives only. War weariness and repeat-pair penalties stay in
+	# war_score_for_target and must never become a declaration cause.
+	var rel: float = civ.relation_with(other.id)
+	var ratio: float = war_strength_ratio(civ, other)
+	var reasons: Array[String] = []
+	reasons.append("Relations with %s stand at %d." % [other.name, int(round(rel))])
+	reasons.append("The two realms share a border with room for dispute.")
+	if ratio > 1.2:
+		reasons.append("Military advisers estimate %s is the weaker side (strength ratio %.1f)." % [other.name, ratio])
+	elif ratio < 0.85:
+		reasons.append("Military advisers warn that %s looks stronger (strength ratio %.1f), but ambition outweighs caution." % [other.name, ratio])
+	if civ.ruler != null:
+		if civ.ruler.traits.has("martial"):
+			reasons.append("The martial ruler %s favors a show of force." % civ.ruler.name)
+		if civ.ruler.traits.has("ambitious"):
+			reasons.append("The ambitious ruler %s seeks new territory and prestige." % civ.ruler.name)
+		if civ.ruler.traits.has("reckless"):
+			reasons.append("The reckless ruler %s discounts the risks of war." % civ.ruler.name)
+	if civ.food_security < 0.9:
+		reasons.append("Food insecurity at home makes %s's granaries and farmland tempting." % other.name)
+	if other.stability < 0.4:
+		reasons.append("Unrest in %s suggests a quick victory." % other.name)
+	return reasons
+
+
+static func penalty_cause_fragments(causes: Array) -> Array[String]:
+	var found: Array[String] = []
+	for raw: Variant in causes:
+		var text: String = str(raw).to_lower()
+		for phrase: String in WAR_CAUSE_BANNED:
+			if text.contains(phrase) and not found.has(phrase):
+				found.append(phrase)
+	return found
+
+
 static func make_peace(world: WorldState, war: WarState, reason: String, by_player: bool = false) -> int:
 	if not war.active:
 		return war.end_event_id
@@ -541,19 +639,16 @@ static func ai_quarterly(world: WorldState, civ: CivilizationState) -> void:
 			var other_id: int = w.defender if w.attacker == civ.id else w.attacker
 			sue_for_peace(world, civ.id, other_id, false)
 	# 2. Consider declaring a new war (at most one per quarter, and not while already fighting).
-	if civ_at_war(world, civ.id) or civ.war_exhaustion > 0.38 or civ.stability < 0.36 or civ.treasury < 22.0:
-		return
-	if civ.war_cooldown > world.tick_count:
+	if not ai_can_seek_war(world, civ):
 		return
 	var rng: RandomNumberGenerator = world.rng("war")
-	var my_pop: float = _total_pop(world, civ)
+	var my_pop: float = total_pop(world, civ)
 	if civ.military < my_pop * 0.03 or my_pop < 80.0:
 		return
 	# War weariness lingers: recent campaigns make fresh wars less attractive.
 	var recent_own_count: int = recent_own_wars(world, civ.id, 30)
 	var best_target: CivilizationState = null
 	var best_score: float = -999.0
-	var best_reasons: Array[String] = []
 	for other: CivilizationState in world.civs:
 		if other.id == civ.id or not other.alive:
 			continue
@@ -565,75 +660,16 @@ static func ai_quarterly(world: WorldState, civ: CivilizationState) -> void:
 			continue
 		if not world.border_contact(civ.id, other.id):
 			continue
-		var other_pop: float = _total_pop(world, other)
+		var other_pop: float = total_pop(world, other)
 		if other_pop < 60.0:
 			continue
-		var rel: float = civ.relation_with(other.id)
-		var my_str: float = civ.military * (0.62 + 0.38 * civ.stability)
-		var their_str: float = other.military * (0.62 + 0.38 * other.stability) * 1.14
 		if other.treaty_with(civ.id, "alliance"):
 			continue
-		var ratio: float = my_str / maxf(their_str, 1.0)
 		var pair_wars_recent: int = recent_pair_wars(world, civ.id, other.id, 45)
-		var score: float = 0.0
-		score += (float(civ.personality.get("martial", 0.5)) - 0.5) * 0.9
-		score += (float(civ.personality.get("expansive", 0.5)) - 0.5) * 0.7
-		score += (float(civ.personality.get("risk", 0.5)) - 0.5) * 0.5
-		score += Effects.ai_bias(civ, "war") * 0.55
-		score += (0.25 - clampf(rel / 100.0, -0.4, 0.6)) * 0.9
-		score += clampf((ratio - 1.0) * 0.8, -0.45, 0.45)
-		score += (civ.stability - 0.55) * 0.5
-		# Repeated campaigns against the same neighbour are costly and unpopular.
-		score -= float(pair_wars_recent) * 0.24
-		score -= float(recent_own_count) * 0.10
-		if civ.ruler != null:
-			if civ.ruler.traits.has("martial"):
-				score += 0.16
-			if civ.ruler.traits.has("ambitious"):
-				score += 0.12
-			if civ.ruler.traits.has("reckless"):
-				score += 0.1
-			if civ.ruler.traits.has("diplomatic") or civ.ruler.traits.has("just") or civ.ruler.traits.has("cautious"):
-				score -= 0.14
-		if civ.food_security < 0.9:
-			score += 0.2
-		if other.stability < 0.4:
-			score += 0.15
-		var allied_threat: bool = false
-		for ally: CivilizationState in world.civs:
-			if ally.alive and ally.id != other.id and ally.id != civ.id:
-				if ally.treaty_with(other.id, "alliance") and ally.relation_with(other.id) > 50.0 and ally.military > civ.military * 0.7:
-					allied_threat = true
-					break
-		if allied_threat:
-			score -= 0.28
-		# AI should not attack a much weaker harmless neighbor without reason.
-		if other_pop < civ_pop_ratio_target(my_pop) and rel > 10.0:
-			score -= 0.2
+		var score: float = war_score_for_target(world, civ, other, my_pop, other_pop, recent_own_count, pair_wars_recent)
 		if score > best_score:
 			best_score = score
 			best_target = other
-			var reasons: Array[String] = []
-			reasons.append("Relations with %s stand at %d." % [other.name, int(round(rel))])
-			reasons.append("The two realms share a border with room for dispute.")
-			if ratio > 1.2:
-				reasons.append("Military advisers estimate %s is the weaker side (strength ratio %.1f)." % [other.name, ratio])
-			elif ratio < 0.85:
-				reasons.append("Military advisers warn that %s looks stronger (strength ratio %.1f), but ambition outweighs caution." % [other.name, ratio])
-			if civ.ruler != null:
-				if civ.ruler.traits.has("martial"):
-					reasons.append("The martial ruler %s favors a show of force." % civ.ruler.name)
-				if civ.ruler.traits.has("ambitious"):
-					reasons.append("The ambitious ruler %s seeks new territory and prestige." % civ.ruler.name)
-				if civ.ruler.traits.has("reckless"):
-					reasons.append("The reckless ruler %s discounts the risks of war." % civ.ruler.name)
-			if civ.food_security < 0.9:
-				reasons.append("Food insecurity at home makes %s's granaries and farmland tempting." % other.name)
-			if other.stability < 0.4:
-				reasons.append("Unrest in %s suggests a quick victory." % other.name)
-			# Recent-war penalties affect the score only; they are not motives for
-			# war and must not be passed to the declaration event as causes.
-			best_reasons = reasons
 	if best_target == null:
 		return
 	if best_score < 0.18:
@@ -645,7 +681,9 @@ static func ai_quarterly(world: WorldState, civ: CivilizationState) -> void:
 	var pretext: int = DiplomacySim.recent_shared_event_id(world, civ.id, best_target.id, ["diplomacy", "politics"])
 	if pretext > 0:
 		cause_ids.append(pretext)
-	declare_war(world, civ.id, best_target.id, best_reasons, cause_ids, 0)
+	# Narrative rationale is built separately from the scoring penalties.
+	var reasons: Array[String] = war_rationale(civ, best_target)
+	declare_war(world, civ.id, best_target.id, reasons, cause_ids, 0)
 
 
 static func civ_pop_ratio_target(my_pop: float) -> float:

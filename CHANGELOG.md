@@ -38,7 +38,7 @@ All notable changes to WORLDSEED are recorded here. The format follows
   except short single-year gaps, and single-settlement realms operate their local market);
   chronicle growth, multi-step causal links, and reference-safe compaction; and a year-240 save
   that round-trips to the same state and continues identically for 20 years. The soak is part of
-  `tests/run_tests.gd` (516 checks total, about 3 minutes) and CI; `-- --no-soak` skips it for
+  `tests/run_tests.gd` (539 checks total, about 3 minutes) and CI; `-- --no-soak` skips it for
   quick development runs. Standalone reports are written under `user://test_soak_results/`.
 - **Regression checks:** trade partner cache keys are tested against infrastructure and sea-trade
   changes; the migration probe now grows a copy of the short-run world until a connected
@@ -65,10 +65,16 @@ All notable changes to WORLDSEED are recorded here. The format follows
 - **Late-game pacing:** after the technology tree finishes, research points and administrative
   capacity keep shaping the realm through Great Works; world eras can advance to Age of Great
   Works.
+- **Shared helpers and dead-code cleanup:** `ProgressSim` now uses `ConflictSim.total_pop` as its
+  single realm population total, `war_strength_ratio` is shared by scoring and rationale, and the
+  unused `available_works` helper was removed. The soak scans every war declaration and war record
+  for penalty causes; the main suite adds focused checks for score penalties, weariness/cooldown
+  gates, pro-war rationale, an integrated `ai_quarterly` declaration, and lost-start-event
+  completion text.
 - **Performance:** lazy settlement indexes, cached neighbours/borders/trade reach, reused context
   objects, staggered annual AI construction, stock caps, and reduced economy hot-loop work. The
-  400-year soak profiles complete in roughly 125–175 seconds of worker time on a two-core VM
-  (176.8 seconds soak wall time and 182.2 seconds for the full suite in the final run; allow
+  400-year soak profiles complete in roughly 101–163 seconds of worker time on a two-core VM
+  (164.3 seconds soak wall time and 168.1 seconds for the full suite in the final run; allow
   2–4 minutes depending on machine load for the three parallel workers).
 
 ### Fixed
@@ -86,9 +92,15 @@ All notable changes to WORLDSEED are recorded here. The format follows
   never renumbered, and references to removed events (causes, followed-by, wars, anomalies,
   settlements, and civilization mastery and Great Works pointers) are cleaned so compaction
   cannot break links or duplicate IDs.
-- **War and peace events explain themselves:** declarations cite recent diplomacy or politics
-  events without listing anti-war weariness penalties as motives, and battles, captures,
-  eliminations and peace treaties cite the war's cause chain.
+- **War decisions and causes are separate:** AI target gating and scoring are pure helpers
+  (`ai_can_seek_war`, `war_score_for_target`, shared `war_strength_ratio`; including the own-war
+  and repeat-pair weariness penalties and the 0.38 exhaustion/cooldown gates), while
+  `war_rationale` builds the pro-war cause text passed to `declare_war`. Declaration events and
+  saved war records cite only those motives; no weariness penalty sentence can leak into a cause.
+- **Great Works report honest durations:** a completion whose start event was lost says "After
+  long effort" and omits the dead cause id instead of inventing a one-year build; one-year
+  completions read "After 1 year". AI war declarations cite recent diplomacy or politics events
+  when present, and battles, captures, eliminations and peace treaties cite the war's cause chain.
 - **Diplomacy produced deadlocks:** mutable relations, missing pact renewals and non-expiring
   alliances could freeze a world into permanent war or permanent peace; pacts, incidents, and
   truces now evolve across the whole campaign.

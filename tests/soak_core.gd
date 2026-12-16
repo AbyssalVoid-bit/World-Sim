@@ -464,6 +464,9 @@ static func run_profile(profile_index: int) -> Dictionary:
 	var event_type_counts: Dictionary = {}
 	var treaties_signed_events: int = 0
 	var war_declared_events: int = 0
+	var war_cause_checked_events: int = 0
+	var war_cause_penalty_events: int = 0
+	var war_cause_examples: Array[String] = []
 	var war_peace_events: int = 0
 	var abandoned_events: int = 0
 	var hunger_events: int = 0
@@ -620,6 +623,12 @@ static func run_profile(profile_index: int) -> Dictionary:
 				elif etype == "war":
 					if tl.contains("declares war"):
 						war_declared_events += 1
+						war_cause_checked_events += 1
+						var bad_fragments: Array[String] = ConflictSim.penalty_cause_fragments(fe.get("causes", []))
+						if not bad_fragments.is_empty():
+							war_cause_penalty_events += 1
+							if war_cause_examples.size() < 3:
+								war_cause_examples.append("Y%d %s: %s" % [y, str(fe.get("title", "")), ", ".join(bad_fragments)])
 						if y > years / 2:
 							wars_declared_second_half_events += 1
 						if y > years - 100:
@@ -1038,6 +1047,27 @@ static func run_profile(profile_index: int) -> Dictionary:
 		"wars %d declared/%d concluded, active war years=%d (max streak=%dy, max concurrent=%d, max pair=%d %s), peace streak max=%dy, treaties signed=%d max_in_force=%d, 2nd-half wars=%d treaties=%d, last-century wars=%d treaties=%d%s" % [
 			wars_declared_end, wars_concluded_end, active_war_years, max_active_war_streak, max_active_wars, max_pair_wars, max_pair_wars_pair, max_peace_streak, treaties_signed_events, max_active_treaties, wars_declared_second_half_events, treaties_signed_second_half_events, wars_declared_last_century_events, treaties_signed_last_century_events,
 			"" if diplo_bad.is_empty() else "; " + _join_limited(diplo_bad)])
+	# Scan every saved war record as well as the declaration events for penalty text.
+	var war_record_checked: int = 0
+	var war_record_penalty: int = 0
+	for wr: WarState in world.wars:
+		war_record_checked += 1
+		var bad_record: Array[String] = ConflictSim.penalty_cause_fragments(wr.cause)
+		if not bad_record.is_empty():
+			war_record_penalty += 1
+			if war_cause_examples.size() < 3:
+				war_cause_examples.append("war record %d: %s" % [wr.id, ", ".join(bad_record)])
+	var war_cause_bad: Array[String] = []
+	if war_cause_penalty_events > 0:
+		war_cause_bad.append("%d declarations cite penalties" % war_cause_penalty_events)
+	if war_record_penalty > 0:
+		war_cause_bad.append("%d war records cite penalties" % war_record_penalty)
+	if war_cause_checked_events < 1 or war_record_checked < 1:
+		war_cause_bad.append("no declarations scanned (events=%d records=%d)" % [war_cause_checked_events, war_record_checked])
+	_add_check(checks, "war declarations cite only motives for war, never weariness penalties", war_cause_bad.is_empty(),
+		"declarations scanned=%d, war records scanned=%d, penalty causes=%d%s" % [
+			war_cause_checked_events, war_record_checked, war_cause_penalty_events + war_record_penalty,
+			"" if war_cause_bad.is_empty() else "; " + _join_limited(war_cause_bad + war_cause_examples, 4)])
 
 	# 8. Food and market chain.
 	var market_bad: Array[String] = []
@@ -1125,6 +1155,7 @@ static func run_profile(profile_index: int) -> Dictionary:
 		"wars_declared_last_century_events": wars_declared_last_century_events,
 		"treaties_signed_last_century_events": treaties_signed_last_century_events,
 		"war_declared_events": war_declared_events, "war_peace_events": war_peace_events,
+		"war_cause_checked_events": war_cause_checked_events, "war_penalty_causes": war_cause_penalty_events + war_record_penalty,
 		"hunger_events": hunger_events,
 		"min_alive": min_alive, "final_alive": final_alive,
 		"tech_max_at_100": tech_max_at_100, "tech_total_at_100": tech_total_at_100, "tech_any_full_at_100": any_full_at_100,

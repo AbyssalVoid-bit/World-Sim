@@ -279,9 +279,9 @@ and Manage worlds.
   victor cannot return every decade to take one more district. War score is driven by ruler
   traits, relative strength, exhaustion, and luck; peace follows exhaustion or negotiated
   settlement.
-- **Late game:** after full mastery (year 204–239 for the first realm across the soak profiles),
-  Great Works turn surplus treasury, stores, and research into national projects that take years
-  and leave permanent effects on the realm.
+- **Late game:** after full mastery (about years 203–240; measured 204–239 for the first realm
+  across the soak profiles), Great Works turn surplus treasury, stores, and research into national
+  projects that take years and leave permanent effects on the realm.
 - **Volatility:** scales shock frequency and severity without changing core economic rules.
 
 Balance is checked with `tests/balance_probe.gd` and the headless test suite; see

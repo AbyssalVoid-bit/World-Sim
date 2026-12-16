@@ -866,6 +866,7 @@ func _test_great_works() -> void:
 	var cev: Dictionary = Chronicle.event_by_id(w, civ.last_great_work_event)
 	_ok(_count_events(w, "work") == work_events0 + 1 and str(cev.get("type", "")) == "work" and str(cev.get("title", "")).contains("completes the first Grand Trunk Railway"), "completion records a work event and marks the first in the world")
 	_ok((cev.get("cause_ids", []) as Array).has(start1_eid) and (cev.get("cause_ids", []) as Array).has(mid), "completion cause links include the project and mastery")
+	_ok(str(cev.get("text", "")).begins_with("After 1 year,") and not str(cev.get("text", "")).contains("1 years"), "a same-year completion reads as one year, not 1 years")
 	# Mastered realm with no active work gets a clear Spark of Insight refusal.
 	w.power_cooldowns.clear()
 	var no_work_power: Dictionary = Simulation.apply_power(w, "inspiration", {"type": "civ", "id": civ.id})
@@ -931,7 +932,11 @@ func _test_great_works() -> void:
 				_ok(active_civ.great_work_progress > active_prog0, "loaded active Great Work keeps advancing after load")
 		var done4: Dictionary = ProgressSim.add_progress(w, civ, 5000.0)
 		_ok(bool(done4.get("completed", false)) and bool(civ.great_works.get(wid4, false)), "%s completes through shared progress" % wid4)
-	_ok(ProgressSim.completed_count(civ) == GameData.great_works.size() and ProgressSim.available_works(civ).is_empty(), "all %d Great Works are complete and none remain available" % GameData.great_works.size())
+	var every_work_done: bool = true
+	for wid_all: String in GameData.great_works:
+		if not bool(civ.great_works.get(wid_all, false)):
+			every_work_done = false
+	_ok(ProgressSim.completed_count(civ) == GameData.great_works.size() and every_work_done, "all %d Great Works are complete and held by the realm" % GameData.great_works.size())
 	_ok(TechnologySim.effects_summary({"building_discount": 0.08}).contains("−8% building costs"), "building discount reads as lower building costs")
 	var done_again: Dictionary = ProgressSim.start_work(w, civ, "grand_trunk_rail", true)
 	_ok(not bool(done_again.get("ok", true)) and str(done_again.get("message", "")).contains("already complete"), "a completed Great Work cannot be built again")
@@ -945,6 +950,29 @@ func _test_great_works() -> void:
 	_ok(lc != null and ProgressSim.completed_count(lc) == GameData.great_works.size() and lc.mastery_event_id == mid, "save round trip preserves completed works, mastery event, and effects")
 	if lc != null:
 		_ok(absf(lc.prestige - civ.prestige) < 0.001 and absf(float(lc.modifiers.get("infrastructure", 0.0)) - float(civ.modifiers.get("infrastructure", 0.0))) < 0.001, "save round trip preserves prestige and applied work modifiers")
+	# A completion whose start event was lost still reports honest duration and causes.
+	var mw: WorldState = WorldGen.generate(8643, {"size": "small", "mode": "steward"})
+	var mc: CivilizationState = mw.alive_civs()[0]
+	var mcap: SettlementState = mw.settlement(mc.capital_id)
+	for tid_m: String in GameData.technologies:
+		mc.techs[tid_m] = true
+	mc.research_focus = ""
+	mc.treasury = 0.0
+	ProgressSim.simulate_month(mw)
+	_ok(mc.mastery_event_id > 0 and mcap != null, "missing-start test realm has mastery and a capital")
+	if mcap != null:
+		for gid_m: String in ["timber", "stone", "lumber", "building_materials", "tools", "clay", "iron", "pottery", "furniture", "clothing", "bread", "grain", "vegetables", "livestock"]:
+			mcap.inventory[gid_m] = float(mcap.inventory.get(gid_m, 0.0)) + 600.0
+		mc.treasury = 12000.0
+		var mstart: Dictionary = ProgressSim.start_work(mw, mc, "grand_trunk_rail", true)
+		mc.great_work_start_event = 999999
+		mc.great_work_progress = float(GameData.great_works["grand_trunk_rail"].get("effort", 820.0)) - 1.0
+		ProgressSim.simulate_month(mw)
+		var mev_full: Dictionary = Chronicle.event_by_id(mw, mc.last_great_work_event)
+		var m_causes: Array = mev_full.get("cause_ids", [])
+		_ok(bool(mstart.get("ok", false)) and bool(mc.great_works.get("grand_trunk_rail", false)), "a Great Work still completes when its start event is gone")
+		_ok(str(mev_full.get("text", "")).begins_with("After long effort,") and not str(mev_full.get("text", "")).contains("After 1 year"), "a stale start event id does not invent a 1-year duration")
+		_ok(not m_causes.has(999999) and not m_causes.has(0) and m_causes.has(mc.mastery_event_id), "a stale start event id is not cited while mastery remains a cause")
 	# Legacy full-tech save without any Great Works fields gets a mastery event lazily and opens works.
 	var legacy: Dictionary = w.to_dict()
 	for cl: Variant in legacy.get("civs", []):
@@ -1107,6 +1135,40 @@ func _test_war() -> void:
 	_ok(att != null and def != null, "a pair of realms can go to war")
 	if att == null or def == null:
 		return
+	# AI war scoring keeps weariness penalties in the math, not in the rationale.
+	var my_pop: float = ConflictSim.total_pop(w, att)
+	var def_pop: float = ConflictSim.total_pop(w, def)
+	var base_score: float = ConflictSim.war_score_for_target(w, att, def, my_pop, def_pop, 0, 0)
+	var own_pen_score: float = ConflictSim.war_score_for_target(w, att, def, my_pop, def_pop, 3, 0)
+	var pair_pen_score: float = ConflictSim.war_score_for_target(w, att, def, my_pop, def_pop, 0, 2)
+	var both_pen_score: float = ConflictSim.war_score_for_target(w, att, def, my_pop, def_pop, 2, 3)
+	_ok(absf((base_score - own_pen_score) - 0.30) < 0.0001, "three recent own wars cut AI war score by 0.30 (got %.3f)" % (base_score - own_pen_score))
+	_ok(absf((base_score - pair_pen_score) - 0.48) < 0.0001, "two recent pair wars cut AI war score by 0.48 (got %.3f)" % (base_score - pair_pen_score))
+	_ok(absf((base_score - both_pen_score) - 0.92) < 0.0001, "own and pair weariness penalties stack exactly (got %.3f)" % (base_score - both_pen_score))
+	# Readiness gate: exhaustion above 0.38 and an active cooldown both block war.
+	var keep_exh: float = att.war_exhaustion
+	var keep_cool: int = att.war_cooldown
+	var keep_stab: float = att.stability
+	var keep_treas: float = att.treasury
+	att.war_exhaustion = 0.38
+	att.war_cooldown = 0
+	att.stability = maxf(att.stability, 0.6)
+	att.treasury = maxf(att.treasury, 80.0)
+	_ok(ConflictSim.ai_can_seek_war(w, att), "AI can seek war at the 0.38 weariness limit with no cooldown")
+	att.war_exhaustion = 0.381
+	_ok(not ConflictSim.ai_can_seek_war(w, att), "war weariness above 0.38 blocks an AI declaration")
+	att.war_exhaustion = 0.38
+	att.war_cooldown = w.tick_count + 1
+	_ok(not ConflictSim.ai_can_seek_war(w, att), "an active war cooldown blocks an AI declaration")
+	att.war_cooldown = 0
+	_ok(ConflictSim.ai_can_seek_war(w, att), "an expired cooldown lets the AI consider war again")
+	att.war_exhaustion = keep_exh
+	att.war_cooldown = keep_cool
+	att.stability = keep_stab
+	att.treasury = keep_treas
+	var reasons_ai: Array[String] = ConflictSim.war_rationale(att, def)
+	_ok(not reasons_ai.is_empty() and ConflictSim.penalty_cause_fragments(reasons_ai).is_empty(), "AI war rationale contains only pro-war motives")
+	_ok(not ConflictSim.penalty_cause_fragments(["Recent wars with %s make another campaign unpopular at home." % def.name]).is_empty() and not ConflictSim.penalty_cause_fragments(["War weariness from recent campaigns weighs on the realm."]).is_empty(), "penalty scanner catches both anti-war sentences")
 	var n_before: int = w.events.size()
 	var war: WarState = ConflictSim.declare_war(w, att.id, def.id, ["A bitter dispute over border districts."], [], 0)
 	_ok(war != null, "war is declared")
@@ -1117,7 +1179,7 @@ func _test_war() -> void:
 	_ok(w.events.size() > n_before, "declaration is recorded in the chronicle")
 	var decl: Dictionary = w.events[w.events.size() - 1]
 	_ok(str(decl.get("type", "")) == "war", "declaration event has type war")
-	_ok(not (decl.get("causes", []) as Array).is_empty(), "declaration event states its cause")
+	_ok(not (decl.get("causes", []) as Array).is_empty() and ConflictSim.penalty_cause_fragments(decl.get("causes", [])).is_empty(), "declaration event states its cause without anti-war penalties")
 	_ok(war.start_year == w.year, "war records start year")
 	# Fight for six months.
 	for i: int in range(6):
@@ -1149,7 +1211,7 @@ func _test_war() -> void:
 		_ok(peace_eid > 0, "peace treaty is recorded")
 		_ok(not war.active and not w.at_war(war.attacker, war.defender), "war ends after peace")
 		if att_still and def_still:
-			_ok(ConflictSim.truce_length(0) == 12 and ConflictSim.truce_length(1) == 16 and ConflictSim.truce_length(9) == 32, "truce length grows with prior wars and caps at 32 years")
+			_ok(ConflictSim.truce_length(0) == 12 and ConflictSim.truce_length(1) == 16 and ConflictSim.truce_length(2) == 20 and ConflictSim.truce_length(9) == 32, "truce length grows with prior wars and caps at 32 years")
 			_ok(ConflictSim.recent_pair_wars(w, war.attacker, war.defender, 45) == 2, "recent pair war count sees both campaigns")
 			_ok(ConflictSim.recent_own_wars(w, war.attacker, 30) == 2, "recent own war count sees both campaigns")
 			_ok(att.truces.has(str(def.id)) or def.truces.has(str(att.id)), "truce is recorded after peace")
@@ -1159,6 +1221,70 @@ func _test_war() -> void:
 	else:
 		_ok(true, "war ended on its own before negotiated peace")
 	_ok(_invariant_problems(w).is_empty(), "post-war world still passes invariants")
+	# Integrated AI decision path: gates stop declarations, then a favorable roll
+	# declares with the rationale-only causes from war_rationale.
+	var aiw: WorldState = WorldGen.generate(11224, {"size": "small"})
+	var agg: CivilizationState = aiw.alive_civs()[0]
+	var neighbor: CivilizationState = aiw.alive_civs()[1]
+	var border_ready: bool = false
+	for r0: RegionState in aiw.regions:
+		if r0.owner != agg.id:
+			continue
+		for nid0: int in r0.neighbors:
+			var nr0: RegionState = aiw.region(nid0)
+			if nr0 != null and nr0.owner != agg.id:
+				aiw.set_region_owner(nr0.id, neighbor.id, false)
+				border_ready = true
+				break
+		if border_ready:
+			break
+	_ok(border_ready and aiw.border_contact(agg.id, neighbor.id), "AI decision test has a border pair")
+	if border_ready and aiw.border_contact(agg.id, neighbor.id):
+		agg.personality["martial"] = 0.95
+		agg.personality["expansive"] = 0.95
+		agg.personality["risk"] = 0.95
+		agg.stability = 0.85
+		agg.treasury = 500.0
+		agg.food_security = 0.5
+		agg.military = 300.0
+		agg.war_exhaustion = 0.0
+		agg.war_cooldown = 0
+		agg.relations[str(neighbor.id)] = -30.0
+		agg.treaties.erase(str(neighbor.id))
+		neighbor.treaties.erase(str(agg.id))
+		agg.truces.erase(str(neighbor.id))
+		neighbor.truces.erase(str(agg.id))
+		if agg.ruler != null:
+			for tr: String in ["martial", "ambitious", "reckless"]:
+				if not agg.ruler.traits.has(tr):
+					agg.ruler.traits.append(tr)
+		neighbor.military = 1.0
+		neighbor.stability = 0.2
+		var wars0: int = aiw.wars.size()
+		agg.war_exhaustion = 0.39
+		ConflictSim.ai_quarterly(aiw, agg)
+		_ok(aiw.wars.size() == wars0, "ai_quarterly stops at the 0.38 weariness gate")
+		agg.war_exhaustion = 0.0
+		agg.war_cooldown = aiw.tick_count + 1
+		ConflictSim.ai_quarterly(aiw, agg)
+		_ok(aiw.wars.size() == wars0, "ai_quarterly stops at an active war cooldown")
+		agg.war_cooldown = 0
+		var war_rng: RandomNumberGenerator = aiw.rng("war")
+		var low_seed: int = 1
+		for s0: int in range(1, 2000):
+			var probe: RandomNumberGenerator = RandomNumberGenerator.new()
+			probe.seed = s0
+			if probe.randf() < 0.01:
+				low_seed = s0
+				break
+		war_rng.seed = low_seed
+		ConflictSim.ai_quarterly(aiw, agg)
+		var ai_decl_ok: bool = aiw.wars.size() == wars0 + 1 and aiw.wars[aiw.wars.size() - 1].attacker == agg.id
+		_ok(ai_decl_ok, "ai_quarterly declares war when gates pass and the roll favors it")
+		var ai_war: WarState = aiw.wars[aiw.wars.size() - 1] if aiw.wars.size() > wars0 else null
+		var ai_ev: Dictionary = Chronicle.event_by_id(aiw, ai_war.start_event_id) if ai_war != null else {}
+		_ok(ai_war != null and not ai_war.cause.is_empty() and ConflictSim.penalty_cause_fragments(ai_war.cause).is_empty(), "integrated AI declaration causes contain no penalty sentences")
+		_ok(not ai_ev.is_empty() and not (ai_ev.get("causes", []) as Array).is_empty() and ConflictSim.penalty_cause_fragments(ai_ev.get("causes", [])).is_empty(), "integrated AI declaration event causes contain no penalty sentences")
 
 
 func _test_construction() -> void:
