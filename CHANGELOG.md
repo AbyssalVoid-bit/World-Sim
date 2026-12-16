@@ -38,7 +38,7 @@ All notable changes to WORLDSEED are recorded here. The format follows
   except short single-year gaps, and single-settlement realms operate their local market);
   chronicle growth, multi-step causal links, and reference-safe compaction; and a year-240 save
   that round-trips to the same state and continues identically for 20 years. The soak is part of
-  `tests/run_tests.gd` (509 checks total, about 3 minutes) and CI; `-- --no-soak` skips it for
+  `tests/run_tests.gd` (516 checks total, about 3 minutes) and CI; `-- --no-soak` skips it for
   quick development runs. Standalone reports are written under `user://test_soak_results/`.
 - **Regression checks:** trade partner cache keys are tested against infrastructure and sea-trade
   changes; the migration probe now grows a copy of the short-run world until a connected
@@ -67,9 +67,9 @@ All notable changes to WORLDSEED are recorded here. The format follows
   Works.
 - **Performance:** lazy settlement indexes, cached neighbours/borders/trade reach, reused context
   objects, staggered annual AI construction, stock caps, and reduced economy hot-loop work. The
-  400-year soak profiles complete in roughly 108–225 seconds of worker time on a two-core VM
-  (about 170 seconds wall time in the final run, 2–4 minutes depending on machine load, for the
-  three parallel workers).
+  400-year soak profiles complete in roughly 125–175 seconds of worker time on a two-core VM
+  (176.8 seconds soak wall time and 182.2 seconds for the full suite in the final run; allow
+  2–4 minutes depending on machine load for the three parallel workers).
 
 ### Fixed
 
@@ -84,9 +84,11 @@ All notable changes to WORLDSEED are recorded here. The format follows
   captures cannot leave stale market partners.
 - **Chronicle compaction kept IDs stable:** event IDs increase monotonically, dropped entries are
   never renumbered, and references to removed events (causes, followed-by, wars, anomalies,
-  settlements) are cleaned so compaction cannot break links or duplicate IDs.
+  settlements, and civilization mastery and Great Works pointers) are cleaned so compaction
+  cannot break links or duplicate IDs.
 - **War and peace events explain themselves:** declarations cite recent diplomacy or politics
-  events, and battles, captures, eliminations and peace treaties cite the war's cause chain.
+  events without listing anti-war weariness penalties as motives, and battles, captures,
+  eliminations and peace treaties cite the war's cause chain.
 - **Diplomacy produced deadlocks:** mutable relations, missing pact renewals and non-expiring
   alliances could freeze a world into permanent war or permanent peace; pacts, incidents, and
   truces now evolve across the whole campaign.

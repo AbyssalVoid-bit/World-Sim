@@ -224,6 +224,10 @@ static func effects_summary(effects: Dictionary) -> String:
 		if key == "sea_trade":
 			parts.append("opens sea lanes")
 			continue
+		if key == "building_discount":
+			var pct: int = int(round(absf(v) * 100.0))
+			parts.append(("−%d%% building costs" if v >= 0.0 else "+%d%% building costs") % pct)
+			continue
 		var label: String = str(EFFECT_LABELS.get(key, key.replace("_", " ")))
 		if absf(v) < 1.0 and key in ["research_rate", "farm_output", "orchard_output", "livestock_output", "soil_recovery", "drought_resistance", "mine_output", "tools_output", "smelter_output", "timber_output", "industry_efficiency", "health", "plague_resistance", "education", "tax_efficiency", "stability", "legitimacy", "military", "expansion", "commerce", "trade_capacity", "culture", "building_discount", "infrastructure", "culture_spread", "migration", "forest_recovery", "food_reserve", "water_efficiency", "workforce", "storage", "lower_satisfaction", "merchant_satisfaction", "scholar_satisfaction", "landowner_satisfaction"]:
 			var sign_txt: String = "+" if v >= 0.0 else "−"

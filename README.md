@@ -95,7 +95,7 @@ window.
 The repository ships two headless Godot test entry points:
 
 ```bash
-# 509 data, simulation, causality, economy, diplomacy, war, Great Works, save/load and 400-year soak checks
+# 516 data, simulation, causality, economy, diplomacy, war, Great Works, save/load and 400-year soak checks
 # (the soak runs three seeded 400-year worlds in parallel and takes about 3 minutes)
 godot --headless --path . --script res://tests/run_tests.gd
 
@@ -107,7 +107,7 @@ godot --headless --path . --script res://tests/run_tests.gd -- --no-soak
 godot --headless --path . --script res://tests/ui_smoke.gd
 ```
 
-Current result on Godot 4.8 Stable (Linux): **509 passed, 0 failed** (soak included, about 3
+Current result on Godot 4.8 Stable (Linux): **516 passed, 0 failed** (soak included, about 3
 minutes), UI smoke exits with **0 errors**. The suite covers:
 
 - data pack integrity and cross-references;

@@ -810,7 +810,8 @@ func _test_great_works() -> void:
 	_ok(civ.mastery_event_id > 0, "mastery records a milestone event (%d)" % civ.mastery_event_id)
 	var mev: Dictionary = Chronicle.event_by_id(w, civ.mastery_event_id)
 	_ok(str(mev.get("type", "")) == "tech" and str(mev.get("title", "")).to_lower().contains("master") and str(mev.get("text", "")).contains("Great Works"), "mastery event explains that Great Works are now open")
-	_ok(int(mev.get("importance", 0)) == 3 and str(mev.get("opts", {}).get("immediate", "")) != "" or str(mev.get("immediate", "")).contains("Great Works"), "mastery event is high importance and names its result")
+	_ok(int(mev.get("importance", 0)) == 3, "mastery event is high importance")
+	_ok(str(mev.get("immediate", "")).contains("Great Works"), "mastery event names its result")
 	var mid: int = civ.mastery_event_id
 	ProgressSim.simulate_month(w)
 	_ok(civ.mastery_event_id == mid, "mastery event is recorded only once")
@@ -828,7 +829,8 @@ func _test_great_works() -> void:
 	var lumber0: float = float(cap.inventory.get("lumber", 0.0))
 	var decisions0: int = civ.decision_log.size()
 	var start1: Dictionary = ProgressSim.start_work(w, civ, wid1, true)
-	_ok(bool(start1.get("ok", false)), "mastered realm with funds can start a Great Work: %s" % str(start1))
+	var start1_eid: int = int(start1.get("event_id", 0))
+	_ok(bool(start1.get("ok", false)) and start1_eid > 0, "mastered realm with funds can start a Great Work: %s" % str(start1))
 	_ok(civ.active_great_work == wid1 and absf(civ.great_work_progress) < 0.001, "starting a Great Work sets it as the only active project")
 	_ok(absf(civ.treasury - (treasury0 - float(cost1["gold"]))) < 0.01, "treasury pays the Great Work gold cost")
 	_ok(absf(float(cap.inventory.get("lumber", 0.0)) - (lumber0 - float(cost1["goods"].get("lumber", 0.0)))) < 0.01, "capital stores pay the Great Work goods cost")
@@ -863,7 +865,7 @@ func _test_great_works() -> void:
 	_ok(float(civ.modifiers.get("infrastructure", 0.0)) >= infra_before + 0.25 - 0.0001, "completion applies its permanent effect through Effects.refresh")
 	var cev: Dictionary = Chronicle.event_by_id(w, civ.last_great_work_event)
 	_ok(_count_events(w, "work") == work_events0 + 1 and str(cev.get("type", "")) == "work" and str(cev.get("title", "")).contains("completes the first Grand Trunk Railway"), "completion records a work event and marks the first in the world")
-	_ok((cev.get("cause_ids", []) as Array).has(civ.great_work_start_event if civ.great_work_start_event > 0 else int(start1.get("event_id", 0))) or (cev.get("cause_ids", []) as Array).has(mid), "completion cause links include the project and mastery")
+	_ok((cev.get("cause_ids", []) as Array).has(start1_eid) and (cev.get("cause_ids", []) as Array).has(mid), "completion cause links include the project and mastery")
 	# Mastered realm with no active work gets a clear Spark of Insight refusal.
 	w.power_cooldowns.clear()
 	var no_work_power: Dictionary = Simulation.apply_power(w, "inspiration", {"type": "civ", "id": civ.id})
@@ -874,15 +876,21 @@ func _test_great_works() -> void:
 	# Second work: Spark of Insight advances and completes it, with a causal link.
 	var wid2: String = "agricultural_college"
 	var start2: Dictionary = ProgressSim.start_work(w, civ, wid2, true)
-	_ok(bool(start2.get("ok", false)), "second base Great Work starts after the first completes: %s" % str(start2))
+	var start2_eid: int = int(start2.get("event_id", 0))
+	_ok(bool(start2.get("ok", false)) and start2_eid > 0, "second base Great Work starts after the first completes: %s" % str(start2))
 	var eff2: float = float(GameData.great_works[wid2].get("effort", 460.0))
 	civ.great_work_progress = eff2 - 20.0
 	w.power_cooldowns.clear()
 	var power_ok: Dictionary = Simulation.apply_power(w, "inspiration", {"type": "civ", "id": civ.id})
 	_ok(bool(power_ok.get("ok", false)) and str(power_ok.get("message", "")).contains("completes") and bool(civ.great_works.get(wid2, false)), "Spark of Insight completes an active Great Work near its threshold: %s" % str(power_ok))
 	_ok(w.power_cooldowns.has("inspiration"), "Spark of Insight sets its cooldown when used on a Great Work")
+	var boost_eid: int = 0
+	for be: Dictionary in w.events:
+		if str(be.get("title", "")).begins_with("A spark of insight reaches"):
+			boost_eid = int(be.get("id", 0))
 	var cev2: Dictionary = Chronicle.event_by_id(w, civ.last_great_work_event)
-	_ok(str(cev2.get("title", "")).contains("Agricultural College") and (cev2.get("cause_ids", []) as Array).has(mid) and (cev2.get("cause_ids", []) as Array).size() >= 2, "later completion carries mastery and Spark of Insight causes")
+	var cev2_causes: Array = cev2.get("cause_ids", [])
+	_ok(str(cev2.get("title", "")).contains("Agricultural College") and cev2_causes.has(start2_eid) and cev2_causes.has(mid) and boost_eid > 0 and cev2_causes.has(boost_eid), "later completion carries start, mastery, and Spark of Insight causes")
 	# All remaining works can be started and completed in order; gating opens as counts rise.
 	var order5: Array[String] = ["central_bank", "public_health_institute", "civil_service_college"]
 	for wid3: String in order5:
@@ -924,6 +932,7 @@ func _test_great_works() -> void:
 		var done4: Dictionary = ProgressSim.add_progress(w, civ, 5000.0)
 		_ok(bool(done4.get("completed", false)) and bool(civ.great_works.get(wid4, false)), "%s completes through shared progress" % wid4)
 	_ok(ProgressSim.completed_count(civ) == GameData.great_works.size() and ProgressSim.available_works(civ).is_empty(), "all %d Great Works are complete and none remain available" % GameData.great_works.size())
+	_ok(TechnologySim.effects_summary({"building_discount": 0.08}).contains("−8% building costs"), "building discount reads as lower building costs")
 	var done_again: Dictionary = ProgressSim.start_work(w, civ, "grand_trunk_rail", true)
 	_ok(not bool(done_again.get("ok", true)) and str(done_again.get("message", "")).contains("already complete"), "a completed Great Work cannot be built again")
 	_ok(civ.prestige > 5.0 + 40.0, "completed Great Works raise realm prestige above its starting value (%.1f)" % civ.prestige)
@@ -1126,11 +1135,27 @@ func _test_war() -> void:
 	if war.active:
 		var att_still: bool = w.civ(war.attacker).alive
 		var def_still: bool = w.civ(war.defender).alive
+		if att_still and def_still:
+			# Put an earlier campaign between the same pair on record so this peace
+			# must earn the longer repeat-pair truce.
+			var prior_war: WarState = WarState.new()
+			prior_war.id = 99999
+			prior_war.attacker = war.attacker
+			prior_war.defender = war.defender
+			prior_war.start_year = w.year - 10
+			prior_war.active = false
+			w.wars.append(prior_war)
 		var peace_eid: int = ConflictSim.make_peace(w, war, "Both courts agreed to lay down arms in the test.", false)
 		_ok(peace_eid > 0, "peace treaty is recorded")
 		_ok(not war.active and not w.at_war(war.attacker, war.defender), "war ends after peace")
 		if att_still and def_still:
+			_ok(ConflictSim.truce_length(0) == 12 and ConflictSim.truce_length(1) == 16 and ConflictSim.truce_length(9) == 32, "truce length grows with prior wars and caps at 32 years")
+			_ok(ConflictSim.recent_pair_wars(w, war.attacker, war.defender, 45) == 2, "recent pair war count sees both campaigns")
+			_ok(ConflictSim.recent_own_wars(w, war.attacker, 30) == 2, "recent own war count sees both campaigns")
 			_ok(att.truces.has(str(def.id)) or def.truces.has(str(att.id)), "truce is recorded after peace")
+			var until: float = float(att.truces.get(str(def.id), 0.0))
+			_ok(absf(until - float(w.year + 16)) < 0.01, "repeat war pair earns a 16-year truce (got %.1f)" % until)
+			_ok(att.war_cooldown == w.tick_count + 180 and def.war_cooldown == w.tick_count + 180, "peace sets a 15-year war cooldown for both realms")
 	else:
 		_ok(true, "war ended on its own before negotiated peace")
 	_ok(_invariant_problems(w).is_empty(), "post-war world still passes invariants")

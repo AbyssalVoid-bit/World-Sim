@@ -326,6 +326,10 @@ static func _compaction_check() -> Dictionary:
 	war.start_event_id = marker_id
 	war.cause_ids = [marker_id]
 	world.wars.append(war)
+	var c0: CivilizationState = world.alive_civs()[0]
+	c0.mastery_event_id = marker_id
+	c0.great_work_start_event = marker_id
+	c0.last_great_work_event = marker_id
 	s0.last_food_crisis_event = marker_id
 	r0.anomaly_event = marker_id
 	var new_id: int = world.record_event("misc", "After compaction", "Fresh entry recorded on the same month as compaction.", 2, {"cause_ids": [marker_id], "location": "Archive test", "immediate": "No change.", "causes": ["Fresh entry after archive compaction."]})
@@ -342,6 +346,8 @@ static func _compaction_check() -> Dictionary:
 		problems.append("stale region event pointer %d" % r0.anomaly_event)
 	if war.start_event_id != 0 or not war.cause_ids.is_empty():
 		problems.append("stale war event pointers")
+	if c0.mastery_event_id != 0 or c0.great_work_start_event != 0 or c0.last_great_work_event != 0:
+		problems.append("stale civilization event pointers")
 	var new_event: Dictionary = Chronicle.event_by_id(world, new_id)
 	if new_event.is_empty():
 		problems.append("new event cannot be found")

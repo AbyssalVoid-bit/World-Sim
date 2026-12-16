@@ -417,6 +417,28 @@ static func _eliminate_civ(world: WorldState, loser: CivilizationState, winner: 
 	Effects.refresh(winner)
 
 
+static func truce_length(prior_wars: int) -> int:
+	return clampi(12 + prior_wars * 4, 12, 32)
+
+
+static func recent_own_wars(world: WorldState, civ_id: int, years: int = 30) -> int:
+	var count: int = 0
+	for w: WarState in world.wars:
+		if w.start_year >= world.year - years and w.start_year <= world.year and (w.attacker == civ_id or w.defender == civ_id):
+			count += 1
+	return count
+
+
+static func recent_pair_wars(world: WorldState, a_id: int, b_id: int, years: int = 45) -> int:
+	var count: int = 0
+	for w: WarState in world.wars:
+		if w.start_year < world.year - years or w.start_year > world.year:
+			continue
+		if (w.attacker == a_id and w.defender == b_id) or (w.attacker == b_id and w.defender == a_id):
+			count += 1
+	return count
+
+
 static func make_peace(world: WorldState, war: WarState, reason: String, by_player: bool = false) -> int:
 	if not war.active:
 		return war.end_event_id
@@ -433,7 +455,7 @@ static func make_peace(world: WorldState, war: WarState, reason: String, by_play
 			continue
 		if (w0.attacker == war.attacker and w0.defender == war.defender) or (w0.attacker == war.defender and w0.defender == war.attacker):
 			prior_wars += 1
-	var truce_years: int = clampi(12 + prior_wars * 4, 12, 32)
+	var truce_years: int = truce_length(prior_wars)
 	var truce_until: float = float(world.year + truce_years)
 	attacker.truces[str(defender.id)] = truce_until
 	defender.truces[str(attacker.id)] = truce_until
@@ -528,10 +550,7 @@ static func ai_quarterly(world: WorldState, civ: CivilizationState) -> void:
 	if civ.military < my_pop * 0.03 or my_pop < 80.0:
 		return
 	# War weariness lingers: recent campaigns make fresh wars less attractive.
-	var recent_own_wars: int = 0
-	for w_recent: WarState in world.wars:
-		if w_recent.start_year >= world.year - 30 and w_recent.start_year <= world.year and (w_recent.attacker == civ.id or w_recent.defender == civ.id):
-			recent_own_wars += 1
+	var recent_own_count: int = recent_own_wars(world, civ.id, 30)
 	var best_target: CivilizationState = null
 	var best_score: float = -999.0
 	var best_reasons: Array[String] = []
@@ -555,12 +574,7 @@ static func ai_quarterly(world: WorldState, civ: CivilizationState) -> void:
 		if other.treaty_with(civ.id, "alliance"):
 			continue
 		var ratio: float = my_str / maxf(their_str, 1.0)
-		var pair_wars_recent: int = 0
-		for w_pair: WarState in world.wars:
-			if w_pair.start_year < world.year - 45 or w_pair.start_year > world.year:
-				continue
-			if (w_pair.attacker == civ.id and w_pair.defender == other.id) or (w_pair.attacker == other.id and w_pair.defender == civ.id):
-				pair_wars_recent += 1
+		var pair_wars_recent: int = recent_pair_wars(world, civ.id, other.id, 45)
 		var score: float = 0.0
 		score += (float(civ.personality.get("martial", 0.5)) - 0.5) * 0.9
 		score += (float(civ.personality.get("expansive", 0.5)) - 0.5) * 0.7
@@ -571,7 +585,7 @@ static func ai_quarterly(world: WorldState, civ: CivilizationState) -> void:
 		score += (civ.stability - 0.55) * 0.5
 		# Repeated campaigns against the same neighbour are costly and unpopular.
 		score -= float(pair_wars_recent) * 0.24
-		score -= float(recent_own_wars) * 0.10
+		score -= float(recent_own_count) * 0.10
 		if civ.ruler != null:
 			if civ.ruler.traits.has("martial"):
 				score += 0.16
@@ -617,10 +631,8 @@ static func ai_quarterly(world: WorldState, civ: CivilizationState) -> void:
 				reasons.append("Food insecurity at home makes %s's granaries and farmland tempting." % other.name)
 			if other.stability < 0.4:
 				reasons.append("Unrest in %s suggests a quick victory." % other.name)
-			if pair_wars_recent > 0:
-				reasons.append("Recent wars with %s make another campaign unpopular at home." % other.name)
-			if recent_own_wars > 0:
-				reasons.append("War weariness from recent campaigns weighs on the realm.")
+			# Recent-war penalties affect the score only; they are not motives for
+			# war and must not be passed to the declaration event as causes.
 			best_reasons = reasons
 	if best_target == null:
 		return

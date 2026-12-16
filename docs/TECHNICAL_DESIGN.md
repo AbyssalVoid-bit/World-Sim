@@ -273,8 +273,8 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
   `_trade_partners_sig`, `_reach_cache`) and cleared annually or when settlements/founding change.
   Settlement lookup indexes are built lazily, neighbour/border/reach queries are cached, simulation
   context objects are reused, AI construction is staggered across the year, and stock quantities
-  are capped. In the final run the 400-year soak profiles took 107.5, 138.1 and 168.5 seconds of
-  worker time (170.0 s wall, three workers in parallel) on a two-core VM; earlier passes took
+  are capped. In the final run the 400-year soak profiles took 124.8, 150.9 and 175.1 seconds of
+  worker time (176.8 s wall, three workers in parallel) on a two-core VM; earlier passes took
   150–228 seconds of worker time, so expect roughly 2–4 minutes depending on machine load.
 - Balance-only probes: a development build simulated 12 months at 32 settlements in ~0.9 s
   (quarterly AI and diplomacy dominated; caching reachability reduced diplomacy cost). In the
@@ -286,7 +286,7 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
 
 ## 9. Testing and CI
 
-- `tests/run_tests.gd` (SceneTree script, Godot headless): 14 groups, 509 checks (474 fast checks
+- `tests/run_tests.gd` (SceneTree script, Godot headless): 14 groups, 516 checks (481 fast checks
   plus 35 soak checks). Tests use `SaveManager.configure_for_tests("user://test_saves")` and clean
   up files before and after. World-state hashing canonicalises ints/floats and sorts keys so exact
   JSON comparisons ignore numeric type representation.

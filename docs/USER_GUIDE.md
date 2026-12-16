@@ -176,7 +176,8 @@ bottom.
 
 ## 6. Late-game progression and war
 
-- **Great Works:** when a realm masters all 37 sciences (usually after year 210), research keeps
+- **Great Works:** when a realm masters all 37 sciences (year 204–239 for the first realm in the
+  soak profiles), research keeps
   its value: each month the active Great Work gains `0.6 + research points × 0.10 + average admin
   efficiency × 0.7` progress. Completion is permanent, grants prestige, applies modifiers to the
   whole realm, and records linked Great Works events in the Chronicle. Ten works exist; four are

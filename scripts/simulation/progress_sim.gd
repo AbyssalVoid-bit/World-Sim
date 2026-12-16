@@ -302,18 +302,13 @@ static func work_utility(world: WorldState, civ: CivilizationState, wid: String)
 	var industrious: float = float(pers.get("industrious", 0.5))
 	var piety: float = float(pers.get("piety", 0.5))
 	var health_sum: float = 0.0
-	var education_sum: float = 0.0
-	var order_sum: float = 0.0
 	var count: int = 0
 	for sid: int in civ.settlement_ids:
 		var s: SettlementState = world.settlement(sid)
 		if s != null and s.civ_id == civ.id:
 			health_sum += float(s.services.get("health", 0.5))
-			education_sum += float(s.services.get("education", 0.3))
-			order_sum += float(s.services.get("order", 0.4))
 			count += 1
 	var avg_health: float = health_sum / float(maxi(1, count))
-	var avg_education: float = education_sum / float(maxi(1, count))
 	var over: float = PoliticsSim.overstretch(world, civ)
 	for key: String in effects:
 		var v: float = float(effects[key])

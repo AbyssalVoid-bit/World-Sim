@@ -128,6 +128,13 @@ static func _compact_history(world: WorldState) -> void:
 			if alive_ids.has(cid):
 				kept_causes.append(cid)
 		w.cause_ids = kept_causes
+	for c: CivilizationState in world.civs:
+		if not alive_ids.has(c.mastery_event_id):
+			c.mastery_event_id = 0
+		if not alive_ids.has(c.great_work_start_event):
+			c.great_work_start_event = 0
+		if not alive_ids.has(c.last_great_work_event):
+			c.last_great_work_event = 0
 
 
 static func _int_array(src: Variant) -> Array[int]:
