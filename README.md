@@ -127,19 +127,26 @@ Open `http://localhost:3000/` in a modern browser. The export uses Godot's no-th
 template, so no special cross-origin isolation setup is required (the dev server sends the headers
 anyway).
 
-**Cloud preview — set the Startup script once:** in the Freebuff app, open the project's menu
-(three dots on the project row) and go to **Project settings → Startup script**. Enter
-`bash start_preview.sh` and save (use the full path to `start_preview.sh` if the startup shell
-does not start in the repository folder). Freebuff documents this field as the command that
-runs when the project machine starts; that run was not observed from this chat. The command
-downloads Godot only when it is missing, rebuilds `build/web` only when it is missing or older
-than the sources, starts the supervisor and exits once `/healthz` answers (6 s from a clean
-post-reset state in the last test). The setting is stored with Freebuff: it is not in this
-repository or the sandbox, and a chat agent cannot change it (in this chat the Cloud Browser
-showed a signed-out page on freebuff.com). Without that setting, a full sandbox reset needs
-one run of `bash start_preview.sh` and a preview reload. A killed or crashed server process
-needs neither: the supervisor brings it back in about one second and a preview reload shows
-the game again.
+**Cloud preview — Startup script:** this project's **Project settings → Startup script** is
+set to `bash start_preview.sh` (project id `c2d8fd1b-d9cc-4d06-ab86-b605cd973a0d`; a second
+project named World-Sim exists in the same account, so check the id before you edit). The
+setting is stored with Freebuff, not in this repository or the sandbox; change it in the
+Freebuff app under **Settings → Project settings** (use the full path to `start_preview.sh` if
+the startup shell does not start in the repository folder). Freebuff's in-app help says the
+script runs once in each new Cloud chat workspace before the agent starts; existing
+workspaces are unchanged, and failed scripts are retried (so the command must be idempotent,
+which `start_preview.sh` is). The command downloads Godot only when it is missing, rebuilds
+`build/web` only when it is missing or older than the sources, starts the supervisor and exits
+once `/healthz` answers (6 s from a clean post-reset state in the last test). The script must
+exist in the workspace that runs it: each Cloud chat has its own copy of the project, and the
+preview commits so far exist only on this chat's local branch, so push or merge them to the
+default branch before you rely on the Startup script in a new chat. After a full sandbox reset, or a platform stop that kills every
+process in this existing workspace, run `bash start_preview.sh` once and reload the preview
+(0.5 s with an existing build, 6 s from a clean state in the last tests); a real machine
+restart was not observed.
+A killed or crashed server process needs no help: the supervisor brings it back in about one
+second and a preview reload shows the game again. See `docs/PLAYTESTING.md` section 4 for the
+setting record and the exact help text.
 
 ### Run from source
 

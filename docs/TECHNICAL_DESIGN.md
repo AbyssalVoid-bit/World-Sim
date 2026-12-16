@@ -510,14 +510,20 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
   export lock as the server's automatic build. Because the supervisor runs `dev_server.py`
   again on every restart, the stale-export check and the Godot download fallback also run only
   when needed on each start.
-- In Freebuff Cloud, the project's **Project settings → Startup script** is the platform hook
-  that Freebuff documents as running when the project machine starts; it should contain exactly
-  `bash start_preview.sh`. The setting lives with Freebuff, is not stored in the repository or
-  the sandbox, and no tool in this chat can change it. `bash start_preview.sh` was verified from
-  a clean post-reset state (no `build/`, no Godot binary, no runtime files, no processes); see
-  `docs/PLAYTESTING.md` section 4. A full sandbox reset or restart kills the supervisor too, so
-  that setting or one manual `bash start_preview.sh` is needed after a reset; a dead server
-  process is restarted by the supervisor without help.
+- In Freebuff Cloud, the project's **Project settings → Startup script** is stored by Freebuff,
+  not in the repository or the sandbox. The World-Sim project
+  (`c2d8fd1b-d9cc-4d06-ab86-b605cd973a0d`) has `bash start_preview.sh` saved at revision 1; the
+  settings page saves it with `PUT /api/workspace/cloud/projects/<project id>/settings` and
+  the value reads back from `GET` on the same path. Freebuff's in-app help says the script
+  runs once in each new Cloud chat workspace before the agent starts and that existing
+  workspaces are unchanged; its public docs page instead says it runs when the project
+  machine starts. The setting record, the exact help text and what was not observed are in
+  `docs/PLAYTESTING.md` section 4. `bash start_preview.sh` was verified from a clean
+  post-reset state (no `build/`, no Godot binary, no runtime files, no processes). A full
+  sandbox reset or restart kills the supervisor too, so this existing workspace needs one
+  manual `bash start_preview.sh`; a dead server process is restarted by the supervisor
+  without help. The script must be in the workspace that runs it: the preview scripts exist
+  only on local branches so far and still have to reach the shared default branch.
 
 ## 11. Known technical limitations
 

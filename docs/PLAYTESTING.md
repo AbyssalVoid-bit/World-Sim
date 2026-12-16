@@ -581,15 +581,45 @@ were explicit Standard worlds.
     returned 200. A preview reload then showed the WORLDSEED title screen (version 0.11.0, New
     World / Load World / How to Play / Settings); in the page `fetch('/healthz')` returned 200
     `ok`, `HEAD /index.pck` returned 200, and `document.title` was `WORLDSEED`.
-  - **Startup script setting (not done from this chat):** the Freebuff Cloud project setting is
-    stored by Freebuff, not in the repository or VM, and no tool in this chat can change it.
-    The Cloud Browser opened `https://freebuff.com/` and `https://freebuff.com/app` and both
-    showed a signed-out page ("Sign in"), so the project settings UI was not reachable either.
-    The Startup script field still has to be saved by the user as `bash start_preview.sh` (or
-    its full path if the startup shell does not start in the repository folder). A real
-    project-machine restart with that field saved, and the 30-minute idle stop, have not been
-    observed. The reset simulation above covered only the missing Godot binary and export being
-    recreated by one run of `bash start_preview.sh`.
+  - **Startup script setting (saved in this pass):** the Freebuff web app was opened in the
+    Cloud Browser and signed in with the account's email one-time code. `Settings → Project
+    settings` (`https://freebuff.com/?settings=projects`) listed two projects named World-Sim
+    and showed an empty Startup script field. The chat record (`GET
+    /api/workspace/cloud/history/chats`) puts this chat
+    (`056484f2-87c8-4be1-b527-ae553653f047`) in project
+    `c2d8fd1b-d9cc-4d06-ab86-b605cd973a0d`. The settings page saves that field with `PUT
+    /api/workspace/cloud/projects/<project id>/settings` and a `{revision, settings:
+    {startupScript, skills}}` body; the signed-in page sent that request for
+    `c2d8fd1b-d9cc-4d06-ab86-b605cd973a0d` and got HTTP 200 with `startupScript:
+    "bash start_preview.sh"` at revision 1. A read-back `GET` returned the same value, a
+    reload of the Project settings page showed `bash start_preview.sh` in the Startup script
+    box, and the other World-Sim project (`ad026456-309b-42c7-9d4f-a4ec8100895f`) stayed empty
+    at revision 0. The Cloud Browser was signed out after the check (`GET
+    /api/workspace/session` returned 401).
+  - **What the Startup script does (Freebuff help text):** the "About the startup script"
+    tooltip in the app says: "Run once in each new Cloud chat workspace before the agent starts.
+    Existing workspaces are unchanged. Failed scripts are retried; use an idempotent command."
+    The public docs page says it runs when the project's machine starts. Not observed: the
+    script running in a new Cloud chat workspace (that needs a new chat) and a real sandbox
+    reset or machine restart of this existing workspace with the setting saved. The 30-minute
+    idle stop also remains unobserved. The reset simulation above (missing Godot binary and
+    export recreated by one run of `bash start_preview.sh` in 6 s) and the kill tests are the
+    direct evidence so far.
+  - **Agent-runner restart (same sandbox VM, all processes gone):** at about 23:51 UTC on
+    2026-12-16 the Cloud agent runner restarted during this task. The sandbox VM did not
+    reboot (PID 1 start 23:03:57 UTC; uptime about 48 min), and `build/web`, the Godot binary,
+    the runtime files and the supervisor pid/lock files were still there, but no supervisor or
+    server process existed and `http://127.0.0.1:3000/healthz` refused connections. The
+    preview log had no shutdown lines after its last request at 23:48 UTC. Plain `curl` to the
+    preview URL returned HTTP 403 (the preview gate needs the owner's browser session), so the
+    Cloud Browser tab was used for the check. `bash start_preview.sh` exited 0 in 0.5 s
+    (existing `build/web` reused, no download or rebuild), logging supervisor pid 10336 and
+    server pid 10341. `/healthz` and `/index.pck` (1,564,348 B) returned 200; reloading the
+    preview tab showed the WORLDSEED title screen (version 0.11.0, New World / Load World /
+    How to Play / Settings), and in the page `fetch('/healthz')` returned 200 `ok`, `HEAD
+    /index.pck` returned 200 and `document.title` was `WORLDSEED`. This was a platform stop of
+    all processes in the existing VM, not a full sandbox reset and not a run of the Startup
+    script.
 
 ### Great Works pass: Large world and Great Works in the browser (earlier export)
 
