@@ -350,8 +350,22 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
   `docs/`, `build/`, and `dev_server.py` are excluded. `build/` is git-ignored; the export is
   reproducible with:
   `godot --headless --path . --export-release "Web" build/web/index.html`.
-- `dev_server.py` is a threaded static server with correct `.wasm`/`.pck` MIME types, no-store
-  caching, and COOP/COEP/CORP headers. Defaults: port 3000, directory `build/web`.
+- `dev_server.py` is the project's preview entry point: a threaded static server with correct
+  `.wasm`/`.pck` MIME types, no-store caching, `/healthz`, and COOP/COEP/CORP headers. It binds
+  `0.0.0.0` by default (Cloud preview edge reaches the sandbox from another address) and uses
+  `PORT`/`HOST` when injected, defaulting to port 3000. Paths resolve from the script's repository
+  root, not the caller's working directory. When `build/web` is missing or older than the game
+  sources, it runs the Godot Web export before listening (with a lock to serialize concurrent
+  starts); Godot is found via `GODOT_BIN`, `PATH`, or known local paths, with a download fallback
+  for the official 4.8 Linux binary. `--build-only` forces a rebuild and `--no-build` serves the
+  existing export.
+- `start_preview.sh` changes to its own directory and runs `dev_server.py`, and `package.json`
+  exposes the entry point as `bun run dev`, `bun run start`, `bun run preview`, and
+  `bun run build:web`. `dev_server.py --build-only` takes the same export lock as the server's
+  automatic build. In Freebuff Cloud, the project's **Project settings → Startup script** should be
+  set to `bash start_preview.sh` (with its full path if the startup shell is not in the repository
+  folder) so the project machine starts the server when it starts; this is a platform setting,
+  cannot be stored in the repository, and was not verified from this chat.
 
 ## 11. Known technical limitations
 

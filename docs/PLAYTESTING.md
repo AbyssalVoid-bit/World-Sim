@@ -6,7 +6,7 @@ those checks found, and what still needs human playtesting.
 ## 1. Environment
 
 - Godot 4.8 Stable (`Godot_v4.8-stable_linux.x86_64`), headless for tests and export.
-- Web export with the no-threads release template, served by `dev_server.py` on port 3000.
+- Web export with the no-threads release template, served by `dev_server.py` (`python3 dev_server.py` / `bun run dev`) on `0.0.0.0:3000`.
 - Browser verification in the cloud preview browser (Chromium-based, device pixel ratio 1), using
   screenshots, console/network inspection, synthetic mouse/wheel/keyboard input, and direct
   evaluation. Earlier passes used 1008×659 CSS pixels; the Great Works pass ran at 500×659 CSS
@@ -502,6 +502,43 @@ were explicit Standard worlds.
     branches, double refresh, unreachable loop branch) was removed.
 
 ## 4. Browser verification log
+
+### Preview reliability and live gameplay pass
+
+- **Entry point:** `dev_server.py` now serves `build/web` from the repository root on
+  `0.0.0.0:3000` (`PORT`/`HOST` override it), answers `/healthz`, and auto-builds the Web export
+  when `build/web` is missing or older than the game sources. `start_preview.sh` wraps it from
+  its own directory, and `package.json` exposes `dev`/`start`/`preview` (all `bash
+  start_preview.sh`) and `build:web`. `python3 dev_server.py --build-only` exited 0 and rebuilt
+  `index.html`, `index.js`, `index.wasm`, `index.pck` in about 3.5 s with the existing local Godot
+  4.8 binary and templates. After removing `build/web`, `bun run dev` auto-exported in about 4 s
+  before listening; `/`, `/index.js`, `/index.wasm` and `/index.pck` returned 200 with the
+  expected MIME types and `/healthz` returned 200.
+- **Fresh browser menu:** the Cloud preview browser loaded the game at 1028×659 with all assets
+  returning 200, the WORLDSEED main menu rendered, and the console had zero errors (only WebGL
+  "GPU stall due to ReadPixels" performance warnings caused by screenshots).
+- **New simulation:** clicked New World, kept the default seed 496035, Standard 40×25,
+  Steward, and clicked Create World. The world **Dromarch** rendered with six realm markers,
+  borders, the HUD, layer rail, inspector and ticker. The top bar read
+  `March 15 · Year 1 · Age of First Hearths · Steward · 1,489 people`; Miaraford showed 248
+  people, 80% satisfaction and 100% food coverage.
+- **Ticks advance:** after 5 s at 1× the date was `April 15 · Year 1`, population 1,522,
+  Miaraford 254 people, treasury 876 gold. Switched to 3× with the `3` key; after 6 s the date
+  was `August 15 · Year 5`, population 1,611, Miaraford 269 people, treasury 3,066 gold and
+  11.5 months of stored food, with the chronicle ticker showing a Year 5 flood. While the
+  browser panel stayed open, the world reached `October 15 · Year 18` (1,089 people) and the
+  chronicle showed Year 18 discoveries and politics. Switching the Population layer and opening
+  the Chronicle (`T`) both responded; the Chronicle rendered history, causes and consequences
+  with year filters, and the simulation kept running behind it. Console logs after clearing
+  were empty; no runtime errors appeared.
+- **Preview restart finding:** with port 3000 closed, reloading the preview URL returned
+  `{"error": "container_unreachable"}` and the port stayed closed; `cloud_show_dev_server`
+  requires an already-running listener on port 3000. Freebuff's preview is stopped after 30 idle
+  minutes, and the project machine only starts services on its own through the **Project
+  settings → Startup script** field, which is not stored in the repo or VM. The repo now exposes
+  the single command (`bash start_preview.sh` / `bun run dev`); setting that field to
+  `bash start_preview.sh` (or its full path) is the remaining user-side step to verify idle and
+  machine-restart auto-start end to end. That path has not been exercised here.
 
 ### Great Works pass: Large world and Great Works in the browser (earlier export)
 

@@ -6,6 +6,18 @@ All notable changes to WORLDSEED are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Preview server entry point:** `dev_server.py` now serves the Web export as the project's single
+  preview command. It binds `0.0.0.0` (honoring `PORT`/`HOST`), resolves paths from the repository
+  root, answers `/healthz`, and auto-exports `build/web` when it is missing or older than the game
+  sources, downloading the official Godot 4.8 Linux binary if needed. `start_preview.sh` is a
+  working-directory-independent wrapper, and `package.json` adds `dev`, `start`, `preview`, and
+  `build:web` scripts. README, technical design, decisions and playtesting notes document the
+  Freebuff project Startup script (`bash start_preview.sh`) needed to start the server after the
+  30-minute idle stop or a machine restart; that Freebuff UI setting is not stored in the repo
+  and could not be set or verified from this chat.
+
 ### Added
 
 - **Late-game Great Works with exclusive traditions:** mastering all 37 sciences records a

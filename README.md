@@ -56,16 +56,30 @@ as a **Steward**, or govern a single realm as its ruler in **Manage** mode.
 ### Play in a browser (web export)
 
 ```bash
-# 1. Export the web build (needs Godot 4.8 with export templates)
-godot --headless --path . --export-release "Web" build/web/index.html
+bun run dev        # or: python3 dev_server.py
+```
 
-# 2. Serve it locally on http://localhost:3000
-python3 dev_server.py --port 3000 --dir build/web
+The preview server listens on **0.0.0.0:3000** (`HOST` and `PORT` override it), serves
+`build/web` from the repository root, answers `/healthz`, and automatically exports the Godot Web
+build first when `build/web` is missing or older than the game sources. Put Godot 4.8 on `PATH`
+(or in `GODOT_BIN`) with its Web export templates installed; if Godot is missing, the server
+tries to download the official 4.8 Linux binary. To rebuild without serving:
+
+```bash
+bun run build:web  # or: python3 dev_server.py --build-only
 ```
 
 Open `http://localhost:3000/` in a modern browser. The export uses Godot's no-threads web
 template, so no special cross-origin isolation setup is required (the dev server sends the headers
 anyway).
+
+**Cloud preview:** in the project menu, open **Project settings → Startup script** and set it to
+`bash start_preview.sh` (use the full path to `start_preview.sh` if the project machine does not
+start in the repository folder). Freebuff stops a chat's dev server after 30 idle minutes and
+starts project services through this field when the project machine starts; the field is a
+Freebuff project setting, not a repository file. Without it, a stopped server needs
+`bun run dev` again. The automatic startup-script path itself has not been verified from this
+chat because the setting can only be changed in the Freebuff UI.
 
 ### Run from source
 
@@ -180,7 +194,9 @@ scripts/
   ui/                  App shell, HUD, inspector, overlays, theme, kit, charts
 tests/                 Headless test suite, soak core/worker/entry, UI smoke test, developer probes
 docs/                  Design, technical, inspiration, decisions, playtesting, roadmap, guide
-dev_server.py          Local static server for the web export (port 3000)
+dev_server.py          Preview server entry point: auto-builds and serves build/web on 0.0.0.0:3000
+start_preview.sh       Working-directory-independent wrapper for dev_server.py
+package.json           bun/npm scripts: dev, start, preview, build:web
 export_presets.cfg     Web (no-threads) export preset
 ```
 

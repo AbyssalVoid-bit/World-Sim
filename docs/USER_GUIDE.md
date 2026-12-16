@@ -254,7 +254,7 @@ Changes apply immediately and are saved on the device.
 ## 10. Troubleshooting
 
 - **The web build shows a blank page** — make sure you are serving the exported folder over HTTP
-  (for example with `python3 dev_server.py`), not opening `index.html` from disk. Check that
+  (for example with `bun run dev` or `python3 dev_server.py`), not opening `index.html` from disk. Check that
   `index.wasm` and `index.pck` are served next to `index.html`.
 - **Keyboard shortcuts do nothing** — click once on the game canvas so the browser gives it focus.
 - **A modal closed when I clicked outside it** — click inside the dialog to keep it open; click

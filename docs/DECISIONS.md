@@ -168,11 +168,17 @@ full-width detail line.
 
 **Context:** The preview environment serves the game through a port; Godot web exports must be
 served over HTTP with correct MIME types for `.wasm` and `.pck`. **Decision:** Ship
-`dev_server.py` (threaded static server with correct MIME types, no-store caching, and
-COOP/COEP/CORP headers) and an `export_presets.cfg` targeting `build/web/index.html`.
-**Consequences:** Export and serve are two reproducible commands; `build/` stays out of git.
-The no-threads build does not require cross-origin isolation, but headers are harmless and help
-if a threaded build is used later.
+`dev_server.py` as the single preview entry point (threaded static server bound to `0.0.0.0` with
+injected `PORT` support, correct MIME types, no-store caching, `/healthz`, COOP/COEP/CORP headers,
+and automatic Godot Web export when `build/web` is missing or stale), plus a `package.json` whose
+`dev`/`start`/`preview` scripts call it and `build:web` rebuilds. Provide an
+`export_presets.cfg` targeting `build/web/index.html`.
+**Consequences:** A fresh or restored workspace can start the game with one command and no
+prebuilt files; `build/` stays out of git. The 30-minute Cloud preview idle stop can remove the
+process, so the Freebuff project Startup script must point at `bash start_preview.sh`; that
+setting lives in Freebuff, not the repository, and its automatic recovery path remains unverified
+here. The no-threads build does not require cross-origin isolation, but headers are harmless and
+help if a threaded build is used later.
 
 ## ADR-16 — No audio, English only, no cloud saves in 0.9.0
 
