@@ -461,6 +461,45 @@ func _run() -> void:
 			await process_frame
 			if not app.hud.inspector._kicker.text.to_lower().contains("battle"):
 				_fail("battle inspector did not open")
+			var mb_pos: Vector2 = app.world_map._battle_screen_pos(mb)
+			var mb_core: int = app.world_map._battle_core_at(mb_pos)
+			if mb_core != mb.id:
+				_fail("active battle clash core hit test did not find the battle")
+			# Find a point in the clash core that also lies on an army hit area, then
+			# check hover and click both choose the battle over the overlapping army.
+			var core_r: float = maxf(11.0, clampf(app.world_map.R * app.world_map.zoom * 0.46, 16.0, 30.0) * 0.72)
+			var overlap_pt: Vector2 = Vector2(-1.0, -1.0)
+			var steps: int = int(core_r)
+			for oy: int in range(-steps, steps + 1, 2):
+				for ox: int in range(-steps, steps + 1, 2):
+					var cand_pt: Vector2 = mb_pos + Vector2(float(ox), float(oy))
+					if cand_pt.distance_to(mb_pos) <= core_r and app.world_map._army_at(cand_pt) >= 0 and app.world_map._battle_core_at(cand_pt) == mb.id:
+						overlap_pt = cand_pt
+						break
+				if overlap_pt.x >= 0.0:
+					break
+			if overlap_pt.x < 0.0:
+				_fail("no army overlapped the active battle clash core for the priority smoke")
+			else:
+				app.world_map._update_hover(overlap_pt)
+				if app.world_map._hover_battle != mb.id or app.world_map._hover_army != -1:
+					_fail("battle clash core hover did not beat the overlapping army")
+				app.set_selection({"type": "civ", "id": mciv.id})
+				await process_frame
+				app.world_map._handle_click(overlap_pt)
+				await process_frame
+				if str(app.selection.get("type", "")) != "battle" or int(app.selection.get("id", -1)) != mb.id:
+					_fail("battle clash core click did not beat the overlapping army")
+			var occ_l: Array[Rect2] = [Rect2(0.0, 0.0, 120.0, 24.0)]
+			var probe_l: Rect2 = Rect2(0.0, 0.0, 120.0, 24.0)
+			var dy_l: float = app.world_map._claim_label_rect(probe_l, occ_l, 28.0)
+			if absf(dy_l - 28.0) > 0.01:
+				_fail("military label collision avoidance did not move an overlapping pill")
+			var wider_l: Rect2 = Rect2(0.0, 0.0, 220.0, 24.0)
+			var dy_w: float = app.world_map._claim_label_rect(wider_l, occ_l, 28.0)
+			var moved_w: Rect2 = Rect2(wider_l.position + Vector2(0.0, dy_w), wider_l.size)
+			if absf(dy_w - 56.0) > 0.01 or moved_w.intersects(occ_l[0].grow(2.0)) or moved_w.intersects(occ_l[1].grow(2.0)):
+				_fail("military label collision avoidance let a wider overlapping pill cover an earlier label")
 		GodMode.set_war(mworld, mciv.id, other_c.id, false)
 	# Civil war inspector and God resolution controls.
 	app.set_selection({"type": "civ", "id": mciv.id})

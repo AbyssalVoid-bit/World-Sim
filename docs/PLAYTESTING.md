@@ -883,33 +883,51 @@ unless noted):
 **Automated results (Godot 4.8 Stable, Linux, headless, 2 CPU cores):**
 
 - `tests/run_tests.gd` (full suite including three parallel 400-year soak workers, final code
-  after the final review fixes): **693 passed, 0 failed in 350.6 s**; soak
-  `38 total, 0 failed, wall=343.6 s` (420 s worker timeout). The `_test_military_and_revolts`
-  group is **121 checks, 0 failed** (the 154-check figure in an earlier note was the world
-  generation group). `tests/run_tests.gd -- --no-soak` on the final code: **655 passed,
-  0 failed in 5.7 s**. The runner restarted once during the pass; the full suite was rerun on the
-  final code and no work was lost.
+  after the battle-core, label-collision and caption-union fixes): **693 passed, 0 failed in
+  360.0 s**; soak `38 total, 0 failed, wall=353.7 s` (420 s worker timeout; the `large_harsh`
+  worker finished at 352.1 s). `tests/run_tests.gd -- --no-soak` on the final code: **655
+  passed, 0 failed in 6.4 s**. The `_test_military_and_revolts` group is **121 checks, 0 failed**
+  (the 154-check figure in an earlier note was the world generation group); the full run
+  contains 655 non-soak checks plus 38 soak checks. An earlier soak run on a busy runner hit the
+  420 s worker timeout for `large_harsh` (680 passed, 3 failed); it was discarded and the clean
+  rerun above passed all 38 soak checks. The runner restarted during the pass; the full suite
+  was rerun on the final code and no work was lost.
 - `tests/deep_sim_tests.gd`: **233 passed, 0 failed**.
 - `tests/ui_smoke.gd`: exit 0, `UI SMOKE DONE errors=0`, nine Manage actions checked.
 - `tests/ui_god_smoke.gd`: exit 0, `UI GOD SMOKE DONE errors=0 year=3 civs=6`. Extended to
   exercise real army, battle and revolt inspectors, army camera follow, zoom cancelling follow,
   the God Tools military card including pinned-army destination orders, **Hold Position**,
   **Disband Army**, **Clear Pinned Army**, switching the pinned army (the destination resets to
-  the new army's own target), resolving a triggered civil war with **Settle Reforms**, and
-  clicking the red rebel-standard map marker to open the revolt panel.
+  the new army's own target), resolving a triggered civil war with **Settle Reforms**,
+  hit-testing the red rebel-standard map marker (`_revolt_at`) and opening the revolt panel for
+  it, active battle clash core hit testing (`_battle_core_at`), hover and click priority over an
+  overlapping army, and military label collision avoidance (`_claim_label_rect`).
 - `python3 dev_server.py --build-only` (with `GODOT_BIN` pointing at the local 4.8 binary):
-  exit 0, built from a clean tree after removing the temporary `out/` screenshot folder. Final
-  export files: `index.html` 5,441 B, `index.js` 282,807 B, `index.wasm` 32,012,415 B,
-  `index.pck` 1,560,012 B.
+  exit 0. Final export files: `index.html` 5,441 B, `index.js` 282,807 B, `index.wasm`
+  32,012,415 B, `index.pck` 1,564,284 B (rebuilt from the final code after the battle-core fix,
+  the label-collision fix and the caption-union reservation fix; the temporary `out/` screenshot
+  folder is ignored by Godot and removed before commit).
 
-**Final review fixes (before the last build):**
+**Final review fixes (included in the last build):**
 
 - **Battle drawing loop:** `_draw_military` had the `for b: BattleState in world.battles` loop
   indented inside the siege loop, so battle markers, clashes and outcome pills only drew when an
   army was actively besieging an on-screen settlement. The loop is back at function level and
-  draws battles in every state, including wars with no siege. This is the one fix made after the
-  browser session below that was not re-viewed in the browser before the preview went offline;
-  the script passes `--check-only`, the fast suite, both UI smokes and the full suite.
+  draws battles in every state, including wars with no siege; this was re-checked in the browser
+  on the final export in the pass below.
+- **Active battle clash core:** clicking an active battle marker at fit zoom used to hit an
+  overlapping army marker first, so the battle inspector was only reachable through an army's
+  View battle button. `WorldMap._battle_core_at` now gives the central clash icon priority inside
+  a tight core radius (`max(11, br * 0.72)` logical pixels) for hover, click and double-click
+  before army hit testing; outside that core the existing nearest-marker priority applies. This
+  is verified in the browser below and by new `ui_god_smoke` checks for the core hit test and
+  for hover and click priority at a point where an army hit area overlaps the core.
+- **Military label collisions:** battle pills and their round/loss captions overlapped siege
+  pills and the REVOLT pill when markers shared a district. `_draw_military` now reserves battle
+  label rectangles first (the union of the pill and its caption, so a wide caption is fully
+  protected), then army flag/plate rectangles, and `_claim_label_rect` shifts siege
+  and REVOLT pills in whole steps until they are clear. `ui_god_smoke` checks the helper moves
+  overlapping rects; the browser pass below confirmed the separated labels.
 - **Army click area:** `_army_at` now includes the drawn strength plate rectangle and the flag
   rectangle as well as the body and pole, so clicking the visible strength number or flag selects
   the army.
@@ -994,55 +1012,77 @@ Age of Great Works with Great Works still active at year 400 and a completion af
 
 **Browser verification (final Web export in the cloud preview browser):**
 
-- **Load and console:** the final export was reloaded in the preview tab. The title screen showed
-  version `0.11.0`, Continue — Drovale, Year 16, and an empty console (no script errors or
-  warnings). Continue opened the autosave; Slot 1 (Drovale, Year 12, 7 realms) loaded from the
-  Load dialog. The map drew the armed world with strength plates, battle outcomes, siege pills
-  and army markers, and the console stayed empty through all interactions below.
-- **Warfare elements seen together on the loaded Saved world (Drovale, Year 12, paused):**
-  - **Moving armies:** army markers with realm and rebel colours, strength plates and numbers
-    (for example `137`, `522`, `1`, `81`) sat on the map; hovering a moving army showed the
-    tooltip "Vetothas Bannerhost II · Vetothas · On the march · strength 522 · morale 60% ·
-    supply 100% · commander Rhea Qelimdr the Watchful · click to inspect". Zooming to the
-    occupied district showed the widening change in the same view.
-  - **Occupied territory:** the Vevmarholm district (captured by Vetothas from Auremar, war
-    still active) showed wide diagonal amber hatching with a dark under-stroke and an amber
-    district outline inside the realm border; it stayed readable next to army plates and an
-    ended-battle marker. This confirms the widened hatching fix on the rebuilt export.
-  - **Battles:** a battle marker with an outcome star and ring was drawn beside the occupied
-    district. Clicking it opened the **Battle of Limarhaven** inspector (Battle · Ended,
-    Auremar won, rounds, losses, combatants, battlefield district, war link, and a **Follow
-    battle with camera** button). In the earlier live staging the active battle showed the
-    animated clash, health bars, "Battle of …" pill and round losses, and after it ended the
-    "Auremar won" / "Vetothas won" outcome pill stayed for two months before the marker shrank
-    to the quiet ring seen here.
-  - **Sieges and civil war:** live staging on the same export showed besieging armies with a
-    pulsing siege ring and "Siege N%" pill progressing month by month (for example Sorianagate
-    14% → 28% → 42% → 56% → 69% → 83% and Mase 76% → 98%), and the Vevmarholm Covenant vs
-    Vetothas civil war stayed active through those months with the red rebel standard, red
-    rebel borders and the "REVOLT" pill. The red rebel-standard marker's click hit test is
-    exercised by `tests/ui_god_smoke.gd`.
-  - **Strength numbers:** the strength number is drawn inside the dark strength plate above the
-    morale and strength bars; this was checked on zoomed screenshots (for example `5`, `108`,
-    `111`, `137`, `180`, `522`) after the earlier placement outside the plate had made it
-    unreadable.
-- **God Mode in the browser on this export:** opened God Tools, spawned Helvik armies at Hela
-  (`Spawn Army Here`, default 120 soldiers), strengthened the selected army (`Strengthen +`,
-  154 → 333), picked a destination with the **March / siege destination** list and ordered
-  **March to Destination** and **Besiege Destination**, founded a settlement (Sorianagate),
-  created a realm (Solis), started a war (Helvik vs Aumar, and earlier Helvik vs Vetothas),
-  and triggered a civil war. The pinned-army behaviour worked: after selecting a destination
-  district the military card kept the army selected while showing the new target.
-- **Not visually rechecked in the browser:** Hold Position, Disband Army and Clear Pinned Army
-  buttons, joining and resolving a civil war through the God card, the Reduced motion setting
-  (camera snap and follow redraw), and clicking at the lowest zoom with overlapping markers.
-  Hold Position, Disband Army, Clear Pinned Army, army switching, civil-war resolution, follow
-  and Reduced motion state are covered by `tests/ui_god_smoke.gd` and the fast tests as far as
-  those headless checks can reach; human visual review is still useful. After the final review fixes, the rebuilt `index.pck`
-  (1,560,012 B) was served with HTTP 200 and the preview browser fetched the new HTML, script,
-  engine and pck on reload, but the preview tool stopped answering before a new screenshot or
-  console capture could be taken, so the last three review fixes were not viewed in the browser. One staging limitation found in the browser:
-  the staged Helvik–Vetothas war ended by AI peace while Sorianagate was at 97%, and the
-  Vevmarholm capture that had passed through a civil war had its occupation marker cleared by
-  the ownership change, so the browser proof of hatching used the older Slot 1 save where
-  Vevmarholm is occupied with the war still active.
+- **Final export and console:** the export with the battle-core and label-collision fixes
+  (`index.pck` 1,564,444 B) was loaded in the preview tab, and after the caption-union reservation
+  fix the final `index.pck` (1,564,284 B) was reloaded: the title screen showed Version 0.11.0
+  and Continue — Yssenmar, Year 3; Slot 2 (Yssenmar, Year 2, 1,669 people, 8 realms, God role)
+  loaded from the Load dialog at 15 November Year 2 and was paused at 15 March Year 3. On the
+  final reload, hovering the Toruashwick clash icon showed its active-battle tooltip, clicking
+  it opened **BATTLE · ACTIVE**, the battle pill, round-loss line, outcome pill, siege pills and
+  REVOLT pill were all clear of each other, and the console stayed empty (no script errors or
+  warnings) with every network request for HTML, JS, WASM and PCK returning 200.
+- **Warfare elements seen together on screen (fit zoom, paused):**
+  - **Moving hostile armies:** army markers in realm and rebel colours with strength numbers on
+    their plates and march routes, for example Zatu Speathost III (`202`) marching to Nalarest and
+    Naraton Vanguard (`5`, On the march, objective Arilu), plus Helegard Marchwardens (`2`, On the
+    march, objective Azuora) selected in the inspector. Hovering a marching army showed its status,
+    strength, morale, supply and commander; clicking it selected it while it moved.
+  - **Active battle with outcome feedback:** "Battle of Toruashwick" (Karuash Levy II, 300 soldiers
+    vs Veymere Principality Host, 2 soldiers, civil war) drew the animated clash marker (crossed
+    swords in a blue/red ring), its pill and the "Round 1 · 0 losses" line, and opened the
+    **BATTLE · ACTIVE** inspector (status Active clash, attacker/defender links, district,
+    civil-war war link, Follow battle with camera). An ended battle at Helegard showed the
+    "Kheim won" outcome star, pill and "6 losses · 12 rounds" line in the same view.
+  - **Sieges and occupied territory:** siege rings and pills were visible at Varis/Nalarest
+    ("Siege 4%"), Azuora ("Siege 8%"), Arilu ("Siege 6%") and Froi ("Siege 5%"), rising to
+    16–21% after the world ran. The Zatu-captured Nalarest district showed diagonal amber hatching
+    and an amber outline behind the two Zatu army markers at fit zoom (crop-checked), and it stayed
+    visible while the Zatu armies were stacked on it.
+  - **Civil war and rebel standard:** the Veymere Principality vs Karuash civil war showed red
+    rebel district borders, the red rebel standard at Veymere, the "REVOLT" pill, and rebel-coloured
+    armies. The REVOLT pill was moved below the battle pill and round-loss line by the new
+    collision avoidance, so "Battle of Toruashwick", "Round 1 · 0 losses" and "REVOLT" were all
+    readable together. The battle outcome pill, round line and siege pills at Helegard were also
+    separated (no siege pill covered the outcome caption).
+- **Battle with no active siege:** on an earlier staged Yssenmar state in the same pass (battle at
+  Temperate Forest District 30,14, no siege rings or pills anywhere on screen), hovering the clash
+  icon showed the battle tooltip ("... active battle. Click to inspect", 5 rounds fought, troops
+  engaged) and the hover ring, and clicking opened the **BATTLE · ACTIVE** inspector with the
+  selection ring drawn around the marker. This confirms the battle-core fix on the rebuilt export.
+- **Click-to-inspect checks:** clicking the strength plate (`300`) selected Karuash Levy III;
+  clicking a flag tip selected Karuash Vanguard (`1`); clicking a moving army selected Naraton
+  Vanguard; clicking the overlap-hidden clash core opened Battle of Toruashwick; clicking the
+  Veymere Principality Host (rebel army) opened its faction inspector with a "Veymere Principality
+  (rebel faction)" Realm link, and the **Revolt** button opened the **CIVIL WAR · ONGOING CIVIL
+  WAR** inspector (Veymere Principality vs Karuash, districts held, parent/rebel links, leaders,
+  war link, rebel capital, rebel armies list). Clicking the bare red standard itself was not
+  isolated in the browser because battle markers and army flags covered it in these staged views;
+  `tests/ui_god_smoke.gd` verifies `_revolt_at` on the drawn marker and clicking rebel-held land
+  opens the revolt panel.
+- **Follow camera, zoom cancel and Reduced motion:** **Follow battle with camera** panned and
+  zoomed onto the battle with the "Following battle" toast and a "Stop following" button; a wheel
+  zoom produced "Zoom released camera follow" and restored the Follow button. With **Reduced
+  motion** switched On in Settings, **Follow army with camera** snapped onto Helegard Marchwardens
+  and tracked it while the world ran for two months (15 January to 15 March Year 3), and a wheel
+  zoom released follow with the same toast. Reduced motion was switched back Off afterwards.
+- **Low-zoom overlap priority:** at fit zoom, clicking the overlapping Karuash markers selected the
+  nearest army plate/flag (Karuash Levy III, then Karuash Vanguard), while clicking the clash core
+  selected the active battle even though armies overlapped it; at the Helegard cluster the outcome
+  pill, round/loss line and siege pill stayed readable instead of being covered.
+- **God Mode in the browser on the final export (no world reset):** Spawn Army Here (Helegard
+  Spearhost III, 120 soldiers at Froi), Strengthen + (Karuash Levy II 300 → 360), March to
+  Destination (Karuash Levy III marches on Froi), Besiege Destination (Helegard Marchwardens
+  "ordered to besiege Azuora"), Hold Position ("Karuash Levy II holds position in Toruashwick"),
+  Disband Army ("Helegard Spearhost III disbands; 120 soldiers return home"), Clear Pinned Army
+  (army stayed pinned after selecting a district, then the pin cleared), switching from army A
+  (Karuash Vanguard, destination set to Arilu) to army B (Karuash Levy II) reset the destination
+  picker to B's own target Aula (March attempted Aula, not Arilu, and correctly failed "No land
+  route reaches Aula"), Trigger Revolt (Toruashwick Principality, then Veymere Principality),
+  Selected Realm Joins Rebels (Naraton joins the rebels against Karuash), Grant Independence
+  ("Civil war resolved: independence won" and chronicle entry), and Crush Revolt ("Civil war
+  resolved: Revolt crushed" and chronicle entry). The world stayed in place (1,503 → 1,669 people
+  after months passed; 8 living realms), with no reset.
+- **Not rechecked in this pass:** touch/mobile input, a native desktop window, and a fresh human
+  playthrough; the staged states came from God Mode edits on a seeded world. Clicking the red
+  standard exactly when a battle marker covers it was not isolated in the browser (covered by the
+  headless marker hit test and the rebel-land click rule).

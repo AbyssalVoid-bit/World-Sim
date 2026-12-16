@@ -487,6 +487,20 @@ func _gui_input(event: InputEvent) -> void:
 
 
 func _update_hover(pos: Vector2) -> void:
+	var hb0: int = _battle_core_at(pos)
+	if hb0 >= 0:
+		if _hover_battle != hb0 or _hover_army != -1 or _hover_revolt != -1 or _hover_settlement != -1 or _hover_region != -1:
+			_hover_army = -1
+			_hover_revolt = -1
+			_hover_battle = hb0
+			_hover_settlement = -1
+			_hover_region = -1
+			_hover_citizen_sid = -1
+			_hover_citizen_id = -1
+			_hover_building_sid = -1
+			_hover_building_id = ""
+			queue_redraw()
+		return
 	var ha: int = _army_at(pos)
 	var hrv: int = _revolt_at(pos) if ha < 0 else -1
 	var hb: int = _battle_at(pos) if ha < 0 and hrv < 0 else -1
@@ -571,6 +585,10 @@ func _zoom_at(pos: Vector2, factor: float) -> void:
 
 
 func _focus_at(pos: Vector2) -> void:
+	var bcore_f: int = _battle_core_at(pos)
+	if bcore_f >= 0:
+		_focus_screen_point(_battle_screen_pos(world.battle(bcore_f)))
+		return
 	var aid_f: int = _army_at(pos)
 	if aid_f >= 0:
 		var af: ArmyState = world.army(aid_f)
@@ -602,6 +620,10 @@ func _focus_at(pos: Vector2) -> void:
 
 
 func _handle_click(pos: Vector2) -> void:
+	var bcore: int = _battle_core_at(pos)
+	if bcore >= 0:
+		battle_clicked.emit(bcore)
+		return
 	var aid: int = _army_at(pos)
 	if aid >= 0:
 		army_clicked.emit(aid)
@@ -799,6 +821,27 @@ func _battle_at(pos: Vector2) -> int:
 	return best
 
 
+func _battle_core_at(pos: Vector2) -> int:
+	# Active battle markers draw their clash icon over the district centre where
+	# armies gather. The central clash icon itself takes priority so a click on
+	# the crossed swords opens the battle even when an army plate overlaps it.
+	if world == null:
+		return -1
+	var rad: float = R * zoom
+	var br: float = clampf(rad * 0.46, 16.0, 30.0)
+	var core: float = maxf(11.0, br * 0.72)
+	var best: int = -1
+	var best_d: float = core
+	for b: BattleState in world.battles:
+		if b.status != "active":
+			continue
+		var d: float = _battle_screen_pos(b).distance_to(pos)
+		if d <= best_d:
+			best_d = d
+			best = b.id
+	return best
+
+
 func _military_font_text(pos: Vector2, text: String, w: float, size_px: float, col: Color) -> void:
 	var font: Font = UITheme.body_font()
 	var fs_i: int = UITheme.fs(int(round(size_px)))
@@ -820,6 +863,52 @@ func _military_pill(center: Vector2, text: String, size_px: float, col: Color, b
 	draw_string(font, Vector2(center.x - tw * 0.5, center.y + float(fs_i) * 0.34), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_i, col)
 
 
+func _pill_rect(center: Vector2, text: String, size_px: float) -> Rect2:
+	var font: Font = UITheme.body_font()
+	var fs_i: int = UITheme.fs(int(round(size_px)))
+	var tw: float = font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_i).x
+	var pad_x: float = 9.0
+	var ph: float = float(fs_i) + 10.0
+	return Rect2(center.x - tw * 0.5 - pad_x, center.y - ph * 0.5, tw + pad_x * 2.0, ph)
+
+
+func _military_font_rect(pos: Vector2, text: String, w: float, size_px: float) -> Rect2:
+	var font: Font = UITheme.body_font()
+	var fs_i: int = UITheme.fs(int(round(size_px)))
+	var measured: float = maxf(w, font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_i).x + 10.0)
+	var x: float = pos.x + (w - measured) * 0.5
+	return Rect2(x, pos.y - float(fs_i) * 0.85, measured, float(fs_i) * 1.15)
+
+
+func _claim_label_rect(rect: Rect2, occupied: Array[Rect2], step: float) -> float:
+	# Keep military labels legible: when a pill or caption would cover an
+	# already placed label, move it down in whole steps (then up if needed).
+	for i: int in range(10):
+		var dy: float = float(i) * step
+		var r: Rect2 = Rect2(rect.position + Vector2(0.0, dy), rect.size)
+		var hit: bool = false
+		for o: Rect2 in occupied:
+			if r.intersects(o.grow(2.0)):
+				hit = true
+				break
+		if not hit:
+			occupied.append(r)
+			return dy
+	for i2: int in range(1, 6):
+		var dy2: float = -float(i2) * step
+		var r2: Rect2 = Rect2(rect.position + Vector2(0.0, dy2), rect.size)
+		var hit2: bool = false
+		for o2: Rect2 in occupied:
+			if r2.intersects(o2.grow(2.0)):
+				hit2 = true
+				break
+		if not hit2:
+			occupied.append(r2)
+			return dy2
+	occupied.append(rect)
+	return 0.0
+
+
 func _draw_military(rad: float) -> void:
 	if world == null:
 		return
@@ -831,6 +920,61 @@ func _draw_military(rad: float) -> void:
 	var fs_battle: float = clampf(rad * 0.40, 14.0, 19.0)
 	var fs_label: float = clampf(rad * 0.36, 13.0, 18.0)
 	var unit_rad: float = _army_unit(rad)
+	# Reserve battle labels first so siege and revolt pills never cover the
+	# clash outcome or round/loss captions when several markers share a district.
+	var label_rects: Array[Rect2] = []
+	var battle_label_dy: Dictionary = {}
+	for b0: BattleState in world.battles:
+		var active0: bool = b0.status == "active"
+		var sel0: bool = str(selected.get("type", "")) == "battle" and int(selected.get("id", -1)) == b0.id
+		var hov0: bool = _hover_battle == b0.id
+		var end_m0: int = b0.end_year * 12 + b0.end_month
+		var age_m0: int = now_m - end_m0
+		if not active0 and age_m0 > 24 and not sel0:
+			continue
+		var bp0: Vector2 = _battle_screen_pos(b0)
+		if bp0.x < -70.0 or bp0.y < -70.0 or bp0.x > size.x + 70.0 or bp0.y > size.y + 70.0:
+			continue
+		var br0: float = clampf(rad * 0.46, 16.0, 30.0)
+		var fs_b0: float = clampf(rad * 0.40, 14.0, 19.0)
+		var fs_l0: float = clampf(rad * 0.36, 13.0, 18.0)
+		var pill_text0: String = ""
+		var sub_text0: String = ""
+		if active0:
+			pill_text0 = "Battle of %s" % b0.place_name(world)
+			sub_text0 = "Round %d · %d losses" % [maxi(1, b0.rounds), b0.losses_att + b0.losses_def]
+		else:
+			var show0: bool = age_m0 <= 2 or sel0 or hov0
+			if show0:
+				var wc0: CivilizationState = world.civ(b0.winner_civ)
+				pill_text0 = "%s won" % (wc0.name if wc0 != null else "Victory")
+				sub_text0 = "%d losses · %d rounds" % [b0.losses_att + b0.losses_def, maxi(1, b0.rounds)]
+		if pill_text0 == "":
+			continue
+		var bly0: float = bp0.y + br0 * 1.42 + 16.0
+		var prect0: Rect2 = _pill_rect(Vector2(bp0.x, bly0), pill_text0, fs_b0)
+		var sub_y0: float = bly0 + 14.0 + float(UITheme.fs(int(round(fs_l0)))) * 0.45
+		var srect0: Rect2 = _military_font_rect(Vector2(bp0.x - 110.0, sub_y0), sub_text0, 220.0, fs_l0)
+		var block0: Rect2 = prect0.merge(srect0)
+		var dy0: float = _claim_label_rect(block0, label_rects, prect0.size.y + 4.0)
+		battle_label_dy[b0.id] = dy0
+	# Reserve army markers too so revolt and siege pills stay clear of flags and
+	# strength plates when several armies camp on a capital.
+	for a0: ArmyState in world.armies:
+		if not a0.active or a0.strength < 0.5:
+			continue
+		var p0: Vector2 = _army_screen_pos(a0)
+		if p0.x < -50.0 or p0.y < -50.0 or p0.x > size.x + 50.0 or p0.y > size.y + 50.0:
+			continue
+		var fs_num0: float = clampf(rad * 0.44, 14.0, 21.0)
+		var fs_num_i0: int = UITheme.fs(int(round(fs_num0)))
+		var bar_w0: float = maxf(unit_rad * 2.3, 34.0)
+		var bar_h0: float = maxf(4.0, unit_rad * 0.24)
+		var mh0: float = maxf(2.5, bar_h0 * 0.62)
+		var plate_w0: float = bar_w0 + 8.0
+		var plate_h0: float = float(fs_num_i0) + 2.0 + bar_h0 + mh0 + 10.0
+		label_rects.append(Rect2(p0.x - plate_w0 * 0.5, p0.y + unit_rad * 1.28, plate_w0, plate_h0))
+		label_rects.append(Rect2(p0.x - unit_rad * 1.2, p0.y - unit_rad * 1.8, unit_rad * 2.4, unit_rad * 1.9))
 	for r: RegionState in world.regions:
 		if not r.land or r.owner < 0:
 			continue
@@ -878,7 +1022,9 @@ func _draw_military(rad: float) -> void:
 		draw_circle(rp + Vector2(rsz * 0.55, -rsz * 0.82), maxf(2.4, rsz * 0.2), Color("#ffe2ad"))
 		draw_circle(rp + Vector2(0, -rsz * 1.38), maxf(2.2, rsz * 0.16), Color("#fff0c8"))
 		var rcap_y: float = rp.y + rsz * 1.5 + float(UITheme.fs(11)) * 0.7
-		_military_pill(Vector2(rp.x, rcap_y), "REVOLT", 11.5, Color("#ffe1d2"), Color(1.0, 0.4, 0.32, 0.85), Color(0.12, 0.04, 0.035, 0.9))
+		var rrect: Rect2 = _pill_rect(Vector2(rp.x, rcap_y), "REVOLT", 11.5)
+		var rdy: float = _claim_label_rect(rrect, label_rects, rrect.size.y + 4.0)
+		_military_pill(Vector2(rp.x, rcap_y + rdy), "REVOLT", 11.5, Color("#ffe1d2"), Color(1.0, 0.4, 0.32, 0.85), Color(0.12, 0.04, 0.035, 0.9))
 	# Marching routes.
 	for a2: ArmyState in world.armies:
 		if not a2.active or a2.path_index + 1 >= a2.path.size():
@@ -1009,7 +1155,10 @@ func _draw_military(rad: float) -> void:
 			draw_circle(sc + Vector2(cos(sang), sin(sang)) * ring_r, maxf(2.6, rad * 0.095), Color(0.05, 0.04, 0.03, 0.85))
 			draw_circle(sc + Vector2(cos(sang), sin(sang)) * ring_r, maxf(1.8, rad * 0.065), siege_col.lightened(0.2))
 		var s_label_y: float = sc.y + _settle_radius(ss, rad) * 1.08 + 7.0 + float(UITheme.fs(11)) + 20.0
-		_military_pill(Vector2(sc.x, s_label_y), "Siege %d%%" % int(round(a3.siege_progress)), 12.5, Color("#ffe0a8"), Color(1.0, 0.62, 0.24, 0.82), Color(0.09, 0.06, 0.035, 0.9))
+		var stext: String = "Siege %d%%" % int(round(a3.siege_progress))
+		var srect: Rect2 = _pill_rect(Vector2(sc.x, s_label_y), stext, 12.5)
+		var sdy: float = _claim_label_rect(srect, label_rects, srect.size.y + 4.0)
+		_military_pill(Vector2(sc.x, s_label_y + sdy), stext, 12.5, Color("#ffe0a8"), Color(1.0, 0.62, 0.24, 0.82), Color(0.09, 0.06, 0.035, 0.9))
 	# Battles: animated clashes and recent outcomes.
 	for b: BattleState in world.battles:
 		var active_b: bool = b.status == "active"
@@ -1058,7 +1207,7 @@ func _draw_military(rad: float) -> void:
 					var sa: float = float(sp) * TAU / 4.0 + _time * 2.7 + float(b.id)
 					var sdist: float = br * (0.52 + 0.45 * bpulse) + 3.0
 					draw_circle(bp + Vector2(cos(sa), sin(sa)) * sdist, maxf(1.4, br * 0.075), Color(1.0, 0.72, 0.3, 0.85))
-			var bly: float = bp.y + br * 1.42 + 16.0
+			var bly: float = bp.y + br * 1.42 + 16.0 + float(battle_label_dy.get(b.id, 0.0))
 			_military_pill(Vector2(bp.x, bly), "Battle of %s" % b.place_name(world), fs_battle, Color("#ffe2bd"), Color(1.0, 0.58, 0.3, 0.88), Color(0.085, 0.045, 0.035, 0.92))
 			_military_font_text(Vector2(bp.x - 110.0, bly + 14.0 + float(UITheme.fs(int(round(fs_label)))) * 0.45), "Round %d · %d losses" % [maxi(1, b.rounds), b.losses_att + b.losses_def], 220.0, fs_label, Color("#ffe3c8"))
 		else:
@@ -1085,7 +1234,7 @@ func _draw_military(rad: float) -> void:
 			# Outcome pills stay loud for a couple of months, then the marker
 			# quiets down to a ring so recent battles never bury the map.
 			if show_outcome:
-				var oly: float = bp.y + br * 1.42 + 16.0
+				var oly: float = bp.y + br * 1.42 + 16.0 + float(battle_label_dy.get(b.id, 0.0))
 				_military_pill(Vector2(bp.x, oly), "%s won" % (wc.name if wc != null else "Victory"), fs_battle, Color("#fff2d8"), wcol.lightened(0.3), Color(0.06, 0.07, 0.07, 0.9))
 				_military_font_text(Vector2(bp.x - 110.0, oly + 14.0 + float(UITheme.fs(int(round(fs_label)))) * 0.45), "%d losses · %d rounds" % [b.losses_att + b.losses_def, maxi(1, b.rounds)], 220.0, fs_label, Color("#f3e6cf"))
 		if sel_b or hov_b:
