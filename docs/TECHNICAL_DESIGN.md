@@ -134,7 +134,9 @@ and steps manually via `step_months(n)`, which pauses automatic time.
   and average admin efficiency, and completes it with permanent modifiers, prestige, a linked
   event, and a start event on the next project. Works are data-driven: four common works carry no
   `branch`, while three exclusive traditions (`commerce`, `industry`, `civic`) each have two branch
-  works and a six-work capstone with a large effort (8,400–9,300). Starting any branch work sets
+  works and a six-work capstone with a large effort (8,400–9,300). Each exclusive branch work uses
+  a small human-authored effect set with clean two-decimal values matched to its tradition.
+  Starting any branch work sets
   `CivilizationState.great_work_tradition`; `ProgressSim.can_start_work` rejects rival branch works
   with a tradition reason, and `ProgressSim.tradition_affinity` bends AI work utility toward a
   ruler's traits and personality. `ProgressSim.reconcile_tradition` is the single legacy rule
@@ -143,7 +145,6 @@ and steps manually via `step_months(n)`, which pauses automatic time.
   `ProgressSim.accessible_work_count` / `work_target_count` / `has_unfinished_accessible_work`
   and `ProgressSim.foreclosed_work_count` drive path counts, stopped AI goals and real
   foreclosed-work reporting.
-  drive the inspector and Atlas path counts and stop AI goals once a chosen path is complete.
   Player-controlled realms start works from the realm panel in Manage mode; Spark of Insight adds
   50 progress to an active work after mastery. Completion uses the saved start event for duration
   when it survives, omits that cause and says "After long effort" when compaction or a legacy save
@@ -291,9 +292,9 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
   `_trade_partners_sig`, `_reach_cache`) and cleared annually or when settlements/founding change.
   Settlement lookup indexes are built lazily, neighbour/border/reach queries are cached, simulation
   context objects are reused, AI construction is staggered across the year, and stock quantities
-  are capped. In the final run the 400-year soak profiles took 104.1, 131.5 and 150.3 seconds of
-  worker time (151.8 s wall, three workers in parallel) on a two-core VM; earlier passes took
-  101–231 seconds of worker time, so expect roughly 2.5–4 minutes depending on machine load.
+  are capped. In the final run the 400-year soak profiles took 109.1, 155.8 and 183.5 seconds of
+  worker time (185.0 s wall, three workers in parallel) on a two-core VM; earlier passes took
+  101–231 seconds of worker time, so expect roughly 2.5–4.5 minutes depending on machine load.
 - Balance-only probes: a development build simulated 12 months at 32 settlements in ~0.9 s
   (quarterly AI and diplomacy dominated; caching reachability reduced diplomacy cost). In the
   automated suite, a 12-year Small (32×20, 4 realms) campaign runs in roughly 1.2–1.7 s including

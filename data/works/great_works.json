@@ -28,37 +28,37 @@
       "name": "Central Bank", "category": "Finance", "branch": "commerce",
       "description": "A public bank that issues sound notes, clears bills of exchange, and lends to great ventures.",
       "gold": 500, "goods": {"stone": 22, "building_materials": 16, "tools": 8}, "effort": 840, "min_works": 2, "prestige": 7,
-      "effects": {"commerce": 0.1775, "tax_efficiency": 0.1088, "building_discount": 0.08, "legitimacy": 0.014, "admin": 0.0315, "culture": 0.0542, "tools_output": 0.0315, "education": 0.0105, "industry_efficiency": 0.028, "culture_spread": 0.021, "mine_output": 0.0105, "smelter_output": 0.0175, "stability": 0.014}
+      "effects": {"commerce": 0.18, "tax_efficiency": 0.14, "building_discount": 0.08, "stability": 0.04}
     },
     "model_ironworks": {
       "name": "Model Ironworks", "category": "Industry", "branch": "industry",
       "description": "A showcase complex of furnaces, rolling mills, and machine shops using the newest methods.",
       "gold": 470, "goods": {"stone": 28, "building_materials": 22, "tools": 12}, "effort": 820, "min_works": 2, "prestige": 7,
-      "effects": {"industry_efficiency": 0.16, "tools_output": 0.18, "smelter_output": 0.1, "mine_output": 0.06, "legitimacy": 0.0087, "admin": 0.049, "culture": 0.028, "education": 0.0105, "culture_spread": 0.021, "commerce": 0.049, "tax_efficiency": 0.0403, "stability": 0.0123, "building_discount": 0.014}
+      "effects": {"industry_efficiency": 0.18, "tools_output": 0.18, "smelter_output": 0.10, "mine_output": 0.06, "building_discount": 0.04}
     },
     "civil_service_college": {
       "name": "Civil Service College", "category": "State", "branch": "civic",
       "description": "A school for magistrates, engineers, and tax officers selected by public examination.",
       "gold": 450, "goods": {"stone": 20, "timber": 18, "building_materials": 16}, "effort": 820, "min_works": 2, "prestige": 6,
-      "effects": {"admin": 0.1975, "stability": 0.0523, "legitimacy": 0.0553, "tax_efficiency": 0.0815, "culture": 0.0262, "tools_output": 0.0315, "industry_efficiency": 0.028, "commerce": 0.0665, "mine_output": 0.0105, "smelter_output": 0.0175, "building_discount": 0.014}
+      "effects": {"admin": 0.20, "tax_efficiency": 0.08, "stability": 0.06, "legitimacy": 0.06}
     },
     "national_museum": {
       "name": "National Museum", "category": "Culture", "branch": "civic",
       "description": "A gallery and archive that keep the realm's art, history, and natural wonders under one roof.",
       "gold": 400, "goods": {"stone": 24, "timber": 16, "building_materials": 14}, "effort": 740, "min_works": 2, "prestige": 9,
-      "effects": {"culture": 0.1862, "culture_spread": 0.12, "education": 0.06, "legitimacy": 0.0052, "admin": 0.0175, "tools_output": 0.0315, "industry_efficiency": 0.028, "commerce": 0.0665, "mine_output": 0.0105, "tax_efficiency": 0.0315, "smelter_output": 0.0175, "stability": 0.0123, "building_discount": 0.014}
+      "effects": {"culture": 0.18, "culture_spread": 0.12, "education": 0.08, "research_rate": 0.03}
     },
     "telegraph_post": {
       "name": "Telegraph and Post Service", "category": "State", "branch": "commerce",
       "description": "Wires and swift couriers that carry orders, prices, and news across the whole realm.",
       "gold": 520, "goods": {"timber": 24, "building_materials": 20, "tools": 10}, "effort": 890, "min_works": 5, "prestige": 8,
-      "effects": {"commerce": 0.1375, "tax_efficiency": 0.0888, "admin": 0.1315, "stability": 0.044, "legitimacy": 0.014, "culture": 0.0542, "tools_output": 0.0315, "education": 0.0105, "industry_efficiency": 0.028, "culture_spread": 0.021, "mine_output": 0.0105, "smelter_output": 0.0175}
+      "effects": {"commerce": 0.14, "tax_efficiency": 0.06, "admin": 0.16, "culture_spread": 0.06, "infrastructure": 0.04}
     },
     "grand_exposition": {
       "name": "Grand Exposition", "category": "Culture", "branch": "industry",
       "description": "A vast hall of industry and art that invites the world to see what this realm can make.",
       "gold": 650, "goods": {"stone": 30, "timber": 20, "building_materials": 26, "lumber": 20}, "effort": 1140, "min_works": 5, "prestige": 18,
-      "effects": {"culture": 0.178, "commerce": 0.149, "stability": 0.0523, "legitimacy": 0.0387, "admin": 0.049, "education": 0.0105, "culture_spread": 0.021, "tax_efficiency": 0.0403, "building_discount": 0.014}
+      "effects": {"culture": 0.18, "commerce": 0.12, "stability": 0.04, "legitimacy": 0.04}
     },
     "grand_exchange": {
       "name": "Grand Exchange", "category": "Commerce", "branch": "commerce",

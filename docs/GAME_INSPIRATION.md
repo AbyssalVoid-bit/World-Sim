@@ -142,7 +142,7 @@ suite that checks invariants over multiple seeds. **Not borrowed:** its architec
 | God-sandbox feel and readability | WorldBox | 2D hex map, realm colours, settlement markers, roles, world powers, calm dark-gold UI |
 | Autonomous actors with memory/goals | Common Ground, AgentCiv, ai-simulation | Rulers and notables with traits, skills, histories, and goals; decision logs |
 | Emergent macro patterns from local rules | CYMONIA, agent-based simulation, CivSim | Material economy, needs, migration, trade, social classes, AI quarterly decisions |
-| Institutions over long timelines | Aurelia, Doxa | Governments, laws, legitimacy, factions, reforms, secession, technology eras, diffusion |
+| Institutions over long timelines | Aurelia, Doxa | Governments, laws, legitimacy, factions, reforms, secession, technology eras, diffusion, exclusive Great Works traditions with authored effects |
 | Reproducible many-world scenarios | Manyworld | Deterministic seeded generation, preview dialog, sizes/volatility controls, showcase world |
 | History as connected record | Earth Civilization Chronicle | Causal chronicle with `cause_ids`/`followed_by`, cause detail panel, linked event tests |
 | Economy and war as one system | Prosperity Wars | Budgets, upkeep, war exhaustion, occupation, truces, trade route disruption |

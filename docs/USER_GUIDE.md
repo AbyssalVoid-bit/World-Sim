@@ -194,10 +194,11 @@ bottom.
   instead of a Start button. Branch works unlock at 2 earlier completions, except the second
   Commerce and Industry works at 5 (both Civic branch works unlock at 2); each tradition's
   capstone unlocks at 6 completions and has a much larger effort (8,400–9,300), so it can take
-  decades and remain under construction at year 400. Branch works carry smaller secondary
-  modifiers beyond their main field, and capstones keep different prestige and effects, so
-  traditions finish on different paths and with different prestige totals rather than one uniform
-  maximum (the latest 400-year soaks end with spreads of 24–74 prestige points).
+  decades and remain under construction at year 400. Branch works carry small, tradition-specific
+  effects (finance, trade and communications for Commerce; production and engineering for
+  Industry; administration, culture and learning for Civic), and capstones keep different prestige
+  and effects, so traditions finish on different paths and with different prestige totals rather
+  than one uniform maximum (the latest 400-year soaks end with spreads of 24–74 prestige points).
   There is no upkeep or abandonment rule; a chosen tradition simply forecloses rival branch works.
   The panel counts completed works against the realm's accessible works (13 before choosing a
   tradition, 7 after), shows the full path as complete once all seven are done, and no longer offers

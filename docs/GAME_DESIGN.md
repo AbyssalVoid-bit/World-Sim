@@ -152,7 +152,10 @@ goods, workers, terrain requirements where relevant, optional technology require
   works are then permanently locked, so a realm can complete at most seven works (four common plus
   three branch works). Branch works unlock after 2 earlier completions, except the second Commerce
   and Industry works at 5 (both Civic branch works unlock at 2); each capstone requires six earlier
-  completions and has a multi-decade effort (9,000, 8,400, and 9,300 respectively).
+  completions and has a multi-decade effort (9,000, 8,400, and 9,300 respectively). Each exclusive
+  branch work carries a small authored effect set with clean two-decimal values matched to its
+  tradition (finance and communications, production and engineering, or administration, culture and
+  learning), not a shared cross-domain package.
   Research points keep their value after the last discovery: monthly progress on a realm's active
   Great Work comes from `0.6 + research points × 0.10 + average admin efficiency × 0.7`. Each realm
   works on one project at a time. Starting costs gold (scaled by settlement count and population)
@@ -305,9 +308,15 @@ and Manage worlds.
   capstones make realms follow different paths through year 400 instead of all finishing the same
   list; measured soak profiles end with different traditions, prestige spreads of 24–74 points,
   and works still under construction at year 400 (see `docs/PLAYTESTING.md`). Branch works carry
-  balance-tuned secondary effect packages, and the measured war balance was restored through those
-  Great Works effects alone without changing any conflict, truce, cooldown, weariness, or treaty
-  rule.
+  small, human-authored, two-decimal effect sets that state what each tradition means (finance,
+  tax and communications for Commerce; production, tools and building costs for Industry;
+  administration, culture, education and research for Civic), and capstones keep their distinct
+  prestige and effects. The final data changes only those six branch effect sets and leaves
+  capstone cost, effort, gold, prestige and effects unchanged (capstone gold timing was swept and
+  rejected); every conflict, truce, cooldown, weariness and treaty rule stayed unchanged. The exact Large harsh war
+  target (23 wars / 46 active war years / max 8 per pair / 4 last-century wars / 6 last-century
+  treaties) was not reached with the authored effects, and the measured trade-off is recorded in
+  `docs/PLAYTESTING.md`.
 - **Volatility:** scales shock frequency and severity without changing core economic rules.
 
 Balance is checked with `tests/balance_probe.gd` and the headless test suite; see

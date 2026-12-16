@@ -25,8 +25,9 @@ as a **Steward**, or govern a single realm as its ruler in **Manage** mode.
   through treaties and contact. After full mastery, 13 **Great Works** turn research, treasury,
   and stores into lasting national projects, prestige, and a final world age. Four common works
   are open to all realms, while three exclusive traditions — Commerce and Communications,
-  Industry and Enterprise, and Civic and Culture — each offer two branch works and a long
-  capstone, so different realms finish on different paths and prestige totals.
+  Industry and Enterprise, and Civic and Culture — each offer two branch works with small
+  tradition-specific effects and a long capstone, so different realms finish on different paths
+  and prestige totals.
 - **A causal chronicle.** Every event states what happened, where, when, who was involved, why
   it happened (with clickable earlier entries), what happened at once, and what followed.
 - **Ten map layers:** Terrain, Political, Population, Climate, Resources, Economy, Infrastructure,
@@ -99,7 +100,7 @@ The repository ships two headless Godot test entry points:
 
 ```bash
 # 572 data, simulation, causality, economy, diplomacy, war, Great Works, save/load and 400-year soak checks
-# (the soak runs three seeded 400-year worlds in parallel and takes about 2.5 minutes)
+# (the soak runs three seeded 400-year worlds in parallel and takes about 3 minutes)
 godot --headless --path . --script res://tests/run_tests.gd
 
 # Quick run without the soak during development (about 5 seconds)
@@ -111,7 +112,7 @@ godot --headless --path . --script res://tests/ui_smoke.gd
 ```
 
 Current result on Godot 4.8 Stable (Linux): **572 passed, 0 failed** (534 fast checks plus 38
-soak checks, about 2.5 minutes), UI smoke exits with **0 errors**. The suite covers:
+soak checks, about 3 minutes), UI smoke exits with **0 errors**. The suite covers:
 
 - data pack integrity and cross-references;
 - world generation validity (4 seeds: sizes, neighbours, biomes, deposits, capitals, rulers);

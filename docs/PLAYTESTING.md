@@ -19,10 +19,10 @@ those checks found, and what still needs human playtesting.
 Commands:
 
 ```bash
-# Full suite, including the 400-year historical soak (~4 minutes)
+# Full suite, including the 400-year historical soak (~3 minutes)
 godot --headless --path . --script res://tests/run_tests.gd
 
-# Fast subset without the soak (~4 seconds)
+# Fast subset without the soak (~5 seconds)
 godot --headless --path . --script res://tests/run_tests.gd -- --no-soak
 
 # Standalone soak with per-profile JSON reports under user://test_soak_results/
@@ -34,16 +34,16 @@ godot --headless --path . --export-release "Web" build/web/index.html
 
 Results:
 
-- **Simulation/data suite (with soak):** `TOTAL: 572 passed, 0 failed in 156.3s` on the test
-  machine (534 fast checks plus 38 soak checks; the soak wall time was 151.8 s with three worker
-  processes on two cores). The fast subset alone is `TOTAL: 534 passed, 0 failed in 5.0s`.
-- **Historical soak:** `38 passed, 0 failed`; worker times were 104.1 s (Small harsh), 131.5 s
-  (Small gentle), and 150.3 s (Large harsh).
+- **Simulation/data suite (with soak):** `TOTAL: 572 passed, 0 failed in 189.0s` on the test
+  machine (534 fast checks plus 38 soak checks; the soak wall time was 185.0 s with three worker
+  processes on two cores). The fast subset alone is `TOTAL: 534 passed, 0 failed in 4.7s`.
+- **Historical soak:** `38 passed, 0 failed`; worker times were 109.1 s (Small harsh), 155.8 s
+  (Small gentle), and 183.5 s (Large harsh).
 - **UI smoke:** exit 0, `UI SMOKE DONE errors=0`; isolated test saves; Manage action handlers
   checked: `tax, focus, build, infra, law:grain_dole, reform:monarchy, gift, found, great_work`
   (9 actions).
 - **Web export:** exit 0; `index.html` (5,441 B), `index.js` (282,807 B), `index.wasm`
-  (32,012,415 B, about 30.5 MB), `index.pck` (1,154,008 B) written.
+  (32,012,415 B, about 30.5 MB), `index.pck` (1,152,936 B) written.
 - **Data packs:** all 9 JSON files parse and pass cross-reference validation, including branch
   names and references for the 13 Great Works.
 - **Old-save compatibility (earlier passes; convergence-pass tests):** the pre-pass 0.9.0 save
@@ -59,7 +59,9 @@ Results:
   old save or repeat interactive browser checks. The acceptance pass added unit coverage for the
   single legacy reconciliation rule (including a legacy completed branch plus an active rival
   branch persisting the active branch on completion) and for real foreclosed counts; it did not
-  reload an old save or repeat interactive browser checks.
+  reload an old save or repeat interactive browser checks. The data-quality pass changed only the
+  authored Great Works branch effect values and docs, so it also did not reload an old save or
+  repeat interactive browser checks.
 
 ### Checks in the suite
 
@@ -86,26 +88,26 @@ Recorded diagnostic lines from the final run (the UI smoke run additionally prin
 `manage actions checked (9): tax, focus, build, infra, law:grain_dole, reform:monarchy, gift, found, great_work`):
 
 ```
-seed 12345 small 12y: alive=4 settlements=4 pop=1168 events=52 techs=9 routes=2 wars=0 years_ms=351
-seed 777 small 10y: alive=4 settlements=4 pop=1093 events=48 techs=4 routes=2 wars=0 years_ms=283
+seed 12345 small 12y: alive=4 settlements=4 pop=1168 events=52 techs=9 routes=2 wars=0 years_ms=366
+seed 777 small 10y: alive=4 settlements=4 pop=1093 events=48 techs=4 routes=2 wars=0 years_ms=296
 drought probe: food_ratio=0.54 food_need=0.54 sat 0.80 -> 0.78
 migration probe: Zahar (hungry) moved_out=1.9, destinations grew: Rauora
 tech diffusion: 3 technologies known by 2+ realms
 war probe: Qezitu vs Zanuzanai battles=2 dead=4 score=-0.46 active=true
-     [small_harsh] seed=4242 years=400 time=104.1s pop=54396 cities=8 techY100=21/37 wars=7/7(maxpair=7) works=20/20 treaties=19 events=4110
-     [small_gentle] seed=777 years=400 time=131.5s pop=55336 cities=10 techY100=21/37 wars=26/26(maxpair=11) works=25/25 treaties=37 events=3502
-     [large_harsh] seed=2027 years=400 time=150.3s pop=55485 cities=7 techY100=23/37 wars=23/23(maxpair=8) works=27/27 treaties=31 events=4844
-     checks: 38 total, 0 failed, wall=151.8s
-TOTAL: 572 passed, 0 failed in 156.3s
+     [small_harsh] seed=4242 years=400 time=109.1s pop=54462 cities=9 techY100=21/37 wars=7/7(maxpair=7) works=20/20 treaties=19 events=4096
+     [small_gentle] seed=777 years=400 time=155.8s pop=55888 cities=10 techY100=21/37 wars=26/26(maxpair=11) works=25/25 treaties=35 events=3532
+     [large_harsh] seed=2027 years=400 time=183.5s pop=54724 cities=7 techY100=23/37 wars=24/24(maxpair=9) works=27/27 treaties=33 events=4841
+     checks: 38 total, 0 failed, wall=185.0s
+TOTAL: 572 passed, 0 failed in 189.0s
 ```
 
 ### Historical soak results (400 years per profile)
 
 | Profile | Seed / size / rules | Final pop | Largest settlement | Cities (ever) | Tech at Y100 / full tree | Wars declared / concluded | Treaties signed | Events / cause links / chains |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| small_harsh | 4242, Small, land 0.36, volatility 1.4 | 54,396 | 7,291 | 8 | 21/37, first full tree Y206 | 7 / 7 | 19 (8 in force at peak) | 4,110 / 1,484 / 62 two-step, 50 three-step |
-| small_gentle | 777, Small, land 0.42, volatility 0.6 | 55,336 | 3,005 | 10 | 21/37, first full tree Y239 | 26 / 26 | 37 (8 in force at peak) | 3,502 / 1,070 / 146 two-step, 115 three-step |
-| large_harsh | 2027, Large (50×30), land 0.34, volatility 1.15 | 55,485 | 2,583 | 7 | 23/37, first full tree Y204 | 23 / 23 | 31 (8 in force at peak) | 4,844 / 1,708 / 152 two-step, 122 three-step |
+| small_harsh | 4242, Small, land 0.36, volatility 1.4 | 54,462 | 7,338 | 9 | 21/37, first full tree Y206 | 7 / 7 | 19 (8 in force at peak) | 4,096 / 1,478 / 63 two-step, 52 three-step |
+| small_gentle | 777, Small, land 0.42, volatility 0.6 | 55,888 | 3,113 | 10 | 21/37, first full tree Y239 | 26 / 26 | 35 (8 in force at peak) | 3,532 / 1,084 / 153 two-step, 122 three-step |
+| large_harsh | 2027, Large (50×30), land 0.34, volatility 1.15 | 54,724 | 2,888 | 7 | 23/37, first full tree Y204 | 24 / 24 | 33 (8 in force at peak) | 4,841 / 1,701 / 144 two-step, 115 three-step |
 
 All three profiles kept four realms alive through year 400, stayed within price ratios of 0.42×–3.45× of
 base values, had no NaN/infinite/negative stocks, treasury, population or satisfied needs, and ended
@@ -115,7 +117,7 @@ fell to 85% or less of peak; no full abandonment occurred in these three seeds a
 events were recorded), gradual growth (maximum settlement year-over-year growth 1.03×), migration
 events (22, 38 and 36), and at least one war and one treaty in the second half and in the final
 century; the longest peace streaks were 131, 43 and 41 years. On market chains, active route coverage
-was 75%, 71% and 73% of settlement-years; every settlement kept trade-eligible market access except
+was 76%, 71% and 72% of settlement-years; every settlement kept trade-eligible market access except
 9, 9 and 10 single settlement-years (longest partnerless gaps 1 year, none at the end), while
 single-settlement realms operated as local markets for 77, 5 and 30 settlement-years and
 multi-settlement route-miss shares were 0.5%, 0.1% and 0.5% (longest gaps 2, 1 and 5 years). The
@@ -128,9 +130,9 @@ seven: four common plus three in its exclusive tradition):
 
 | Profile | Tech full Y | Works starts/completions | First start/finish Y | Last finish Y | Completions after Y375 | Completed at Y400 (active) | Abandoned at Y400 | Foreclosed at Y400 | Traditions across living realms | Realms with works | Final era | Final prestige min–max (spread; distinct) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| small_harsh | 206 | 22 / 20 | 206 / 216 | 383 | 2 (Y380, Y383) | 20 (2 active) | n/a (no upkeep rule) | 18 | 2 (Civic 2, Industry 1) | 3 | Age of Great Works | 5–79 (74; 4 values) |
+| small_harsh | 206 | 22 / 20 | 206 / 216 | 383 | 2 (Y379, Y383) | 20 (2 active) | n/a (no upkeep rule) | 18 | 2 (Civic 2, Industry 1) | 3 | Age of Great Works | 5–79 (74; 4 values) |
 | small_gentle | 239 | 28 / 25 | 239 / 249 | 393 | 1 (Y393) | 25 (3 active) | n/a (no upkeep rule) | 24 | 3 (Industry 2, Civic 1, Commerce 1) | 4 | Age of Great Works | 47–79 (32; 3 values) |
-| large_harsh | 204 | 28 / 27 | 204 / 214 | 393 | 2 (Y391, Y393) | 27 (1 active) | n/a (no upkeep rule) | 24 | 2 (Civic 2, Commerce 2) | 4 | Age of Great Works | 47–71 (24; 3 values) |
+| large_harsh | 204 | 28 / 27 | 204 / 214 | 395 | 3 (Y376, Y389, Y395) | 27 (1 active) | n/a (no upkeep rule) | 24 | 2 (Civic 2, Commerce 2) | 4 | Age of Great Works | 47–71 (24; 3 values) |
 
 "Foreclosed" counts rival-tradition branch works that a realm can no longer start after choosing
 its tradition, derived from live realm state by `ProgressSim.foreclosed_work_count` (six per
@@ -142,60 +144,106 @@ measurement (the soak reports foreclosed works instead of a hard-coded zero). Pe
 | Profile | Realm | Tradition | Completed | Active at Y400 (progress / effort) | Last completion Y | Final prestige |
 | --- | --- | --- | --- | --- | --- | --- |
 | small_harsh | Zatamba | Industry and Enterprise | 7 | — | 383 | 79 |
-| small_harsh | Zanaek | Civic and Culture | 7 | — | 380 | 71 |
-| small_harsh | Zahaun | Civic and Culture | 6 | National University (1,571 / 9,300) | 370 | 47 |
-| small_harsh | Droulgard | none chosen yet | 0 | National Academy of Sciences (753 / 840) | — | 5 |
+| small_harsh | Zanaek | Civic and Culture | 7 | — | 379 | 71 |
+| small_harsh | Zahaun | Civic and Culture | 6 | National University (1,597 / 9,300) | 369 | 47 |
+| small_harsh | Droulgard | none chosen yet | 0 | National Academy of Sciences (755 / 840) | — | 5 |
 | small_gentle | Yssmir | Industry and Enterprise | 7 | — | 393 | 79 |
-| small_gentle | Reveport | Civic and Culture | 6 | National University (7,434 / 9,300) | 308 | 47 |
-| small_gentle | Toroai | Industry and Enterprise | 6 | National Steelworks (5,465 / 8,400) | 335 | 57 |
-| small_gentle | Soliim | Commerce and Communications | 6 | Grand Exchange (6,678 / 9,000) | 315 | 47 |
-| large_harsh | Soleim | Civic and Culture | 7 | — | 371 | 71 |
-| large_harsh | Thalara | Commerce and Communications | 6 | Grand Exchange (5,976 / 9,000) | 326 | 47 |
-| large_harsh | Ulfiheim | Commerce and Communications | 7 | — | 391 | 67 |
-| large_harsh | Garangard | Civic and Culture | 7 | — | 393 | 71 |
+| small_gentle | Reveport | Civic and Culture | 6 | National University (7,534 / 9,300) | 308 | 47 |
+| small_gentle | Toroai | Industry and Enterprise | 6 | National Steelworks (5,502 / 8,400) | 335 | 57 |
+| small_gentle | Soliim | Commerce and Communications | 6 | Grand Exchange (6,669 / 9,000) | 315 | 47 |
+| large_harsh | Soleim | Civic and Culture | 7 | — | 376 | 71 |
+| large_harsh | Thalara | Commerce and Communications | 6 | Grand Exchange (5,978 / 9,000) | 325 | 47 |
+| large_harsh | Ulfiheim | Commerce and Communications | 7 | — | 395 | 67 |
+| large_harsh | Garangard | Civic and Culture | 7 | — | 389 | 71 |
 
 The 400-year runs therefore have a real differentiated late game: every profile reaches the Age of
 Great Works, no realm completes more than its seven-work path, and none completes all 13 works.
 Prestige ranges from 5 to 79 with no uniform max: in Large harsh the end-state values are 47, 67,
 71 and 71 (spread 24); in Small harsh they are 5, 47, 71 and 79 (spread 74); in Small gentle they
-are 47, 47, 57 and 79 (spread 32). Completions spread past Y375 (391/393 in Large harsh, 380/383 in
+are 47, 47, 57 and 79 (spread 32). Completions spread past Y375 (376/389/395 in Large harsh, 379/383 in
 Small harsh, 393 in Small gentle), and 1–3 works per profile remain under construction at Y400 (all
 three in Small gentle are capstones; Small harsh also has a common work in progress). The first
 common works still start immediately at mastery and finish in the same early years as before (Large
 harsh 204/214, Small harsh 206/216, Small gentle 239/249), so early and mid-game pacing is unchanged
 through first mastery.
 
-War balance after retuning branch-exclusive effects (same seeds, fresh headless runs, war mechanics
-untouched): Large harsh declared/concluded **23 wars**, spent **45 active war years** (max streak 3,
-max concurrent 2), fought at most **8 wars per pair** (Ulfiheim–Garangard), and had **4 wars and 5
-treaties** in the last century (31 treaties total; 12 wars and 13 treaties in the second half). This
-matches the tuned pre-pass target of 23 wars / max 8 per pair / 4 last-century wars and is one year
-and one treaty below the ~46 active war years and 6 last-century treaties targets; conflict constants
-were not changed. Small harsh is unchanged from the previous pass at **7 wars / 15 active war years /
-max 7 per pair / 2 last-century wars and 9 treaties** (19 total). Small gentle is 26 wars, 53 active
-war years, max 11 per pair, 8 last-century wars and 12 last-century treaties (37 total; 16 wars and
-19 treaties in the second half). The war-cause scan read all **23 declaration events and 23 war
-records** in Large harsh (7/7 in Small harsh, 26/26 in Small gentle) and found **0 penalty causes**.
+War balance with the chosen authored branch effects (same seeds, fresh headless runs, war mechanics
+untouched): Large harsh declared and concluded **24 wars**, spent **49 active war years** (max streak
+3, max concurrent 2), fought at most **9 wars per pair** (Thalara–Garangard), and had **5 wars and 7
+treaties** in the last century (33 treaties total; 13 wars and 15 treaties in the second half). Small
+harsh is unchanged from the previous pass at **7 wars / 15 active war years / max 7 per pair / 2
+last-century wars and 9 treaties** (19 total; 5 wars and 16 treaties in the second half). Small gentle
+is 26 wars, 54 active war years, max 11 per pair (Reveport–Toroai), 8 last-century wars and 10
+last-century treaties (35 total; 16 wars and 17 treaties in the second half). The war-cause scan read
+all **24 declaration events and 24 war records** in Large harsh (7/7 in Small harsh, 26/26 in Small
+gentle) and found **0 penalty causes**. Every profile still has wars and treaties in both halves and
+the final century.
 
-Measured balance sweep (Large harsh; only the two branch works of each tradition change; conflict
-rules untouched; `t` blends each branch pair toward the old all-works late effect package, capstones
-unchanged):
+The tuned target was 23 wars / 46 active war years / max 8 per pair / 4 last-century wars / 6
+last-century treaties. The chosen authored set misses that target: it is one war, three active war
+years, one per-pair war, one last-century war and one last-century treaty above it, while keeping a
+24-point prestige spread and full late-game differentiation. This is an **unresolved trade-off**; no
+conflict rule was changed to force the counts.
 
-| Setting | Wars | Active war years | Max per pair | Last-century wars | Last-century treaties | Y400 works | Prestige range (spread) |
+Measured balance sweep (Large harsh; conflict rules untouched; capstone effort unchanged; authored
+candidates use clean two-decimal thematic effects; the earlier interpolated blend is included for
+comparison):
+
+| Setting (capstone golds: Exchange / Steelworks / University) | Wars | Active war years | Max per pair | Last-century wars | Last-century treaties | Y400 works | Prestige range (spread) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Pre-pass all-works baseline | 23 | 46 | 8 | 4 | 6 | 40 completed, 0 active (all 10 works done by Y371) | 87 flat (0) |
-| Exclusive data before tuning (t=0) | 25 | 49 | 9 | 5 | 6 | 27 completed, 1 active | 57–71 (14) |
-| Blend t=0.25 | 23 | 47 | 8 | 4 | 4 | 27 completed, 1 active | 47–71 (24) |
-| **Blend t=0.35 (chosen)** | **23** | **45** | **8** | **4** | **5** | **27 completed, 1 active** | **47–71 (24)** |
-| Blend t=1.00 (full old package on branch pairs) | 25 | 47 | 9 | 6 | 6 | 27 completed, 1 active | 47–71 (24) |
+| Pre-pass all-works baseline (no exclusivity) | 23 | 46 | 8 | 4 | 6 | 40 completed, 0 active (all 10 works done by Y371) | 87 flat (0) |
+| Earlier four-decimal blend (rejected for data quality) | 23 | 45 | 8 | 4 | 5 | 27 completed, 1 active | 47–71 (24) |
+| **Authored thematic set A (chosen)** (1,000 / 1,150 / 1,050) | **24** | **49** | **9** | **5** | **7** | **27 completed, 1 active** | **47–71 (24)** |
+| A + capstone gold +10% (1,100 / 1,260 / 1,160) | 24 | 48 | 9 | 5 | 7 | 27 completed, 1 active | 47–71 (24) |
+| A + capstone gold +20% (1,200 / 1,380 / 1,260) | 25 | 51 | 9 | 6 | 6 | 27 completed, 1 active | 47–71 (24) |
+| A + capstone gold +30% (1,300 / 1,500 / 1,360) | 24 | 48 | 9 | 5 | 6 | 27 completed, 1 active | 57–71 (14; tradition flipped to Industry) |
+| Authored set B (1,000 / 1,150 / 1,050) | 24 | 47 | 9 | 5 | 7 | 27 completed, 1 active | 47–71 (24) |
+| B + capstone gold +10% (1,100 / 1,260 / 1,160) | 24 | 46 | 9 | 5 | 5 | 27 completed, 1 active | 47–71 (24) |
+| B + capstone gold +20% (1,200 / 1,380 / 1,260) | 24 | 47 | 9 | 5 | 6 | 27 completed, 1 active | 47–71 (24) |
+| B + capstone gold +35% (1,350 / 1,550 / 1,420) | 24 | 46 | 9 | 5 | 9 | 27 completed, 1 active | 47–71 (24) |
+| Authored set S (1,000 / 1,150 / 1,050) | 24 | 48 | 9 | 5 | 6 | 27 completed, 1 active | 47–71 (24) |
+| S + capstone gold +8% (1,080 / 1,240 / 1,130) | 24 | 47 | 9 | 5 | 5 | 27 completed, 1 active | 47–71 (24) |
+| S + capstone gold +15% (1,150 / 1,320 / 1,210) | 24 | 49 | 9 | 5 | 5 | 27 completed, 1 active | 47–71 (24) |
+| S + commerce trade capacity (1,000 / 1,150 / 1,050) | 24 | 49 | 9 | 5 | 6 | 27 completed, 1 active | 47–71 (24) |
+| B + Model Ironworks industry/tools raised to 0.22 (1,000 / 1,150 / 1,050) | 27 | 51 | 10 | 8 | 3 | 27 completed, 1 active | 57–71 (14; tradition flipped to Industry) |
 
-Intermediate probes from t=0.15 to t=0.40 gave 23–25 wars, 45–50 active war years, 8–9 per pair and
-3–7 last-century treaties; the curve is uneven because diplomacy is chaotic, and no tested blend hit
-exactly 23 / 46 / 8 / 4 / 6 while keeping the exclusive spread. t=0.35 was chosen as the closest point
-that restores the 23 wars, 8-per-pair ceiling and 4 last-century wars while keeping a 24-point
-prestige spread, 2 late completions, three prestige values and an active work at Y400; adding more old
-package weight did not improve the fit and could flatten branches back together. No conflict rule was
-changed to force the final treaty or active-year count.
+Replay definitions for the sweep (all values replace only the six branch works; capstone efforts stay
+9,000 / 8,400 / 9,300; capstone golds scale from 1,000 / 1,150 / 1,050 and round to the nearest 10):
+
+- **Set A (chosen, in `data/works/great_works.json`):** Central Bank `commerce .18, tax_efficiency .14,
+  building_discount .08, stability .04`; Telegraph and Post `commerce .14, tax_efficiency .06,
+  admin .16, culture_spread .06, infrastructure .04`; Model Ironworks `industry_efficiency .18,
+  tools_output .18, smelter_output .10, mine_output .06, building_discount .04`; Grand Exposition
+  `culture .18, commerce .12, stability .04, legitimacy .04`; Civil Service College `admin .20,
+  tax_efficiency .08, stability .06, legitimacy .06`; National Museum `culture .18, culture_spread
+  .12, education .08, research_rate .03`.
+- **Set B = A with these changes:** Central Bank `tax_efficiency .12, admin .06, stability .03`;
+  Telegraph `tax_efficiency .08, admin .12`; Model Ironworks `infrastructure .03`; Grand Exposition
+  `commerce .14, tax_efficiency .06, education .04, culture_spread .04`; Civil Service College
+  `admin .22, tax_efficiency .10, education .04`; National Museum `culture .20, research_rate .04,
+  commerce .08`.
+- **Set S = A with these changes:** Central Bank `commerce .26, tax_efficiency .18, admin .06,
+  stability .05, industry_efficiency .05`; Telegraph `commerce .20, tax_efficiency .08, admin .22,
+  culture_spread .08, infrastructure .05, legitimacy .03`; Model Ironworks `infrastructure .03`;
+  Grand Exposition `commerce .14, tax_efficiency .06, education .04, culture_spread .04`; Civil
+  Service College `admin .26, tax_efficiency .14, stability .07, legitimacy .07, education .08`;
+  National Museum `culture .22, culture_spread .14, education .12, research_rate .10, commerce .10`.
+- **S + commerce trade capacity:** S plus `trade_capacity .08` on Central Bank and `trade_capacity
+  .06` on Telegraph. **Boosted industry:** B with Model Ironworks `industry_efficiency .22` and
+  `tools_output .22`. **Earlier blend:** six works formed from a 35% linear blend of pre-exclusivity
+  all-works effects and original branch effects (rejected; not reproducible as a clean authored set).
+- **Small harsh check:** A preserves the previous pass at 7 / 15 / max 7 / 2 / 9; the Small harsh probes
+  for B and S both gave 8 / 17 / max 8 / 3 / 11, so those alternatives also regress Small harsh.
+
+No tested clean authored combination reached exactly 23 / 46 / 8 / 4 / 6. Clean authored variants
+produced 24–27 wars and 9–10 wars per pair; the only 23-war point was the rejected four-decimal blend
+(which still missed 46 active years and 6 last-century treaties), the pre-pass all-works baseline
+(which had no differentiation), or variants that flipped a tradition to Industry and cut the spread
+to 14 points. Set A was chosen because it has the smallest, cleanest thematic effect sets (four to
+five clean two-decimal effects per branch work, each describing its tradition), keeps Small harsh
+exactly unchanged, and preserves a 24-point prestige spread, two traditions, three late completions
+and an active work at Y400. Closing the remaining gap to the exact target without changing conflict
+rules stays unresolved.
 
 Earlier development probes on Standard size before the final preset fix:
 
@@ -234,7 +282,7 @@ were explicit Standard worlds.
 4. **Long campaigns were slow.** Lazy settlement indexes, cached neighbour/border/reach queries,
    reused simulation context, staggered annual AI construction and reduced economy hot-loop work
    brought a 400-year Small world to about 143–184 s of worker time and a Large 400-year world to
-   about 194 s on a two-core VM in earlier passes (the final acceptance run measured 104.1–150.3 s).
+   about 194 s on a two-core VM in earlier passes (the final data-quality run measured 109.1–183.5 s).
 5. **Chronicle compaction broke references and could reuse IDs.** Event IDs now increase
    monotonically, dropped entries are never renumbered, and links to removed events (causes,
    followed-by, wars, anomalies, settlements) are cleaned so compaction cannot leave dangling or
@@ -295,47 +343,51 @@ were explicit Standard worlds.
    soak scans every declaration event and saved war record. Fresh Large harsh runs still match
    the tuned numbers above with zero penalty causes.
 
-### Great Works exclusivity acceptance pass (current pass)
+### Great Works data-quality and balance follow-up (current pass)
 
-1. **War balance restored through Great Works effects only.** The exclusive build had drifted to
-   Large harsh 25 wars / 49 active war years / max 9 per pair / 5 last-century wars / 6 last-century
-   treaties (Small gentle 27 / 53 / 11 / 9 / 8; Small harsh already unchanged). Only the new branch
-   work data was tuned: each tradition's two branch works received a 35% blend toward the old
-   all-works effect package, with capstones unchanged. Fresh runs now give Large harsh **23 / 45 /
-   max 8 / 4 last-century wars / 5 last-century treaties** with **47–71 prestige (spread 24)** and
-   two completions after Y375 (391, 393); Small harsh is **exactly unchanged** from the previous
-   pass (7 / 15 / max 7 / 2 / 9, 19 treaties total, prestige 5–79); Small gentle is **26 / 53 /
-   max 11 / 8 / 12** with prestige 47–79 (spread 32). The target was 23 / 46 / 8 / 4 / 6; the chosen
-   point is one active year and one last-century treaty short, and the measured trade-off curve is
-   recorded under "Historical soak results" above rather than touching conflict rules. Comparing
+1. **Branch effects replaced with authored thematic sets.** The previous four-decimal, 35% blend
+   had restored Large harsh war pacing only partly (23 / 45 / 8 / 4 / 5) but gave the six exclusive
+   branch works near-identical cross-domain packages. The six works now carry small, human-authored
+   sets with clean two-decimal values that say what each tradition means: Central Bank (commerce,
+   tax efficiency, building discount, stability), Telegraph and Post Service (commerce, tax
+   efficiency, administration, culture spread, infrastructure), Model Ironworks (industry efficiency,
+   tools, smelting, mining, building discount), Grand Exposition (culture, commerce, stability,
+   legitimacy), Civil Service College (administration, tax efficiency, stability, legitimacy) and
+   National Museum (culture, culture spread, education, research). Capstone costs, efforts, prestige
+   and effects are unchanged. The data file diff is six effect-line changes against the previous
+   commit.
+2. **Measured sweep and unresolved target.** Fresh Y400 soaks with the chosen authored set give
+   Large harsh **24 wars / 49 active war years / max 9 per pair / 5 last-century wars / 7 last-century
+   treaties** with 27 completed and 1 active work, 24-point prestige spread, three late completions
+   (376, 389, 395), three prestige values and two traditions. Small harsh stays **exactly unchanged**
+   from the previous pass (7 / 15 / max 7 / 2 / 9, 19 treaties total, 20 completed and 2 active
+   works, prestige 5–79); Small gentle is **26 / 54 / max 11 / 8 / 10** (35 treaties total, 25
+   completed and 3 active works, prestige 47–79, spread 32). The tuned target 23 / 46 / 8 / 4 / 6 is
+   **not reached**; the measured authored and capstone-timing trade-off curve is recorded under
+   "Historical soak results" above, and no conflict rule was changed. Comparing
    `scripts/simulation/conflict_sim.gd` with the pre-pass baseline shows only the earlier removal of
    test-only scaffolding (`WAR_CAUSE_BANNED` and `penalty_cause_fragments`); no conflict rule, war
    threshold, truce, cooldown, war-weariness or treaty constant changed.
-2. **Late-game differentiation preserved.** At Y400 the profiles hold 20 / 2 active (Small harsh),
-   25 / 3 (Small gentle) and 27 / 1 (Large harsh); no realm completes all 13 works, two or three
-   traditions are represented per profile, 18–24 branch works are foreclosed, completions continue
-   after Y375 (380/383, 393, 391/393), and prestige ranges stay visibly non-uniform (5–79, 47–79,
-   47–71 with 4, 3 and 3 distinct values).
-3. **Quality debt cleared.** `ProgressSim.reconcile_tradition` is the one legacy rule used by
-   gameplay, the inspector/Atlas UI and soak checks: stored field, else active branch work (persisted
-   by `_complete_work`), else a single completed branch, else open for mixed completed branches; the
-   rule is documented in `docs/GAME_DESIGN.md`. `ProgressSim.foreclosed_work_count` derives
-   foreclosed works from realm state and the soak no longer loops out a count or uses a hard-coded
-   zero. `tests/soak_core.gd` collects a `work_events` timeline (`year`, `event`, `civ_id`,
-   `work_id`), and `_build_work_metrics` derives counts, first/last years, late completions,
-   end-state path/prestige/tradition and foreclosed metrics, and checks rival completions from the
-   event timeline (so historical legacies stay legal). Duplicate report fields were removed
-   (`treaty_events`, the second war-declaration alias, the late-completion count duplicating its
-   year list, per-realm last-completion duplicating its completion-year list), and non-profile-0
-   metrics no longer carry null save-status keys. The repeated tradition test loops were collapsed
-   into one table-driven case runner with 20 per-property assertions across all three branches plus
-   data-shape and legacy/work-metric checks (30 checks total, down from 74), keeping the same per-branch
-   coverage and adding legacy active-rival completion persistence, mixed-branch open choice and
-   foreclosed-count checks.
-4. **Reviewed docs and re-verified:** all seven named docs, README and CHANGELOG now carry the
-   fresh 572/534 check counts, worker timings, Y400 tables, war figures and prestige spreads from
-   this run; the browser-verification wording remains the earlier passes' wording (no new browser
-   interaction was performed).
+3. **Late-game differentiation preserved.** At Y400 the profiles hold 20 completed / 2 active (Small
+   harsh), 25 / 3 (Small gentle) and 27 / 1 (Large harsh); no realm completes all 13 works, two or
+   three traditions are represented per profile, 18–24 branch works are foreclosed, completions
+   continue after Y375 (379/383, 393, 376/389/395), and prestige ranges stay visibly non-uniform
+   (5–79, 47–79, 47–71 with 4, 3 and 3 distinct values).
+4. **Quality debt remains cleared.** `ProgressSim.reconcile_tradition` is the one legacy rule used
+   by gameplay, the inspector/Atlas UI and soak checks: stored field, else active branch work
+   (persisted by `_complete_work`), else a single completed branch, else open for mixed completed
+   branches; the rule is documented in `docs/GAME_DESIGN.md`. `ProgressSim.foreclosed_work_count`
+   derives foreclosed works from realm state and the soak no longer loops out a count or uses a
+   hard-coded zero. `tests/soak_core.gd` collects a `work_events` timeline (`year`, `event`,
+   `civ_id`, `work_id`), and `_build_work_metrics` derives counts, first/last years, late
+   completions, end-state path/prestige/tradition and foreclosed metrics, and checks rival
+   completions from the event timeline (so historical legacies stay legal). Duplicate report fields
+   were removed and non-profile-0 metrics carry no null save-status keys. The tradition test group
+   is table-driven (30 checks, down from 74) with legacy and event-based work-metric checks.
+5. **Reviewed docs and re-verified:** all seven named docs, README, TECHNICAL_DESIGN and CHANGELOG
+   carry the fresh 572/534 check counts, worker timings, Y400 tables, war figures, prestige spreads
+   and the new trade-off curve from this run; the browser-verification wording remains the earlier
+   passes' wording (no new browser interaction was performed).
 
 ### Late-game Great Works convergence and exclusivity pass (earlier pass)
 
@@ -367,10 +419,11 @@ were explicit Standard worlds.
    quality debt listed above. The acceptance pass section above records the final Y400 outcomes after
    branch effects were tuned and the reporting/legacy helpers were cleaned up.
 3. **War balance without war-code changes:** conflict scoring, truces and gates were never retuned;
-   the first exclusive build drifted to 25 wars / 49 active war years / max 9 per pair, and the
-   acceptance pass restored the Large harsh war count and per-pair ceiling by tuning only branch
-   effects, with the measured curve recorded above. Every declaration event and war record still
-   scans with 0 penalty causes.
+   the first exclusive build drifted to 25 wars / 49 active war years / max 9 per pair. The final
+   authored-effect pass leaves Large harsh at 24 wars / 49 active war years / max 9 per pair / 5
+   last-century wars / 7 last-century treaties with a 24-point spread; the tuned 23 / 46 / 8 / 4 / 6
+   target remains unresolved and the measured authored and capstone-timing curve is recorded above.
+   Every declaration event and war record still scans with 0 penalty causes.
 4. **Review polish:** the test-only penalty-cause scanner constants and helper moved from
    `scripts/simulation/conflict_sim.gd` to `tests/war_checks.gd` (preloaded by `run_tests.gd` and
    `soak_core.gd`), so production code carries no review scaffolding; the redundant
@@ -493,14 +546,14 @@ the usual WebGL ReadPixels performance warnings caused by screenshots; every req
   and checked (0 console errors); the interactive browser checks above were run on the earlier
   export, which has the same UI layout and labels. Neither old save was re-loaded in the browser
   during this pass.
-- **Exclusivity/acceptance export note:** the acceptance pass rebuilt the Web export after
-  retuning branch work effects and refactoring the soak metrics builder (`index.html` 5,441 bytes,
-  `index.js` 282,807 bytes, `index.wasm` 32,012,415 bytes, `index.pck` 1,154,008 bytes; export exit
+- **Data-quality export note:** the final pass rebuilt the Web export after replacing the branch
+  effect blend with authored thematic sets and syncing the docs (`index.html` 5,441 bytes,
+  `index.js` 282,807 bytes, `index.wasm` 32,012,415 bytes, `index.pck` 1,152,936 bytes; export exit
   0). Headless UI smoke passed with `errors=0` and 9 Manage actions. This pass did **not** repeat
   interactive browser clicks or screenshots, so the rendered tradition row, branch labels,
-  locked-rival reasons, and the new longer multi-modifier gain text were not visually reviewed in a browser; the
-  interactive browser checks above belong to earlier exports (their screenshots showed the earlier
-  10-work list).
+  locked-rival reasons, and the updated multi-modifier gain text were not visually reviewed in a
+  browser; the interactive browser checks above belong to earlier exports (their screenshots showed
+  the earlier 10-work list and the old pre-exclusive work list).
 - **Method note:** the Large fixture was injected only to get a late-game world into the sandboxed
   browser filesystem; both worlds were opened through the unmodified game UI. The temporary
   fixture copy and screenshots were removed from the workspace afterwards; the export contains
@@ -629,21 +682,21 @@ unless noted):
 
 - **War pacing after tuning:** before the Great Works exclusivity pass, the 400-year soak had 7,
   24 and 23 wars declared (Small harsh, Small gentle, Large harsh), all concluded, with max pair
-  counts 7, 11 and 8 and treaties signed 19, 38 and 32; every profile still has wars in both
-  halves and wars and treaties in the final century (wars 2/8/4, treaties 9/12/5). Active war time
-  was 15, 53 and 46 years. After the exclusivity acceptance pass (no war mechanics changed), the
-  fresh runs are 7, 26 and 23 wars, max pair counts 7, 11 and 8, treaties signed 19, 37 and 31,
-  with wars and treaties in the final century at 2/9, 8/12 and 4/5; active war time is 15, 53 and
-  45 years (max streaks 3, 6 and 3; at most 2 concurrent), and longest peace streaks are 131, 43
-  and 41 years. Large harsh matches the tuned target of 23 wars / max 8 per pair / 4 last-century
-  wars and is one active year and one final-century treaty below the ~46 / 6 parts of the target;
-  the measured branch-effect sweep in the soak-results section shows the trade-off, and no conflict
-  rule was changed. Small harsh is identical to the previous pass. Whether Large harsh at 23 wars
-  (about one per 17 years) feels right in manual play, and whether a player can still deliberately
-  start a war through Manage diplomacy, need human playtesting; the soak's cap is total-war ≤
-  years/8 + 1 and max pair ≤ 14.
+  counts 7, 11 and 8 and treaties signed 19, 38 and 32; every profile had wars in both halves and
+  wars and treaties in the final century (wars 2/8/4, treaties 9/12/5). Active war time was 15, 53
+  and 46 years. With the final authored branch effects (no war mechanics changed), the fresh runs
+  are 7, 26 and 24 wars, max pair counts 7, 11 and 9, treaties signed 19, 35 and 33, with wars and
+  treaties in the final century at 2/9, 8/10 and 5/7; active war time is 15, 54 and 49 years (max
+  streaks 3, 6 and 3; at most 1, 2 and 2 concurrent), and longest peace streaks are 131, 43 and 41
+  years. Large harsh is one war, three active years, one per-pair war, one last-century war and one
+  last-century treaty above the tuned target of 23 / 46 / 8 / 4 / 6; the measured authored and
+  capstone-timing sweep in the soak-results section records the trade-off, and no conflict rule was
+  changed. Small harsh is identical to the previous pass. Whether Large harsh at 24 wars (about one
+  per 17 years) feels right in manual play, and whether a player can still deliberately start a war
+  through Manage diplomacy, need human playtesting; the soak's cap is total-war ≤ years/8 + 1 and
+  max pair ≤ 14.
 - **Cities and technology in the long run:** settlements grew from founding bands of 237–255 people
-  to 2,583–7,291 people; 8, 10 and 7 settlements reached City and Metropolis. Every profile had
+  to 2,888–7,338 people; 9, 10 and 7 settlements reached City and Metropolis. Every profile had
   settlements decline (8, 12 and 13 settlements fell to 85% or less of peak; no full abandonment
   occurred in these three seeds, though the abandonment path and its chronicle/compaction handling
   are covered by the construction and compaction checks). The City tier threshold was lowered from
@@ -656,20 +709,22 @@ unless noted):
   follows one of three traditions and can complete at most seven of the 13 works. At Y400, Small
   harsh holds 20 completed works and 2 active (last completion 383, prestige 5–79), Small gentle
   25 completed and 3 active (last completion 393, prestige 47–79), and Large harsh 27 completed
-  and 1 active (completions after Y375 at 391 and 393; prestige 47–71). 18–24 branch works per
+  and 1 active (completions after Y375 at 376, 389 and 395; prestige 47–71). 18–24 branch works per
   profile are permanently foreclosed; the pass has no upkeep/decay rule, so abandonment does not
   apply and the soak reports foreclosed rival works instead of an abandoned count. Different
-  traditions have different stacks of permanent effects (branch works carry balance-tuned
-  secondary effect packages; Commerce emphasises commerce, trade and infrastructure, Industry
-  industry, tools and infrastructure, Civic research, education, culture and administration), and
-  capstones keep their distinct prestige and effects, so realms no longer share one identical bonus
-  package or one 87-prestige ceiling. Remaining open question: whether the slower capstones
-  (8,400–9,300 effort, lasting through Y400) feel rewarding enough in manual play and whether
-  traditions that end with a capstone still under construction should get a partial construction
-  bonus or an explicit abandon/cancel action in a future pass.
-- **Late-game treasury:** Small harsh ended with one realm holding about 120k gold while Small
-  gentle and Large harsh ended with about 37k each after paying for works and managing different
-  branch costs; treasury has no sink beyond the fixed work costs and the AI reserve. This is a
+  traditions have different stacks of permanent effects: branch works carry small, human-authored,
+  two-decimal effect sets that match their tradition (Commerce: finance, tax efficiency, trade
+  administration and communications infrastructure; Industry: production efficiency, tools,
+  smelting, mining and building costs; Civic: administration, tax capacity, stability,
+  legitimacy, culture, education and research), and capstones keep their distinct prestige and
+  effects, so realms no longer share one identical bonus package or one 87-prestige ceiling.
+  Remaining open question: whether the slower capstones (8,400–9,300 effort, lasting through Y400)
+  feel rewarding enough in manual play and whether traditions that end with a capstone still under
+  construction should get a partial construction bonus or an explicit abandon/cancel action in a
+  future pass.
+- **Late-game treasury:** Small harsh ended with one realm holding about 113k gold while Small
+  gentle and Large harsh ended with about 46k and 40k after paying for authored branch and capstone
+  costs; treasury has no sink beyond the fixed work costs and the AI reserve. This is a
   remaining balance rough edge, not a correctness problem (all values are finite and
   non-negative).
 - **Food, prices and market chains are stable but rarely strained:** price ratios stayed between
@@ -678,7 +733,7 @@ unless noted):
   was 100% (minimum settlement sample 1.00 in all three profiles); droughts and empty granaries
   still force scarcity in the dedicated test (0.54 coverage). Trade-eligible market access was
   nearly continuous (longest partnerless gap 1 year, none at the end), though active route coverage
-  is 71–75% of settlement-years because routes exist only when cargo flows that year; multi-settlement
+  is 71–76% of settlement-years because routes exist only when cargo flows that year; multi-settlement
   route-miss shares were 0.5%, 0.1% and 0.5% (longest gaps 2, 1 and 5 years), and single-settlement
   realms operated as local markets for 77, 5 and 30 settlement-years.
 - **AI expansion and construction** were tuned to be active: bootstrap building costs were

@@ -61,7 +61,7 @@ All notable changes to WORLDSEED are recorded here. The format follows
   metrics builder from the collected `work_events` timeline and live state
   (`ProgressSim.foreclosed_work_count`), with duplicate fields and null placeholder save keys
   removed from reports. The soak is part of `tests/run_tests.gd` (572 checks total, 534 fast plus
-  38 soak, about 2.5 minutes) and CI; `-- --no-soak` skips it for quick development runs.
+  38 soak, about 3 minutes) and CI; `-- --no-soak` skips it for quick development runs.
   Standalone reports are written under `user://test_soak_results/`.
 - **Regression checks:** trade partner cache keys are tested against infrastructure and sea-trade
   changes; the migration probe now grows a copy of the short-run world until a connected
@@ -109,17 +109,21 @@ All notable changes to WORLDSEED are recorded here. The format follows
   repeated loops, with the same per-branch assertions plus legacy mixed-completion coverage); the
   main suite adds focused checks for score penalties, weariness/cooldown gates, pro-war rationale,
   an integrated `ai_quarterly` declaration, and lost-start-event completion text.
-- **Great Works effects-only balance:** each exclusive tradition's two branch works received a
-  balance-tuned 35% blend of the old all-works late-game effect package, leaving capstones and
-  every conflict, truce, cooldown, weariness and treaty rule untouched. Fresh 400-year soaks show
-  Large harsh at 23 wars / 45 active war years / max 8 per pair / 4 last-century wars and 5
-  last-century treaties with a 24-point prestige spread, Small harsh exactly unchanged from the
-  previous pass (7 / 15 / max 7 / 2 / 9), and Small gentle at 26 / 53 / max 11 / 8 / 12 with a
-  32-point spread.
+- **Great Works branch data and balance follow-up:** replaced the temporary four-decimal, 35%
+  interpolated branch package with small human-authored two-decimal effect sets for the six
+  exclusive works (Central Bank, Telegraph and Post Service, Model Ironworks, Grand Exposition,
+  Civil Service College, National Museum), leaving capstones and every conflict, truce, cooldown,
+  weariness and treaty rule untouched. Fresh 400-year soaks show Large harsh at 24 wars / 49 active
+  war years / max 9 per pair / 5 last-century wars and 7 last-century treaties with a 24-point
+  prestige spread, three late completions and one active work at Y400; Small harsh is exactly
+  unchanged from the previous pass (7 / 15 / max 7 / 2 / 9), and Small gentle is 26 / 54 / max 11
+  / 8 / 10 with a 32-point spread. The tuned target of 23 / 46 / 8 / 4 / 6 was not reached; the
+  measured authored-effect and capstone-timing trade-off curve is recorded in
+  docs/PLAYTESTING.md.
 - **Performance:** lazy settlement indexes, cached neighbours/borders/trade reach, reused context
   objects, staggered annual AI construction, stock caps, and reduced economy hot-loop work. The
-  400-year soak profiles complete in roughly 104–150 seconds of worker time on a two-core VM
-  (151.8 seconds soak wall time and 156.3 seconds for the full suite in the final run; allow
+  400-year soak profiles complete in roughly 109–184 seconds of worker time on a two-core VM
+  (185.0 seconds soak wall time and 189.0 seconds for the full suite in the final run; allow
   2.5–5 minutes depending on machine load for the three parallel workers).
 
 ### Fixed
