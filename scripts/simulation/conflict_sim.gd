@@ -3,6 +3,35 @@ extends RefCounted
 ## Abstract strategic conflict: war declarations, quarterly battles, casualties,
 ## occupation of border districts, peace treaties, and state collapse.
 
+# Numbers quoted in docs/REALISM.md. Refactored code reads these keys.
+const WAR_RULES: Dictionary = {
+	"min_military": 3.0, "declare_cooldown_ticks": 144, "peace_cooldown_ticks": 180,
+	"ai_exhaustion_limit": 0.38, "ai_stability_min": 0.36, "ai_treasury_min": 22.0,
+	"exhaustion_gain": 0.013, "exhaustion_leader_bonus": 0.006,
+	"exhaustion_gap": 10.0, "exhaustion_cap": 1.2,
+	"peace_exhaustion": 0.95, "peace_years": 12, "surrender_warscore": 92.0,
+	"truce_base_years": 12, "truce_per_prior_war": 4, "truce_cap_years": 32,
+	"prior_war_window_years": 60,
+}
+
+
+static func next_exhaustion_for(current: float, side_warscore: float) -> float:
+	var r: Dictionary = WAR_RULES
+	var raised: float = current + float(r["exhaustion_gain"])
+	if side_warscore < -float(r["exhaustion_gap"]):
+		raised += float(r["exhaustion_leader_bonus"])
+	return clampf(raised, 0.0, float(r["exhaustion_cap"]))
+
+
+static func war_peace_reason_for(exhaustion_att: float, exhaustion_def: float, duration_years: int, warscore: float) -> String:
+	var r: Dictionary = WAR_RULES
+	if (exhaustion_att >= float(r["peace_exhaustion"]) and exhaustion_def >= float(r["peace_exhaustion"])) or duration_years >= int(r["peace_years"]):
+		return "exhausted"
+	if absf(warscore) >= float(r["surrender_warscore"]):
+		return "broken"
+	return ""
+
+
 static func civ_at_war(world: WorldState, cid: int) -> bool:
 	for w: WarState in world.wars:
 		if w.active and (w.attacker == cid or w.defender == cid):
@@ -36,7 +65,7 @@ static func can_declare_war(world: WorldState, attacker: CivilizationState, defe
 		return {"ok": false, "reason": "War already rages between you."}
 	if float(attacker.truces.get(str(defender.id), 0.0)) > float(world.year):
 		return {"ok": false, "reason": "A truce holds until year %d." % int(attacker.truces.get(str(defender.id), 0.0))}
-	if attacker.military < 3.0:
+	if attacker.military < float(WAR_RULES["min_military"]):
 		return {"ok": false, "reason": "The army is too weak to campaign."}
 	return {"ok": true, "reason": ""}
 
@@ -87,7 +116,7 @@ static func declare_war(world: WorldState, attacker_id: int, defender_id: int, c
 	world.wars.append(war)
 	DiplomacySim.update_relation(world, attacker, defender, true)
 	DiplomacySim.update_relation(world, defender, attacker, true)
-	attacker.war_cooldown = world.tick_count + 144
+	attacker.war_cooldown = world.tick_count + int(WAR_RULES["declare_cooldown_ticks"])
 	attacker.log_decision("Declared war on %s: %s" % [defender.name, war.cause[0]], world.year)
 	defender.log_decision("%s declared war on us: %s" % [attacker.name, war.cause[0]], world.year)
 	var cap: SettlementState = world.settlement(defender.capital_id)
@@ -139,15 +168,15 @@ static func simulate_month(world: WorldState) -> void:
 			war.active = false
 			continue
 		# Attrition and war weariness.
-		war.exhaustion_att = clampf(war.exhaustion_att + 0.013 + (0.006 if war.warscore < -10.0 else 0.0), 0.0, 1.2)
-		war.exhaustion_def = clampf(war.exhaustion_def + 0.013 + (0.006 if war.warscore > 10.0 else 0.0), 0.0, 1.2)
+		war.exhaustion_att = next_exhaustion_for(war.exhaustion_att, war_perspective(war, war.attacker))
+		war.exhaustion_def = next_exhaustion_for(war.exhaustion_def, war_perspective(war, war.defender))
 		# High exhaustion on both sides or a very long war ends in a negotiated peace.
 		if war.active:
 			var duration: int = world.year - war.start_year
-			if (war.exhaustion_att >= 0.95 and war.exhaustion_def >= 0.95) or duration >= 12:
-				var reason: String = "Both sides were exhausted after %d years of war." % duration
-				make_peace(world, war, reason, false)
-			elif absf(war.warscore) >= 92.0:
+			var peace_reason: String = war_peace_reason_for(war.exhaustion_att, war.exhaustion_def, duration, war.warscore)
+			if peace_reason == "exhausted":
+				make_peace(world, war, "Both sides were exhausted after %d years of war." % duration, false)
+			elif peace_reason == "broken":
 				make_peace(world, war, "One side broke completely and accepted terms.", false)
 	# Reflect active wars in civilization war exhaustion.
 	for c: CivilizationState in world.civs:
@@ -339,7 +368,8 @@ static func _eliminate_civ(world: WorldState, loser: CivilizationState, winner: 
 
 
 static func truce_length(prior_wars: int) -> int:
-	return clampi(12 + prior_wars * 4, 12, 32)
+	var r: Dictionary = WAR_RULES
+	return clampi(int(r["truce_base_years"]) + prior_wars * int(r["truce_per_prior_war"]), int(r["truce_base_years"]), int(r["truce_cap_years"]))
 
 
 static func recent_own_wars(world: WorldState, civ_id: int, years: int = 30) -> int:
@@ -363,7 +393,8 @@ static func recent_pair_wars(world: WorldState, a_id: int, b_id: int, years: int
 static func ai_can_seek_war(world: WorldState, civ: CivilizationState) -> bool:
 	if civ == null or not civ.alive or Simulation.is_player_controlled(world, civ):
 		return false
-	if civ_at_war(world, civ.id) or civ.war_exhaustion > 0.38 or civ.stability < 0.36 or civ.treasury < 22.0:
+	var r: Dictionary = WAR_RULES
+	if civ_at_war(world, civ.id) or civ.war_exhaustion > float(r["ai_exhaustion_limit"]) or civ.stability < float(r["ai_stability_min"]) or civ.treasury < float(r["ai_treasury_min"]):
 		return false
 	if civ.war_cooldown > world.tick_count:
 		return false
@@ -472,7 +503,7 @@ static func make_peace(world: WorldState, war: WarState, reason: String, by_play
 	# This stops a victor from returning every decade to take one more district.
 	var prior_wars: int = 0
 	for w0: WarState in world.wars:
-		if w0.id == war.id or w0.start_year < war.start_year - 60:
+		if w0.id == war.id or w0.start_year < war.start_year - int(WAR_RULES["prior_war_window_years"]):
 			continue
 		if (w0.attacker == war.attacker and w0.defender == war.defender) or (w0.attacker == war.defender and w0.defender == war.attacker):
 			prior_wars += 1
@@ -480,8 +511,8 @@ static func make_peace(world: WorldState, war: WarState, reason: String, by_play
 	var truce_until: float = float(world.year + truce_years)
 	attacker.truces[str(defender.id)] = truce_until
 	defender.truces[str(attacker.id)] = truce_until
-	attacker.war_cooldown = world.tick_count + 180
-	defender.war_cooldown = world.tick_count + 180
+	attacker.war_cooldown = world.tick_count + int(WAR_RULES["peace_cooldown_ticks"])
+	defender.war_cooldown = world.tick_count + int(WAR_RULES["peace_cooldown_ticks"])
 	attacker.war_exhaustion = clampf(war.exhaustion_att, 0.0, 1.0)
 	defender.war_exhaustion = clampf(war.exhaustion_def, 0.0, 1.0)
 	# Relations warm slightly from the depths of war, though suspicion remains.

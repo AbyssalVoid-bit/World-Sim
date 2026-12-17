@@ -19,6 +19,88 @@ const DURABLE_GOODS: Array[String] = ["tools", "stone", "clay", "iron_ore", "cop
 const RAW_STOCK_FLOOR: Dictionary = {
 	"timber": 80.0, "stone": 80.0, "clay": 35.0, "iron_ore": 45.0, "copper_ore": 40.0, "coal": 45.0
 }
+# Numbers quoted in docs/REALISM.md. Refactored code reads these keys.
+const SPOILAGE: Dictionary = {
+	"food_base": 0.022, "food_overflow": 0.055, "preserve_scale": 0.7, "preserve_cap": 0.35,
+	"durable_base": 0.0012, "durable_overflow": 0.0012,
+	"other_base": 0.003, "other_overflow": 0.007, "cap": 0.25,
+}
+const PRICES: Dictionary = {
+	"elasticity": 0.55, "ratio_min": 0.45, "ratio_max": 3.2,
+	"stock_base": 1.22, "stock_slope": 0.09, "stock_cap": 4.0,
+	"stock_min": 0.86, "stock_max": 1.22,
+	"no_supply_mult": 3.6, "no_demand_mult": 0.72,
+	"move_rate": 0.2, "reversion": 0.012, "clamp_min": 0.4, "clamp_max": 4.0,
+	"min_flow": 0.05, "demand_floor": 0.1,
+}
+const TAXES: Dictionary = {
+	"default_rate": 0.18, "ai_step": 0.02, "ai_min": 0.08, "ai_max": 0.34,
+	"setter_min": 0.05, "setter_max": 0.4, "admin_min": 0.55, "admin_max": 1.2, "cap": 0.55,
+}
+const STATE_COSTS: Dictionary = {
+	"admin_per_settlement_a": 0.7, "admin_per_settlement_b": 0.35,
+	"admin_per_population": 0.006, "admin_tax_free": 30.0, "admin_tax_share": 0.8,
+	"army_per_military": 0.045, "empty_military_multiplier": 0.94,
+	"shortfall_stability_per_gold": 0.004, "shortfall_stability_cap": 0.03,
+}
+const LAND_USE: Dictionary = {
+	"lumber_forest_cost": 0.00025, "forest_recovery_scale": 0.35, "forest_recovery_cap": 0.45,
+	"crop_soil_cost": 0.00005, "soil_recovery_scale": 0.55, "soil_recovery_cap": 0.7,
+	"mine_deposit_cost": 0.00016, "deposit_floor": 0.03,
+	"mine_pollution": 0.00012, "industry_pollution": 0.0003,
+	"forest_floor": 0.02, "soil_floor": 0.3, "soil_ceiling": 1.15,
+}
+const TRADE_FLOW_THRESHOLD: float = 0.15
+
+
+static func spoilage_rate_for(food: bool, durable: bool, overflow: float, food_reserve_mod: float) -> float:
+	var s: Dictionary = SPOILAGE
+	var preserve: float = clampf(food_reserve_mod * float(s["preserve_scale"]), 0.0, float(s["preserve_cap"]))
+	var spoil: float = 0.0
+	if food:
+		spoil = float(s["food_base"]) * (1.0 - preserve) + overflow * float(s["food_overflow"])
+	elif durable:
+		spoil = float(s["durable_base"]) + overflow * float(s["durable_overflow"])
+	else:
+		spoil = float(s["other_base"]) + overflow * float(s["other_overflow"])
+	return clampf(spoil, 0.0, float(s["cap"]))
+
+
+static func price_target_for(base: float, supply: float, demand: float, stock: float) -> float:
+	var p: Dictionary = PRICES
+	var min_flow: float = float(p["min_flow"])
+	if demand > min_flow and supply > min_flow:
+		var ratio: float = demand / supply
+		var coverage: float = stock / maxf(demand, float(p["demand_floor"]))
+		var stock_factor: float = clampf(float(p["stock_base"]) - float(p["stock_slope"]) * minf(coverage, float(p["stock_cap"])), float(p["stock_min"]), float(p["stock_max"]))
+		return base * clampf(pow(ratio, float(p["elasticity"])), float(p["ratio_min"]), float(p["ratio_max"])) * stock_factor
+	if demand > min_flow and supply <= min_flow:
+		return base * float(p["no_supply_mult"])
+	if supply > min_flow and demand <= min_flow:
+		return base * float(p["no_demand_mult"])
+	return base
+
+
+static func price_after_update_for(current: float, target: float, base: float) -> float:
+	var p: Dictionary = PRICES
+	var updated: float = current + (target - current) * float(p["move_rate"])
+	updated += (base - updated) * float(p["reversion"])
+	return clampf(updated, base * float(p["clamp_min"]), base * float(p["clamp_max"]))
+
+
+static func effective_tax_rate_for(tax_rate: float, tax_efficiency_mod: float, admin_efficiency: float) -> float:
+	var t: Dictionary = TAXES
+	var admin_eff: float = clampf(admin_efficiency, float(t["admin_min"]), float(t["admin_max"]))
+	var tax_eff: float = (1.0 + tax_efficiency_mod) * admin_eff
+	return clampf(tax_rate * tax_eff, 0.0, float(t["cap"]))
+
+
+static func government_costs_for(settlement_count: int, total_pop: float, last_tax_income: float, military: float) -> Dictionary:
+	var c: Dictionary = STATE_COSTS
+	var admin_cost: float = float(c["admin_per_settlement_a"]) * float(settlement_count) + total_pop * float(c["admin_per_population"]) + float(settlement_count) * float(c["admin_per_settlement_b"])
+	admin_cost += maxf(0.0, last_tax_income - float(c["admin_tax_free"])) * float(c["admin_tax_share"])
+	var army_cost: float = military * float(c["army_per_military"])
+	return {"admin": admin_cost, "army": army_cost, "total": admin_cost + army_cost}
 
 
 static func initialize_world_market(world: WorldState) -> void:
@@ -150,21 +232,22 @@ static func _produce_settlement(world: WorldState, civ: CivilizationState, s: Se
 			world.market_supply[out_id] = float(world.market_supply.get(out_id, 0.0)) + out_qty
 			s.production_value += out_qty * float(world.prices.get(out_id, 1.0))
 			# Environmental consequences of extraction and industry.
+			var lu: Dictionary = LAND_USE
 			if bid == "lumber_camp":
-				var cut: float = out_qty * 0.00025 * (1.0 - clampf(float(mods.get("forest_recovery", 0.0)) * 0.35, 0.0, 0.45))
-				r.forest = clampf(r.forest - cut, 0.02, 1.0)
+				var cut: float = out_qty * float(lu["lumber_forest_cost"]) * (1.0 - clampf(float(mods.get("forest_recovery", 0.0)) * float(lu["forest_recovery_scale"]), 0.0, float(lu["forest_recovery_cap"])))
+				r.forest = clampf(r.forest - cut, float(lu["forest_floor"]), 1.0)
 			elif bid in ["cropland", "market_garden", "orchard"]:
-				var soil_cost: float = out_qty * 0.00005 * (1.0 - clampf(float(mods.get("soil_recovery", 0.0)) * 0.55, 0.0, 0.7))
-				r.soil_health = clampf(r.soil_health - soil_cost, 0.3, 1.15)
+				var soil_cost: float = out_qty * float(lu["crop_soil_cost"]) * (1.0 - clampf(float(mods.get("soil_recovery", 0.0)) * float(lu["soil_recovery_scale"]), 0.0, float(lu["soil_recovery_cap"])))
+				r.soil_health = clampf(r.soil_health - soil_cost, float(lu["soil_floor"]), float(lu["soil_ceiling"]))
 			elif bid in ["quarry", "clay_pit", "iron_mine", "copper_mine", "coal_mine"]:
 				var dep_key: String = str(recipe.get("need", "")).replace("deposit:", "")
 				if r.deposits.has(dep_key):
-					r.deposits[dep_key] = maxf(0.03, float(r.deposits[dep_key]) - out_qty * 0.00016)
-				r.pollution = clampf(r.pollution + out_qty * 0.00012, 0.0, 1.0)
+					r.deposits[dep_key] = maxf(float(lu["deposit_floor"]), float(r.deposits[dep_key]) - out_qty * float(lu["mine_deposit_cost"]))
+				r.pollution = clampf(r.pollution + out_qty * float(lu["mine_pollution"]), 0.0, 1.0)
 			elif bid in ["iron_smelter", "copper_smelter", "forge", "smithy", "kiln"]:
-				r.pollution = clampf(r.pollution + out_qty * 0.0003, 0.0, 1.0)
+				r.pollution = clampf(r.pollution + out_qty * float(lu["industry_pollution"]), 0.0, 1.0)
 			elif bid == "mason":
-				r.pollution = clampf(r.pollution + out_qty * 0.00012, 0.0, 1.0)
+				r.pollution = clampf(r.pollution + out_qty * float(lu["mine_pollution"]), 0.0, 1.0)
 	# Spoilage and storage overflow.
 	_apply_spoilage(world, civ, s)
 	s.production_value *= (0.9 + 0.12 * clampf(float(s.services.get("commerce", 1.0)), 0.5, 2.0))
@@ -239,21 +322,13 @@ static func _apply_spoilage(_world: WorldState, civ: CivilizationState, s: Settl
 	for rid: String in s.inventory:
 		total_units += maxf(0.0, float(s.inventory[rid]))
 	var over: float = clampf((total_units - s.storage_cap) / maxf(s.storage_cap, 1.0), 0.0, 1.0)
-	var preserve_bonus: float = clampf(civ.modifier("food_reserve") * 0.7, 0.0, 0.35)
+	var reserve_mod: float = float(civ.modifier("food_reserve"))
 	for rid: String in s.inventory:
 		var qty: float = float(s.inventory[rid])
 		if qty <= 0.0:
 			continue
-		var spoil: float = 0.0
-		if GameData.is_food(rid):
-			# Baseline spoilage falls with granaries; overflow adds rats and damp.
-			spoil = 0.022 * (1.0 - preserve_bonus) + over * 0.055
-		elif DURABLE_GOODS.has(rid):
-			# Metal, stone, and timber keep for years; crowding only causes minor losses.
-			spoil = 0.0012 + over * 0.0012
-		else:
-			spoil = 0.003 + over * 0.007
-		spoil = clampf(spoil, 0.0, 0.25)
+		# Baseline spoilage falls with granaries; overflow adds rats and damp.
+		var spoil: float = spoilage_rate_for(GameData.is_food(rid), DURABLE_GOODS.has(rid), over, reserve_mod)
 		s.inventory[rid] = maxf(0.0, qty * (1.0 - spoil))
 
 
@@ -454,7 +529,7 @@ static func _ensure_same_civ_routes(world: WorldState, active_sales: Array[Settl
 			continue
 		var qty: float = minf(0.2, float(seller.inventory.get(best_good, 0.0)) * 0.05)
 		qty = minf(qty, buyer.wealth / maxf(unit_price, 0.01))
-		if qty < 0.15:
+		if qty < TRADE_FLOW_THRESHOLD:
 			continue
 		var cost2: float = qty * unit_price
 		buyer.wealth = maxf(0.0, buyer.wealth - cost2)
@@ -635,7 +710,7 @@ static func _update_routes(world: WorldState, flow_agg: Dictionary) -> void:
 			by_pair[rt_key] = rt
 	for key: int in flow_agg:
 		var agg: Dictionary = flow_agg[key]
-		if float(agg["volume"]) < 0.15:
+		if float(agg["volume"]) < TRADE_FLOW_THRESHOLD:
 			continue
 		var a_sid: int = int(agg["a"])
 		var b_sid: int = int(agg["b"])
@@ -745,21 +820,8 @@ static func _update_prices(world: WorldState) -> void:
 		var base: float = float(GameData.resources[rid].get("base_price", 1.0))
 		var supply: float = float(world.market_supply.get(rid, 0.0))
 		var demand: float = float(world.market_demand.get(rid, 0.0))
-		var target: float = base
-		if demand > 0.05 and supply > 0.05:
-			var ratio: float = demand / supply
-			var coverage: float = float(stock[rid]) / maxf(demand, 0.1)
-			var stock_factor: float = clampf(1.22 - 0.09 * minf(coverage, 4.0), 0.86, 1.22)
-			target = base * clampf(pow(ratio, 0.55), 0.45, 3.2) * stock_factor
-		elif demand > 0.05 and supply <= 0.05:
-			target = base * 3.6
-		elif supply > 0.05 and demand <= 0.05:
-			target = base * 0.72
-		var current: float = float(world.prices.get(rid, base))
-		var updated: float = current + (target - current) * 0.2
-		# Reversion keeps prices anchored around base values.
-		updated += (base - updated) * 0.012
-		world.prices[rid] = clampf(updated, base * 0.4, base * 4.0)
+		var target: float = price_target_for(base, supply, demand, float(stock[rid]))
+		world.prices[rid] = price_after_update_for(float(world.prices.get(rid, base)), target, base)
 
 
 # ------------------------------ ACCOUNTS ----------------------------------
@@ -770,10 +832,8 @@ static func _settle_accounts(world: WorldState, civ: CivilizationState, s: Settl
 	var commerce: float = clampf(float(s.services.get("commerce", 1.0)), 0.5, 2.4)
 	var gross: float = s.production_value * (0.58 + 0.1 * commerce)
 	var net: float = maxf(0.0, gross - maintenance)
-	var admin_eff: float = clampf(float(s.services.get("admin_efficiency", 1.0)), 0.55, 1.2)
-	var tax_eff: float = (1.0 + float(civ.modifiers.get("tax_efficiency", 0.0))) * admin_eff
 	var law_upkeep: float = Effects.law_upkeep_pct(civ)
-	var effective_rate: float = clampf(civ.tax_rate * tax_eff, 0.0, 0.55)
+	var effective_rate: float = effective_tax_rate_for(civ.tax_rate, float(civ.modifiers.get("tax_efficiency", 0.0)), float(s.services.get("admin_efficiency", 1.0)))
 	var taxes: float = net * effective_rate * (1.0 - law_upkeep)
 	var kept: float = net - net * effective_rate
 	s.income = net
@@ -798,17 +858,15 @@ static func _settle_government_costs(world: WorldState, civ: CivilizationState, 
 	# Courts, officials, and public works absorb most tax revenue as realms grow.
 	# Levying a share of actual revenue keeps budgets balanced across eras instead
 	# of letting early treasuries starve while late treasuries balloon.
-	var admin_cost: float = 0.7 * float(settlement_count) + total_pop * 0.006 + float(settlement_count) * 0.35
-	admin_cost += maxf(0.0, civ.last_tax_income - 30.0) * 0.8
-	var army_cost: float = civ.military * 0.045
-	var total_cost: float = admin_cost + army_cost
+	var costs: Dictionary = government_costs_for(settlement_count, total_pop, civ.last_tax_income, civ.military)
+	var total_cost: float = float(costs["total"])
 	civ.last_expenses = total_cost
 	civ.treasury -= total_cost
 	if civ.treasury < 0.0:
 		var shortfall: float = -civ.treasury
 		civ.treasury = 0.0
-		civ.military = maxf(0.0, civ.military * 0.94)
-		civ.stability = clampf(civ.stability - clampf(shortfall * 0.004, 0.0, 0.03), 0.0, 1.0)
+		civ.military = maxf(0.0, civ.military * float(STATE_COSTS["empty_military_multiplier"]))
+		civ.stability = clampf(civ.stability - clampf(shortfall * float(STATE_COSTS["shortfall_stability_per_gold"]), 0.0, float(STATE_COSTS["shortfall_stability_cap"])), 0.0, 1.0)
 
 
 static func price_index(world: WorldState) -> float:

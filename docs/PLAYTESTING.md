@@ -1351,98 +1351,149 @@ stays in `GodMode` on top of `ProgressSim._complete_work`; the map's monument he
 `world_map.gd`. The pass was not re-audited after these fixes.
 
 
-## 11. 0.12 realism document, determinism and save-integrity verification
+## 11. 0.12 realism formula guards, document alignment and full-suite verification
 
-**Scope.** Bring the best practices from the Common Ground reference into WORLDSEED without
-copying its code: a `REALISM.md`-style document with named sources, the exact numbers the code
-uses, honest deviations, measured validation targets and a "what comes later" split; tests
-that prove same-seed determinism, exact save/resume equality and corrupt-save refusal; a clean
-400-year soak; and doc fixes wherever a number or version claim contradicted the code.
+**Scope.** Guard WORLDSEED's realism formulas with automated tests, make every count, version
+and formula claim in README, `docs/REALISM.md`, this section, `CHANGELOG.md` and
+`docs/GAME_DESIGN.md` match the final code and run, prove the new checks fail on temporary
+breaks, run the complete suite on the final tree, and re-verify a clean bundle clone preview.
 
 **What changed.**
 
-- New `docs/REALISM.md`: 19 named sources; implemented formulas and constants for demography,
-  economy, climate and disasters, knowledge, Great Works, war and state capacity; honest
-  deviations; a "What comes later" list; a 46-row machine-checked table; and the 400-year soak
-  targets with the measured end state of three profiles.
-- `WorldState.validate_dict` (beside `to_dict`/`from_dict`) now validates a save's world before
-  any state is built. It checks world dimensions, calendar, seed, complete region records
-  (matching ids, coordinates, biome, land flag, neighbours, owner/settlement ids), settlement
-  records (name, ids, region, realm, population, satisfaction/wealth, age cohorts, numeric
-  class/building/inventory/service dictionaries), realm records (name, data-pack government,
-  alive flag, capital, settlement list, core stats, dictionary sections), resolved region
-  links, event/history/military/religion list entries, settings/prices/market/cooldowns and
-  numeric random-stream states. Optional deep sections added after the first save format stay
-  optional for legacy saves.
-- `SaveManager` now uses one resolver for primary and backup files. A hash-verified binary copy
-  loads even when the readable `world` is missing or not an object; a structurally damaged
-  primary falls back to a validated `.bak` backup; `slot_info` reports such a slot as corrupt
-  with a valid backup; refused loads return a readable message and no world, with no `.tmp`
-  files left behind.
-- Tests: determinism grew to 13 checks (fresh-world equality, repeatable named streams, streams
-  seeded apart after equal draws, same Steward power on twin worlds, exact saved continuation);
-  save/load grew to 77 checks with a two-stage resume chain, 17 damaged world shapes, tampered
-  binary copy with damaged readable world, damaged metadata, backup recovery, binary-copy
-  precedence, blob rescue of a badly damaged readable world, readable-JSON fallback and legacy
-  saves; a new 24-check realism/doc group parses the 46-row table against live data and
-  constants, checks README content counts, and checks version claims across `project.godot`
-  (0.11.0), the title screen, help credit, user guide and changelog.
-- Doc corrections: README no longer calls 0.12.0 a released version and now links
-  `docs/REALISM.md`; `CHANGELOG.md` lists `[Unreleased]` above 0.11.0; `GAME_DESIGN.md` says
-  twelve ways of looking at the map instead of ten; `TECHNICAL_DESIGN.md` has the current test
-  totals and save-validation description; `USER_GUIDE.md` describes structurally damaged saves
-  and backup recovery; `docs/PLAYTESTING.md` intro covers section 11.
+- Named constants and pure helper functions now own the numbers quoted in `docs/REALISM.md`:
+  `PopulationSim` (`DEMOGRAPHY`, `MIGRATION`, `LIFE_TECHS`; `founding_cohorts`,
+  `crowd_pressure_for`, `population_limit_factor_for`, `fertility_for`, `births_for`,
+  `mortality_for`, `life_expectancy_for`, `migration_push_for`,
+  `migration_attractiveness_for`); `EconomySim` (`SPOILAGE`, `PRICES`, `TAXES`,
+  `STATE_COSTS`, `LAND_USE`, `TRADE_FLOW_THRESHOLD`; `spoilage_rate_for`,
+  `price_target_for`, `price_after_update_for`, `effective_tax_rate_for`,
+  `government_costs_for`); `EnvironmentSim` (`CLIMATE`, `REGROWTH`, `DISASTERS`, `EPIDEMIC`;
+  `climate_cycle_for`, `quarter_season_index_for`, `season_weather_for`, `forest_step_for`,
+  `soil_step_for`, `pollution_decay_for`, `disaster_deaths_for`, `epidemic_chance_for`);
+  `TechnologySim` (`RESEARCH`, `DIFFUSION`, `WORLD_AGE`; `research_points_for`,
+  `diffusion_contact_for`, `diffusion_relation_for`, `diffusion_factor_for`,
+  `diffusion_gain_for`, `age_index_for`, `final_age_unlocked_for`); `ProgressSim`
+  (`WORK_PROGRESS`, `work_progress_for`); `ConflictSim` (`WAR_RULES`,
+  `next_exhaustion_for`, `war_peace_reason_for`); and `WorldGen` (`WORLD_LIMITS`,
+  `PopulationSim.founding_cohorts`). The gameplay paths call these helpers with the same
+  arithmetic order as before.
+- `docs/REALISM.md`: 46-row live-number table kept and checked; added a 63-entry
+  `realism-formula-samples` JSON block whose samples dispatch to the live helper functions;
+  aligned prose formulas (fertility growth floor and clamp, mortality shortfall definitions,
+  life-technology bonuses, migration score, spoilage and stock factor, tax admin clamp,
+  seasonal/forest/soil formulas and recovery years, land use, disasters and epidemics,
+  research/diffusion/age rules, Great Work content/capstone effort, progress formula, war
+  rules, state costs and streams/save rules). War prose now says the 144-tick cooldown is
+  AI-only, peace gives a 180-tick AI cooldown plus truce, and the exhaustion loser bonus applies
+  only when trailing by more than 10 war score. Recovery prose now says forest takes 13.5 years
+  at recovery 0.5 and 15.25 years at 0.96 (max bonus 4.25/4.5 years), and soil takes 14.5 years
+  at base and 4.5 years at max bonus.
+- `tests/run_tests.gd`: `_test_realism_docs` grew from 24 to 94 checks. It still compares all
+  46 table rows with live data packs and constants; it now runs all 63 stored formula samples
+  against the live helpers, checks the samples cover every guarded formula, regenerates prose
+  formulas from the code constants (including founding cohort shares/spans and household
+  needs/basket shares) and compares them (compact, whitespace-insensitive) with `REALISM.md`,
+  checks the Great Work tradition count, checks `GAME_DESIGN.md` counts, bounds, powers,
+  capstone efforts, work-progress formula, admin term, capstone cap, peace cooldown and AI war
+  gates, and checks README's 46/63/94/952/914/233 count claims against the suite.
+- Other current groups: save/load 77, determinism 13, military 121, crown ambitions 75,
+  monuments 46, Great Work traditions 30, realism/doc 94. Doc counts and claims were aligned:
+  README (952/914/233, 46 rows, 63 samples, 94-check group), `TECHNICAL_DESIGN.md`,
+  `GAME_DESIGN.md` (Great Work progress formula, power target labels, AI war cooldown and
+  basic declaration wording, near-mastery living-realm count, 13 governments, 12 layers, final
+  measured soak values), `CHANGELOG.md` (current test counts, 13 governments, 12 layers,
+  46/63/94, stale 572/534/74 phrasing removed), and version claims stay at 0.11.0 across `project.godot`, the title
+  screen, help credit, user guide and changelog (`[Unreleased]` sits above 0.11.0; README does
+  not call 0.12.0 released).
 
-**Automated results (final code).**
+**Automated results (Godot 4.8 Stable, Linux, final code).**
 
-- `tests/run_tests.gd -- --no-soak`: **844 passed, 0 failed** in 10.7 s.
-- `tests/run_tests.gd` full (re-run on the final code after the audit fixes): **882 passed,
-  0 failed** in 453.8 s; the 38 soak checks passed in 442.1 s wall. Profiles: small harsh
-  235.8 s (43,264 people, 5 cities, 22/37 techs at year 100, 21/21 wars, 19/19 works, 34
-  treaties, 5,757 events); small gentle 300.3 s (32,567; 2; 23/37; 33/33; 24/24; 82; 5,266);
-  large harsh 440.1 s (29,306; 1; 24/37; 33/33; 24/24; 56; 6,411). The end-state numbers match
-  the measured table in `docs/REALISM.md`.
-- `tests/deep_sim_tests.gd`: **233 passed, 0 failed**. `tests/ui_smoke.gd`: **0 errors**.
-  `tests/ui_god_smoke.gd`: **0 errors** (year 3, 6 realms).
-- The new realism/doc checks confirm the 46 table rows match the live data packs and constants,
-  all README content-count phrases match, and the released version reported by `project.godot`,
-  overlays, user guide and changelog agrees at 0.11.0 with no released 0.12.0 claim in README.
+- `tests/run_tests.gd -- --no-soak`: **914 passed, 0 failed** in 12.5 s (realism/doc group:
+  **94 checks, 0 failed**; save/load 77; determinism 13; military 121; crown ambitions 75;
+  monuments 46; Great Work traditions 30).
+- `tests/run_tests.gd` full run output:
 
-**Break-test proofs (all observed on the final code, then restored).** After each temporary break
-the file was restored, `grep` confirmed no `TEMP-BREAK` marker remained, and a fast run returned
-844 passed, 0 failed.
+```text
+     [small_harsh] seed=4242 years=400 time=222.3s pop=43264 cities=5 techY100=22/37 wars=21/21(maxpair=12) works=19/19 treaties=34 events=5757
+     [small_gentle] seed=777 years=400 time=293.9s pop=32567 cities=2 techY100=23/37 wars=33/33(maxpair=8) works=24/24 treaties=82 events=5266
+     [large_harsh] seed=2027 years=400 time=437.3s pop=29306 cities=1 techY100=24/37 wars=33/33(maxpair=9) works=24/24 treaties=56 events=6411
+     checks: 38 total, 0 failed, wall=439.0s
+   -> 38 checks passed, 0 failed
 
-- **Determinism broken:** adding `Time.get_ticks_usec()` into `RngStreams.seed_for` produced
-  `TOTAL: 824 passed, 14 failed in 10.9 s`. Failures included "same seed generates the same
-  starting world", "a named random stream repeats for the same seed", "same seed and same
-  commands give an identical world after three years", "seeded wars and battles reproduce the
-  same world state" and "continued simulation after load matches the uninterrupted run".
-- **Save/resume equality broken:** writing an empty `rng_states` in `WorldState.to_dict()`
-  produced `TOTAL: 838 passed, 6 failed in 10.4 s`: "first resume follows the same year as the
-  continuous world", "a loaded save continues deterministically to the same future", "second
-  resume restores the exact intermediate state", "a second save and resume stays identical two
-  years later", "resumed world keeps armies and every random stream" and "continued simulation
-  after load matches the uninterrupted run".
-- **Corrupt-save rejection broken:** making `WorldState.validate_dict` return `""` produced
-  `TOTAL: 825 passed, 19 failed in 10.4 s` with 0 script errors: 16 damaged world shapes were
-  accepted (truncated regions, bad region entry, bad coordinates, sparse region, bad settlement
-  entry, sparse settlement, out-of-map settlement, unknown realm, negative population, bad
-  realm entry, sparse realm, bad dimensions, bad calendar, bad month, bad event entry, bad
-  random-stream state), plus the tampered binary copy, the structurally damaged primary backup
-  recovery and its slot-info check. The missing-settlements case stayed refused by
-  `load_slot`'s living-settlement guard, so it did not appear in the failure list.
+TOTAL: 952 passed, 0 failed in 449.7s
+EXIT=0 WALL=450
+```
 
-**Audit follow-ups.** An independent audit scored the first pass spec 6/10, design 5/10,
-correctness 5/10 and quality 5/10. Fixed: five REALISM prose formulas that had drifted from
-code (Great Work admin term, epidemic chance, population-limit floor, forest/soil recovery and
-June rain cut); sparse region/settlement/realm records that previously half-loaded; a parse
-check that blocked an intact blob from rescuing badly damaged readable JSON; duplicated
-primary/backup parsing (now one `_inspect_file` resolver); and a vacuous stream-state check
-(streams now draw the same number of values before states are compared). Tests for those gaps
-were added (17 damaged shapes and the blob rescue). The pass was not re-audited after these
-fixes. Left as known design limits: doc checks still live in `tests/run_tests.gd` rather than a
-separate module; the checked table covers constants and counts, not every prose formula; and
-validation is one central function rather than per-state-class validators.
+  All 38 soak checks passed: 11 shared checks in each of the three profiles (33: numeric sanity,
+  prices, population survival, settlement growth, gradual growth, technology, Great Works and
+  final Age of Great Works, wars/peace, war-declaration motives and market reach/chronicle),
+  two profile-0-only checks (year-240 save round-trip/continuation and chronicle compaction),
+  and three cross-seed global checks (distinct histories, some settlement decline or abandonment,
+  and small plus large world coverage). The end-state counts match the table in `docs/REALISM.md`.
+  Wall time was 450 s (449.7 s reported by the harness); soak wall was 439.0 s with worker
+  times 222.3 s, 293.9 s and 437.3 s.
+- `tests/deep_sim_tests.gd`: `DEEP SIM TESTS: 233 passed, 0 failed`.
+- `tests/ui_smoke.gd`: `UI SMOKE DONE errors=0` with 9 Manage actions checked (tax, focus,
+  build, infra, law, reform, gift, found settlement, Great Work).
+- `tests/ui_god_smoke.gd`: `UI GOD SMOKE DONE errors=0 year=3 civs=6`.
+- The realism/doc checks confirm the 46 table rows match live data and constants, all 63 stored
+  samples match their live helpers, every generated prose formula/claim is present in
+  `REALISM.md`, `GAME_DESIGN.md` counts and formulas match, and version claims agree at 0.11.0
+  with no released 0.12.0 claim in README.
+
+**Break-test proofs (observed on this pass, then restored).** Each temporary edit was reverted
+(`cmp` confirmed the restored files matched their backups) and a fast run returned 914 passed,
+0 failed before the next break.
+
+- **Fertility constant broken:** changing `DEMOGRAPHY["fertility_health"]` from 0.22 to 0.23
+  produced `TOTAL: 912 passed, 2 failed in 10.4s`. Failures: `REALISM formula sample fertility
+  matches live helper (expected 0.404662, got 0.40651875)` and `REALISM prose formulas and
+  claims match code constants (1 missing: fertility formula)`. Restored.
+- **Household need constant broken:** changing `CLOTHING_NEED_PER_PERSON` from 0.0035 to
+  0.0036 produced `TOTAL: 911 passed, 3 failed in 10.6s`. Failures: `every checked number in
+  REALISM.md matches the code (46 rows): clothing_need_per_person=0.0035 expected 0.0036`,
+  `REALISM formula sample household_need matches live helper (expected 0.0035, got 0.0036)` and
+  `REALISM prose formulas and claims match code constants (1 missing: household needs)`.
+  Restored.
+- **Food basket prose broken:** changing `grain 0.40` to `grain 0.41` in `REALISM.md` produced
+  `TOTAL: 913 passed, 1 failed in 10.6s`. Failure: `REALISM prose formulas and claims match code
+  constants (1 missing: food basket shares)`. Restored.
+- **Prose clamp broken:** changing the quote in `REALISM.md` from `0.22–1.65` to `0.22–1.66`
+  produced `TOTAL: 913 passed, 1 failed in 10.5s`. Failure: `REALISM prose formulas and claims
+  match code constants (1 missing: fertility clamp)`. Restored; final clean fast run
+  `TOTAL: 914 passed, 0 failed in 10.5s`.
+
+**Regression caught by the full run and repaired.** An earlier full run after the helper refactor
+returned `TOTAL: 944 passed, 1 failed in 372.7s`: small_gentle completed only 12 works and
+finished in `Age of Steam & Inquiry`, failing the Great Works/final-age soak check. Two helpers
+had changed floating-point grouping (`effective_tax_rate_for` multiplied
+`tax_rate * (1 + mod) * admin_eff` instead of `tax_rate * ((1 + mod) * admin_eff)`, and
+`next_exhaustion_for` added `0.013 + 0.006` before adding to current exhaustion instead of
+adding them in two steps). Restoring the original grouping restored the exact calibrated
+profile history (32,567 people, 24/24 works, 33/33 wars, 82 treaties, 5,266 events) and the
+full suite passed 952/0 in the run recorded above.
+
+**Clean bundle clone preview verification.** After committing the final tree, a fresh local git
+bundle clone (`git bundle create /tmp/ws.bundle HEAD; git clone /tmp/ws.bundle /tmp/ws_fresh`)
+had no `build/web`. Running `TMPDIR=/tmp/ws_fresh_tmp PORT=3100 GODOT_BIN=<Godot 4.8 binary>
+WORLDSEED_PREVIEW_LOG=/tmp/ws_fresh_tmp/preview.log bash start_preview.sh` from the clone exited
+0 in 6 s; its log showed the Web export rebuilt and served. Requests returned `/healthz` 200
+(3 bytes), `/index.html` 200 (5,441 bytes), and `/index.pck` 200 (1,610,312 bytes). The clone
+supervisor was stopped (port 3100 closed) and the temporary clone files were removed. The main
+preview on port 3000 was restarted with `bash start_preview.sh` and `/healthz` returned 200.
+
+**Audit follow-ups.** An independent audit scored spec 7/10, design 7/10, correctness 7/10 and
+quality 6/10. Fixed: stale measured late-game and war figures in `docs/GAME_DESIGN.md` replaced
+with the final profile values (first full tree 199–217, prestige spreads 168.8–287.2 points,
+four active works at year 400 per profile, Large harsh 33 wars / 80 active war years / max 9
+per pair / 7 last-century wars / 11 last-century treaties); `docs/REALISM.md` section 9 now says
+only small_harsh runs the year-240 save/load/resume match and profile 0 also runs the
+compaction check; added generated prose guards and stored samples for founding cohort
+shares/spans and household needs/basket shares (63 samples, 94 checks); corrected the 38-check
+soak composition in this section; added README count guards (46/63/94/952/914/233). Left as
+known design limits: the realism checks still live in the large `tests/run_tests.gd` rather than
+a separate module, sample aliases use string dispatch, and sample argument arity is not
+validated against malformed rows. The pass was not re-audited after these fixes.
 
 **Still open.** Constants remain calibrated rather than empirically fitted; REALISM's "What
 comes later" lists the larger modelling gaps (individual demography, evidence-fitted rates,

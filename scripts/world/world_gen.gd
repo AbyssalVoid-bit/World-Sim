@@ -13,6 +13,11 @@ const BIOME_FERTILITY: Dictionary = {"tundra": 0.22, "taiga": 0.42, "temperate_f
 const BIOME_FOREST: Dictionary = {"tundra": 0.15, "taiga": 0.78, "temperate_forest": 0.82, "grassland": 0.22, "mediterranean": 0.3, "desert": 0.04, "savanna": 0.38, "tropical_rainforest": 0.92, "wetland": 0.48, "mountains": 0.22}
 const DEPOSIT_KEYS: Array[String] = ["stone", "clay", "iron_ore", "copper_ore", "coal"]
 const PRESET_EXTRA: Dictionary = {"small": "", "standard": "", "large": ""}
+# Bounds quoted in docs/GAME_DESIGN.md. Generation below reads these keys.
+const WORLD_LIMITS: Dictionary = {
+	"land_min": 0.32, "land_max": 0.58, "volatility_min": 0.5, "volatility_max": 1.5,
+	"civ_min": 2, "civ_max": 9, "width_min": 28, "width_max": 64, "height_min": 18, "height_max": 42,
+}
 
 
 static func generate(p_seed: int, raw_settings: Dictionary = {}) -> WorldState:
@@ -26,11 +31,12 @@ static func generate(p_seed: int, raw_settings: Dictionary = {}) -> WorldState:
 	var preset: Dictionary = SIZE_PRESETS[size_key]
 	settings["size"] = size_key
 	# Size presets apply unless the caller overrides the individual value.
-	settings["width"] = clampi(int(raw_settings.get("width", preset["width"])), 28, 64)
-	settings["height"] = clampi(int(raw_settings.get("height", preset["height"])), 18, 42)
-	settings["land_fraction"] = clampf(float(raw_settings.get("land_fraction", settings.get("land_fraction", 0.44))), 0.32, 0.58)
-	settings["civ_count"] = clampi(int(raw_settings.get("civ_count", preset["civ_count"])), 2, 9)
-	settings["volatility"] = clampf(float(settings.get("volatility", 1.0)), 0.5, 1.5)
+	var lim: Dictionary = WORLD_LIMITS
+	settings["width"] = clampi(int(raw_settings.get("width", preset["width"])), int(lim["width_min"]), int(lim["width_max"]))
+	settings["height"] = clampi(int(raw_settings.get("height", preset["height"])), int(lim["height_min"]), int(lim["height_max"]))
+	settings["land_fraction"] = clampf(float(raw_settings.get("land_fraction", settings.get("land_fraction", 0.44))), float(lim["land_min"]), float(lim["land_max"]))
+	settings["civ_count"] = clampi(int(raw_settings.get("civ_count", preset["civ_count"])), int(lim["civ_min"]), int(lim["civ_max"]))
+	settings["volatility"] = clampf(float(settings.get("volatility", 1.0)), float(lim["volatility_min"]), float(lim["volatility_max"]))
 	settings["player_civ_id"] = int(settings.get("player_civ_id", -1))
 	world.settings = settings
 	world.seed_value = clampi(p_seed, 1, 2147483000)
@@ -530,7 +536,7 @@ static func _found_civilizations(world: WorldState, rng: RandomNumberGenerator) 
 		s.civ_id = civ.id
 		s.founded_year = 1
 		s.population = float(rng.randi_range(218, 262))
-		s.cohorts = {"children": s.population * 0.29, "adults": s.population * 0.61, "elders": s.population * 0.10}
+		s.cohorts = PopulationSim.founding_cohorts(s.population)
 		s.classes = {"farmers": 0.37, "laborers": 0.23, "artisans": 0.16, "merchants": 0.07, "scholars": 0.04, "officials": 0.05, "landowners": 0.08}
 		s.buildings = {"house": 1, "cropland": 1, "market_garden": 1, "pasture": 1, "lumber_camp": 1, "market": 1, "council_hall": 1, "well": 1}
 		s.inventory = _initial_inventory(rng, start_r)

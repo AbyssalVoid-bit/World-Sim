@@ -14,6 +14,19 @@ const TRADITION_NAMES: Dictionary = {
 	"industry": "Industry and Enterprise",
 	"civic": "Civic and Culture",
 }
+# Numbers quoted in docs/REALISM.md. Refactored code reads these keys.
+const WORK_PROGRESS: Dictionary = {
+	"base": 0.6, "research_share": 0.10, "capstone_research_cap": 5.0,
+	"capstone_effort": 6000.0, "admin_share": 0.7,
+}
+
+
+static func work_progress_for(research_points: float, admin_term: float, capstone: bool) -> float:
+	var p: Dictionary = WORK_PROGRESS
+	var research_part: float = research_points * float(p["research_share"])
+	if capstone:
+		research_part = minf(research_part, float(p["capstone_research_cap"]))
+	return float(p["base"]) + research_part + admin_term * float(p["admin_share"])
 
 
 static func completed_count(civ: CivilizationState) -> int:
@@ -283,28 +296,21 @@ static func start_work(world: WorldState, civ: CivilizationState, wid: String, p
 
 static func _is_capstone(wid: String) -> bool:
 	var def: Dictionary = GameData.great_works.get(wid, {})
-	return float(def.get("effort", 0.0)) >= 6000.0
+	return float(def.get("effort", 0.0)) >= float(WORK_PROGRESS["capstone_effort"])
 
 
 static func monthly_progress(world: WorldState, civ: CivilizationState) -> float:
 	# Research keeps its value after the last discovery: scholars and engineers
 	# now turn study into progress on the realm's active Great Work.
-	var admin_eff: float = 1.0
+	var admin_sum: float = 1.0
 	var n: int = 0
 	for sid: int in civ.settlement_ids:
 		var s: SettlementState = world.settlement(sid)
 		if s != null and s.civ_id == civ.id:
-			admin_eff += float(s.services.get("admin_efficiency", 1.0))
+			admin_sum += float(s.services.get("admin_efficiency", 1.0))
 			n += 1
-	admin_eff = admin_eff / float(maxi(1, n))
-	var research_part: float = TechnologySim.research_points(world, civ) * 0.10
-	if _is_capstone(civ.active_great_work):
-		# Capstone projects are too large for scholarly output alone to accelerate
-		# without limit: after a point, extra research points give diminishing
-		# returns, so the final works of a tradition remain multi-decade efforts for
-		# even the most learned realms.
-		research_part = minf(research_part, 5.0)
-	return 0.6 + research_part + admin_eff * 0.7
+	var admin_term: float = admin_sum / float(maxi(1, n))
+	return work_progress_for(TechnologySim.research_points(world, civ), admin_term, _is_capstone(civ.active_great_work))
 
 
 static func simulate_month(world: WorldState) -> void:

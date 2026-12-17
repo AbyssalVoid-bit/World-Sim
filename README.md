@@ -97,7 +97,9 @@ culture, governments and history directly in **God Mode**.
 - **Grounded and honest about limits.** [Realism](docs/REALISM.md) names the sources behind the
   model, lists the exact numbers the code uses now, reports where the simulation deliberately
   departs from the evidence, and sets out what comes later. Automated checks compare its
-  46-row number table, the README content counts and the version claims with the live code.
+  46-row number table, 63 stored formula samples, prose formulas built from code constants,
+  the README and design content counts, and the version claims with the live code in a
+  94-check realism-doc group.
 - **Data-driven content:** resources, buildings, technologies, governments, laws, cultures,
   leader traits, disasters, and epidemic settings live in readable JSON under `data/`.
 
@@ -200,7 +202,7 @@ window.
 The repository ships four headless Godot test entry points:
 
 ```bash
-# 882 data, simulation, causality, economy, diplomacy, war, armies, civil wars, Great Works,
+# 952 data, simulation, causality, economy, diplomacy, war, armies, civil wars, Great Works,
 # monuments, crown ambitions, determinism, save integrity, realism-doc, save/load and 400-year
 # soak checks (the soak runs three seeded 400-year worlds in parallel and took about 7–8 minutes
 # on the shared VM)
@@ -222,7 +224,7 @@ godot --headless --path . --script res://tests/deep_sim_tests.gd
 godot --headless --path . --script res://tests/ui_god_smoke.gd
 ```
 
-Current result on Godot 4.8 Stable (Linux): **882 passed, 0 failed** (844 fast checks plus 38
+Current result on Godot 4.8 Stable (Linux): **952 passed, 0 failed** (914 fast checks plus 38
 soak checks, about 7–8 minutes on the shared VM), deep-system tests pass (**233 checks**), UI smoke
 and God UI smoke exit with **0 errors**. The suite covers:
 
@@ -256,8 +258,9 @@ and God UI smoke exit with **0 errors**. The suite covers:
   random-stream state, damaged metadata, tampered binary copy), recovery from a valid backup
   when the primary save is structurally damaged, an intact binary copy rescuing a badly
   damaged readable world, binary-copy precedence and readable-JSON fallback;
-- the 46-row number table in `docs/REALISM.md`, README content counts and version claims across
-  `project.godot`, the title screen, help credit, user guide and changelog;
+- the 46-row number table, 63 stored formula samples and generated prose formulas in
+  `docs/REALISM.md`, README and `docs/GAME_DESIGN.md` content counts and formulas, and version
+  claims across `project.godot`, the title screen, help credit, user guide and changelog;
 - laws, cooldowns, tax clamping, reforms, costs, and cooldowns;
 - gifts, cooldowns, treaties, refusals, embargoes, and invalid kinds;
 - war declaration, battles, invariants during war, negotiated peace and truces;

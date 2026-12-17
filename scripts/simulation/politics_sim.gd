@@ -208,7 +208,7 @@ static func toggle_law(world: WorldState, civ: CivilizationState, lid: String, p
 
 
 static func set_tax_rate(world: WorldState, civ: CivilizationState, rate: float) -> void:
-	civ.tax_rate = clampf(rate, 0.05, 0.4)
+	civ.tax_rate = clampf(rate, float(EconomySim.TAXES["setter_min"]), float(EconomySim.TAXES["setter_max"]))
 
 
 static func can_reform_government(world: WorldState, civ: CivilizationState) -> Dictionary:

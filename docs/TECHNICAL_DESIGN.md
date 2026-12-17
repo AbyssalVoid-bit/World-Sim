@@ -393,9 +393,10 @@ to intact readable JSON, 17 damaged world shapes (truncated regions, wrong regio
 sparse or malformed region, settlement and realm records, out-of-map or unknown-realm
 settlements, bad populations, missing settlements, bad dimensions, calendar or month, bad event
 entry, bad random-stream state), leftover temp files, autosave, deletion, settings
-persistence, and legacy saves without Great Works fields. A realism-doc group checks the 46-row
-number table in `docs/REALISM.md`, README counts, and version claims across `project.godot`,
-the title screen, help credit, user guide and `CHANGELOG.md`.
+persistence, and legacy saves without Great Works fields. A 94-check realism-doc group checks
+the 46-row number table, 63 stored formula samples and generated prose formulas in
+`docs/REALISM.md`, README and `docs/GAME_DESIGN.md` counts and formulas, and version claims
+across `project.godot`, the title screen, help credit, user guide and `CHANGELOG.md`.
 
 ## 7. UI architecture
 
@@ -407,7 +408,7 @@ the title screen, help credit, user guide and `CHANGELOG.md`.
   refresh → HUD rebuild → overlays refresh), toasts, and keyboard input (`Esc`, `Space`, `0–3`,
   `F`, `T`).
 - **`HudLayer`** builds the top bar (world name/date, time controls, modal shortcuts), the
-  ten-layer left rail, and the ticker; it hosts `InspectorPanel` on the right. It is hidden in
+  twelve-layer left rail, and the ticker; it hosts `InspectorPanel` on the right. It is hidden in
   the menu and rebuilt on theme changes.
 - **`InspectorPanel`** renders live panels per selection type (world, region, settlement, civ,
   notable, war, route) from real state. It includes charts, service bars, lists of buildings,
@@ -489,10 +490,9 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
   `_trade_partners_sig`, `_reach_cache`) and cleared annually or when settlements/founding change.
   Settlement lookup indexes are built lazily, neighbour/border/reach queries are cached, simulation
   context objects are reused, AI construction is staggered across the year, and stock quantities
-  are capped. In the final 0.11.0 run the 400-year soak profiles took 155.1, 204.1 and 304.0
-  seconds of worker time (305.7 s wall, three workers in parallel) on a two-core VM; earlier
-  0.11.0 passes took 150–323 seconds of worker time, so expect roughly 4–6 minutes depending on
-  machine load. The parallel worker timeout is 420 seconds.
+  are capped. Historical full-run timings are recorded in `docs/PLAYTESTING.md` sections 8, 10
+  and 11; the latest 0.12 run took about 7 minutes on this shared VM, so expect roughly 5–8
+  minutes depending on machine load. The parallel worker timeout is 600 seconds.
 - Balance-only probes: a development build simulated 12 months at 32 settlements in ~0.9 s
   (quarterly AI and diplomacy dominated; caching reachability reduced diplomacy cost). In the
   automated suite, a 12-year Small (32×20, 4 realms) campaign runs in roughly 1.2–1.7 s including
@@ -503,12 +503,12 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
 
 ## 9. Testing and CI
 
-- `tests/run_tests.gd` (SceneTree script, Godot headless): 844 fast checks plus 38 soak checks
-  (882 total), including a 121-check `_test_military_and_revolts` group for on-map warfare and
+- `tests/run_tests.gd` (SceneTree script, Godot headless): 914 fast checks plus 38 soak checks
+  (952 total), including a 121-check `_test_military_and_revolts` group for on-map warfare and
   civil wars, a 75-check `_test_crown_ambitions` group for ruler ambitions, a 46-check
   `_test_monuments` group for Great Work monuments and God raising, a 77-check `_test_save_load`
   group (round-trip, continuation chain, recovery and damaged-save refusal), a 13-check
-  `_test_determinism` group and a 24-check `_test_realism_docs` group.
+  `_test_determinism` group and a 94-check `_test_realism_docs` group.
   Tests use `SaveManager.configure_for_tests("user://test_saves")` and clean
   up files before and after. World-state hashing canonicalises ints/floats and sorts keys so exact
   JSON comparisons ignore numeric type representation.

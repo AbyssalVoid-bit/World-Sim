@@ -19,11 +19,14 @@ How to read this file:
 - **Targets** — checks in the 400-year soak and test suite that must keep passing.
 - **Later** — known gaps, listed in "What comes later".
 
-The "Checked against the code" table is read by `tests/run_tests.gd`
-(`_test_realism_docs`). That test compares every row with the data packs and constants; if a
-data pack or constant changes, the test fails until this document is updated. README content
-counts and the version claims in `project.godot`, the title screen, `CHANGELOG.md` and this
-guide are checked there too.
+The "Checked against the code" table and the "Formula samples" block are read by
+`tests/run_tests.gd` (`_test_realism_docs`). The table compares every row with the data packs
+and constants; the samples call the implementing helper functions and compare their results;
+and prose formulas below are built from the same code constants and must appear verbatim. If
+a formula, data pack, or constant changes, the test fails until this document is updated.
+README content counts and the version claims in `project.godot`, the title screen,
+`CHANGELOG.md` and this guide are checked there too. The sample block is set apart by HTML
+comments so the test can find it.
 
 ## 1. Demography and health
 
@@ -44,28 +47,37 @@ McNeill, 1976).
 - **Births.** Monthly births are `adults × 0.0055 × fertility`. Fertility is
   `0.42 + 0.62 × food + 0.24 × housing + 0.22 × health + 0.2 × (satisfaction − 0.5) + 0.1 × prosperity + 0.08 × community`,
   multiplied by `clamp((food − 0.68) / 0.32, 0.2, 1.0)` so births fall steeply when food is
-  short, and by `1 − 0.35 × crowd_pressure` where `crowd_pressure` runs from 0 at 95% housing
-  occupancy to 1 at 145%. War subtracts 0.15; an epidemic subtracts `0.25 × severity`. The
-  result is clamped to 0.22–1.65.
-- **Deaths.** Monthly deaths are `0.0033 × children`, `0.0023 × adults`, and `0.0108 × elders`
-  multiplied by a mortality factor. The factor is
-  `1.0 + 4.0 × hunger + 2.2 × max(0, 0.55 − food) + 0.5 × water shortfall + 0.65 × health shortfall + 0.45 × crowd_pressure + 0.1 × war`,
-  plus `0.8 + 1.5 × severity` during an epidemic, clamped to 0.75–4.8. Hunger is
-  `max(0, 1 − food)`.
+  short, and by `1 − 0.35 × crowd_pressure` where
+  `crowd_pressure = clamp((population / housing_cap − 0.95) / 0.5, 0, 1)` runs from 0 at 95%
+  housing occupancy to 1 at 145%. War subtracts 0.15; an epidemic subtracts
+  `0.25 × severity`. The result is clamped to 0.22–1.65, then multiplied by
+  `max(0.05, growth_factor)` where `growth_factor` is 1 below the soft population limit.
+- **Deaths.** Monthly deaths are `0.0033 × children`, `0.0023 × adults`, and `0.0108 × elders`,
+  multiplied by a mortality factor. With `hunger = max(0, 1 − food)`,
+  `water_shortfall = max(0, 0.85 − water)`, and
+  `health_shortfall = max(0, 0.5 − health)`, the factor is
+  `1.0 + 4.0 × hunger + 2.2 × max(0, 0.55 − food) + 0.5 × water_shortfall + 0.65 × health_shortfall + 0.45 × crowd_pressure + 0.1 × war`,
+  plus `0.8 + 1.5 × severity` during an epidemic, clamped to 0.75–4.8. `war` is 1 during war
+  and 0 otherwise.
 - **Life expectancy (display only).** The figure shown in settlement services is
-  `27 + 28 × health + 10 × food + 4 × education − 7 × pollution + 4` for each of sanitation,
-  anatomy, and germ theory, clamped to 22–84. It is an indicator; it does not drive the death
-  rates above.
+  `27.0 + 28.0 × health + 10.0 × food + 4.0 × education − 7.0 × pollution`, plus 4.0 for each
+  of sanitation, anatomy, and germ theory, clamped to 22.0–84.0. It is an indicator; it does
+  not drive the death rates above.
 - **Migration.** Settlements of 40 or more people are migration candidates, checked every two
   months. A settlement pushes people out when satisfaction is below 0.5 or food coverage is
   below 0.72: monthly push is
   `clamp((0.5 − satisfaction) × 0.0075 + (0.72 − food) × 0.006, 0, 0.009)`; pushes of 0.0003 or
-  less are ignored. A move is capped at 1.2% of the source population per step and requires a
-  destination noticeably more attractive (the score weights satisfaction 0.48, food 0.24,
-  employment 0.14, prosperity 0.10). Foreign destinations need open borders, no war or
-  embargo, a distance of at most 10 districts, and move only 35% as many people.
+  less are ignored. A destination's score is
+  `clamp(0.48 × satisfaction + 0.24 × food + 0.14 × employment + 0.1 × prosperity − 0.22 × max(0, occupancy − 1) + 0.04 × coastal − 0.12 × epidemic − 0.08 × war_exhaustion, 0, 1)`
+  where `coastal` and `epidemic` are 1 or 0. A move needs a destination score at least 0.02
+  above the source (0.16 for a foreign realm), chooses the best `score − 0.012 × distance`,
+  is capped at 1.2% of the source population per step, leaves at least 30 people, and ignores
+  moves under 0.5 people. Satisfied sources (satisfaction at least 0.5 and food at least 0.72)
+  recover out-migration by 0.0006 of population per check. Foreign destinations need open
+  borders, no war or embargo, a distance of at most 10 districts, and move only 35% as many
+  people.
 - **Soft population limit.** Players may set a `population_limit` setting (default 0 = off).
-  Above it, births are multiplied by `clamp(1 − 4 × (population − limit) / limit, 0.03, 1.0)`,
+  Above it, births are multiplied by `clamp(1 − 4.0 × (population − limit) / limit, 0.03, 1.0)`,
   floored at 0.05. It is a game setting, not a claim about real carrying capacity.
 
 **Honest deviations.** Births and deaths act on cohorts, not on individual age, sex, or
@@ -91,22 +103,28 @@ the classic tâtonnement idea (Walras, 1874).
 - **Household needs.** Each person needs 0.055 units of food nutrition per month (0.66 per
   year), 0.0035 clothing, 0.0016 pottery, and 0.00045 furniture. The food basket shares are
   grain 0.40, vegetables 0.20, fruit 0.08, livestock 0.17, and bread 0.15 (sum 1.00).
-- **Spoilage.** Food loses 2.2% a month, reduced by up to 35% by the `food_reserve` modifier,
-  plus up to 5.5% when stores exceed storage capacity. Durable goods lose 0.12% plus 0.12%
-  overflow; other goods 0.3% plus 0.7% overflow. Spoilage is capped at 25% a month.
+- **Spoilage.** With `preserve = clamp(food_reserve × 0.7, 0, 0.35)` and
+  `overflow = clamp((stored − storage_capacity) / max(storage_capacity, 1.0), 0, 1)`, food
+  spoils at `clamp(0.022 × (1 − preserve) + overflow × 0.055, 0, 0.25)`; durable goods at
+  `clamp(0.0012 + overflow × 0.0012, 0, 0.25)`; other goods at
+  `clamp(0.003 + overflow × 0.007, 0, 0.25)`. Thus food loses 2.2% a month, reduced by up to
+  35% by the `food_reserve` modifier (via preserve), plus up to 5.5% overflow when stores
+  exceed storage capacity; durable goods lose 0.12% plus 0.12% overflow; other goods 0.3%
+  plus 0.7% overflow. Spoilage is capped at 25% a month.
 - **Prices.** Every month the target price is
   `base × clamp((demand / supply)^0.55, 0.45, 3.2) × stock_factor`, where
-  `stock_factor = clamp(1.22 − 0.09 × min(stock / demand, 4), 0.86, 1.22)`. With demand but no
-  supply the target is 3.6× base; with supply but no demand it is 0.72× base. The price moves
-  20% of the way to the target, then 1.2% back toward base, and is clamped to 0.4–4.0× base.
-  The 20 base prices run from 1.6 for clay to 14.0 for tools in the data pack.
+  `stock_factor = clamp(1.22 − 0.09 × min(stock / max(demand, 0.1), 4.0), 0.86, 1.22)`. With
+  demand but no supply the target is 3.6× base; with supply but no demand it is 0.72× base.
+  The price moves 20% of the way to the target, then 1.2% back toward base, and is clamped to
+  0.4–4.0× base. The 20 base prices run from 1.6 for clay to 14.0 for tools in the data pack.
 - **Trade.** Settlements exchange real goods over routes; a foreign route needs a trade
   agreement and a land or sea connection, and a route becomes active when monthly flow reaches
   0.15 units. War and embargo stop trade.
 - **Taxes.** A realm's default tax rate is 18%. The AI moves it in steps of at most 2 points
   toward its target within 8–34%; the manual and God Mode setter accepts 5–40%. The effective
-  rate is `tax_rate × (1 + tax_efficiency) × admin_efficiency`, capped at 55%. Tax is taken
-  from net production after maintenance, and law upkeep reduces it further.
+  rate is `clamp(tax_rate × (1 + tax_efficiency) × clamp(admin_efficiency, 0.55, 1.2), 0, 0.55)`,
+  capped at 55%. Tax is taken from net production after maintenance, and law upkeep reduces it
+  further.
 
 **Honest deviations.** There is no central bank, credit, or wages market; prices are set by
 the settlement's own supply and demand aggregates, not by bargaining agents. The tax bounds
@@ -125,43 +143,46 @@ disease (McNeill, 1976; Omran, 1971).
 
 **Implemented.**
 
-- **Seasonal cycle.** Slow environment work runs once per quarter (March, June, September,
-  December). Seasonal temperature offsets are `[0.25, 1.0, 0.05, −1.0] × (2 + 10 × absolute latitude)`;
-  seasonal rain multipliers are `[1.18, 0.92, 1.0, 0.78]`; the June quarter's rain is cut by
-  0.72 when the district's baseline temperature is above 26°C. A temperature wave of
-  amplitude 0.55 over a 110-year period and a rain wave of amplitude ±8% over a 95-year
-  period sit on top.
+- **Seasonal cycle.** Slow environment work runs once per quarter on months 2, 5, 8, and 11
+  (March, June, September, December). Seasonal temperature offsets are
+  `[0.25, 1.0, 0.05, −1.0] × (2.0 + 10.0 × latitude)`; seasonal rain multipliers are
+  `[1.18, 0.92, 1.0, 0.78]`; in the June quarter (`season_idx = 1`) rain is multiplied by
+  `0.72` when the district's baseline temperature is above 26.0. Each quarter adds
+  `0.55 × sin(TAU × year / 110.0 + 0.8)` to temperature and multiplies rain by
+  `1.0 + 0.08 × sin(TAU × year / 95.0 + 1.7)`.
 - **Forest.** Each quarter forest moves toward its climax by
   `0.032 + 0.085 × forest_recovery` of the gap, plus
-  `0.0015 × min(1, 2 × forest_climax)`, clamped to 0.01–0.98. At the base rate a fully
-  cleared district closes 90% of its gap in roughly 14–15 years depending on climax; at the
-  maximum bonus it takes about 4.5 years.
+  `0.0015 × min(1, 2 × forest_climax)`, clamped to 0.01–0.98; `forest_recovery` is clamped to
+  0–1. At the base rate a fully cleared district closes 90% of its gap in 13.5 years at
+  climax 0.5 and 15.25 years at climax 0.96; at the maximum recovery bonus those take 4.25
+  and 4.5 years.
 - **Soil and pollution.** Soil health moves toward 1.0 by `0.028 + 0.08 × soil_recovery` of
-  the gap plus 0.0015 per quarter (clamped to 0.3–1.08; floods add 0.035). A fully degraded
-  district closes 90% of its gap in roughly 16 years at base rate and about 5 years at the
-  maximum bonus. Pollution decays 5% a quarter, or 7.5% when rainfall is above 1,100 mm.
-- **Land use.** Each output unit of cropland, market garden, or orchard costs 0.00005 soil
-  health (reduced by up to 70% by `soil_recovery`); each output unit of lumber costs 0.00025
-  forest (reduced by up to 45% by `forest_recovery`). Mining takes 0.00016 from a district
-  deposit per output unit (floor 0.03). Smelters, forges, smithies, and kilns add 0.0003
-  pollution per output unit; mines, quarries, and masons add 0.00012.
+  the gap plus 0.0015 per quarter (clamped to 0.3–1.08; floods add 0.035, capped at 1.12);
+  `soil_recovery` is clamped to 0–1. A fully degraded district closes 90% of its gap in 14.5
+  years at base rate and 4.5 years at the maximum bonus. Pollution decays 5% a quarter, or
+  7.5% when rainfall is above 1100.0 mm.
+- **Land use.** Each output unit of cropland, market garden, or orchard costs
+  `0.00005 × (1 − clamp(0.55 × soil_recovery, 0, 0.7))` soil health; each output unit of lumber
+  costs `0.00025 × (1 − clamp(0.35 × forest_recovery, 0, 0.45))` forest. Mining takes 0.00016
+  from a district deposit per output unit (floor 0.03). Smelters, forges, smithies, and kilns
+  add 0.0003 pollution per output unit; mines, quarries, and masons add 0.00012.
 - **Disasters.** A settlement of 30 or more people faces one disaster check per quarter, with
   an 8-month cooldown after any disaster. Base chances per eligible quarter come from
-  `data/events/world_events.json`: drought 0.012 (6–24 months, severity 0.35–0.9), flood 0.008
+  `data/events/world_events.json`: drought 0.012 (6–24 months, 0.35–0.9), flood 0.008
   (1–3 months, 0.3–0.8), coastal storm 0.01 (1–2 months, 0.3–0.85), wildfire 0.006 (1 month,
   0.4–0.9), and earthquake 0.002 (immediate, 0.3–0.8). Storm, wildfire, and earthquake deaths
   are 0.25%, 0.6%, and 1.2% of the settlement's people times severity; a single event cannot
-  kill more than half of a settlement.
+  kill more than 50% of a settlement.
 - **Epidemics.** Settlements of 156 or more people (60% of the 260 crowding threshold in the
   data pack) can start an epidemic each quarter. The chance is
-  `0.0012 × volatility × max(1, population / 500)^1.15 × (1 + max(0, 0.85 − health) × 2.1 + max(0, 0.75 − water) × 1.2 + pollution × 1.5 + max(0, occupancy − 1) × 1.5) × (1 − 0.7 × clamp(plague_resistance, 0, 0.85))`,
+  `0.0012 × volatility × max(1.0, population / 500.0)^1.15 × (1.0 + max(0, 0.85 − health) × 2.1 + max(0, 0.75 − water) × 1.2 + pollution × 1.5 + max(0, occupancy − 1.0) × 1.5) × (1.0 − 0.7 × clamp(plague_resistance, 0, 0.85))`,
   where occupancy is population divided by housing capacity. Epidemics last 4–12 months
   with severity 0.3–0.72.
 
-**Honest deviations.** Forest and soil recover much faster here (about 14–15 years for forest
-and 16 years for soil at base rate; about 5 years at the maximum bonus) than the roughly
-66-year tropical-forest median reported by Poorter et al. (2016); this is a
-deliberate pacing choice for a game whose centuries pass in minutes. Disasters are independent
+**Honest deviations.** Forest and soil recover much faster here (13.5–15.25 years for forest
+and 14.5 years for soil at base rate; 4.25–4.5 years for forest and 4.5 years for soil at the
+maximum bonus) than the roughly 66-year tropical-forest median reported by Poorter et al.
+(2016); this is a deliberate pacing choice for a game whose centuries pass in minutes. Disasters are independent
 per-quarter hazards with a cooldown, not driven by a physical climate model. Pollution is a
 single 0–1 index.
 
@@ -178,19 +199,22 @@ history also shows that useful knowledge accumulates faster when many people can
 **Implemented.**
 
 - **Research.** A realm produces monthly research points equal to
-  `(0.4 + sum of settlement research service) × (1 + research_rate modifier) × (0.72 + 0.28 × stability)`.
-  Research completes a technology when accumulated points reach its cost from the data pack.
-  There are 37 technologies grouped in 4 eras.
+  `(0.4 + sum of settlement research service) × (1 + research_rate modifier) × (0.72 + 0.28 × stability)`,
+  where a settlement without a research service counts as 0.35 and stability is clamped to
+  0–1. Research completes a technology when accumulated points reach its cost from the data
+  pack. There are 37 technologies grouped in 4 eras.
 - **Diffusion.** Every quarter, a realm with contact with another realm gains
-  `0.25 × contact × clamp(0.35 + relation / 140, 0.15, 0.95)` research points toward each
-  technology the other knows and it does not. Contact adds 1.0 for a trade agreement, 0.8 for
+  `0.25 × contact × clamp(0.35 + relation / 140.0, 0.15, 0.95)` research points toward each
+  technology the other knows and it does not. Here `relation` is the average of the two
+  realms' relations clamped to -50.0–100.0. Contact adds 1.0 for a trade agreement, 0.8 for
   an alliance, 0.25 for non-aggression, 0.35 for a shared culture or language family, and 0.3
   for open borders; prerequisites must already be met. Knowledge never disappears once learned.
 - **World ages.** Average known-tech share sets the era through thresholds 0.10, 0.28, 0.50,
   0.72, and 0.90 across 7 named ages. The final age, the Age of Great Works, opens when every
-  living realm has mastered all 37 sciences (or, after a late civil war, one has mastered all
-  and every other living realm is within one science) and the living realms have completed at
-  least 2 Great Works per realm between them.
+  living realm has mastered all 37 sciences and the living realms have completed at least 2
+  Great Works per realm between them; or, with at least 2 living realms, when one has mastered
+  all sciences, every other living realm is within one science, and the same Great Works
+  threshold is met.
 
 **Honest deviations.** Technologies are a fixed list of 37, not a generative design space.
 Once learned, knowledge is never lost, even if no living person remembers it; there is no
@@ -207,10 +231,11 @@ on the number of scholars rather than one aggregate service score.
 
 - **Content.** The data pack has 13 Great Works: 4 common works open to every realm, and 3
   traditions (commerce, industry, civic) of 3 works each — two branch works and one long
-  capstone. A realm commits to one tradition through its first branch work.
+  capstone. A realm commits to one tradition through its first branch work. Capstone works
+  are those with effort at least 6000.0.
 - **Progress.** Once a realm has mastered all sciences, its active Great Work gains monthly
-  progress of `0.6 + research_points × 0.10 + admin_term × 0.7`, where
-  `admin_term = (1 + sum of settlement admin_efficiency) / max(1, settlement count)`; on
+  progress of `0.6 + research_points × 0.1 + admin_term × 0.7`, where
+  `admin_term = (1.0 + sum of settlement admin_efficiency) / max(1, settlement count)`; on
   capstone works the research term is capped at 5.0 so the last works of a tradition remain
   long projects. Completion costs gold and goods up front, adds prestige, applies the work's
   effects as realm modifiers, and raises a monument in the capital that stays with the place
@@ -224,15 +249,21 @@ realm's commitments (Tilly, 1990).
 
 **Implemented.**
 
-- **War.** A realm needs military strength of at least 3.0 to declare war, and then cannot
-  declare again for 144 ticks (12 years). Each month a war's exhaustion rises by 0.013 for
-  each side, plus 0.006 for the side losing on war score. A war ends in negotiated peace when
-  both sides reach 0.95 exhaustion or after 12 years, and ends at once when the absolute war
-  score reaches 92. Real armies also fight, siege, and capture districts on the map.
+- **War.** A realm needs military strength of at least 3.0 to declare war. Declaring war sets
+  the attacker's AI `war_cooldown` to 144 ticks (12 years); only the AI war-seeking check
+  enforces `war_cooldown`, so the basic declaration check does not block a player or scripted
+  war during that window. The AI also seeks war only when exhaustion is at most 0.38,
+  stability at least 0.36, and treasury at least 22.0. Each month a war's exhaustion rises by
+  `0.013` for each side, plus `0.006` for a side trailing on war score by more than `10.0`
+  (`war_perspective < −10.0`), clamped to 1.2. A war ends in negotiated peace when both sides
+  reach 0.95 exhaustion or after 12 years; otherwise it ends at once when the absolute war
+  score reaches 92.0. Peace sets a truce of `clamp(12 + prior_wars × 4, 12, 32)` years and a
+  180-tick AI `war_cooldown` on both sides, where `prior_wars` counts wars between the pair
+  in the previous 60 years. Real armies also fight, siege, and capture districts on the map.
 - **State costs.** Government upkeep per month is
-  `0.7 × settlements + 0.006 × population + 0.35 × settlements + 0.8 × max(0, tax income − 30)`, plus
-  `0.045 × military` for the army. An empty treasury cuts military strength by 6% a month and
-  lowers stability.
+  `0.7 × settlements + 0.006 × population + 0.35 × settlements + 0.8 × max(0, tax income − 30.0)`, plus
+  `0.045 × military` for the army. An empty treasury cuts military strength by 6% a month
+  (`× 0.94`) and lowers stability by `clamp(shortfall × 0.004, 0, 0.03)`.
 
 **Honest deviations.** Exhaustion is a simple monthly clock with a losing-side penalty; it
 does not read casualties or public opinion directly. Occupation, sieges, and battles are
@@ -265,8 +296,10 @@ weigh the cost of continuing; veterans and war memory shaping later politics.
 
 ## 8. Checked against the code
 
-The test `realism doc and version claims` reads this table and compares every row with the
-live data packs and constants.
+The test `realism doc and version claims` reads this table, compares every row with the
+live data packs and constants, calls the implementing helper functions on the stored
+"Formula samples" below, and checks that the prose formulas above are built from the same
+constants.
 
 <!-- realism-check:start -->
 | key | value |
@@ -319,6 +352,80 @@ live data packs and constants.
 | `soak_continue_years` | 20 |
 <!-- realism-check:end -->
 
+**Formula samples.** Each line stores a helper function name (`fn`), its arguments (`args`),
+and the result (`expected`) that the implementing helper must return. The test dispatches
+every line to the live code; changing a formula or a stored result fails the check.
+
+<!-- realism-formula-samples:start -->
+```json
+[
+{"fn":"crowd_pressure","args":[120.0,100.0],"expected":0.5},
+{"fn":"population_limit_factor","args":[1100.0,1000],"expected":0.6},
+{"fn":"fertility","args":[0.8,0.7,0.6,0.55,0.5,0.4,0.5,false,false,0.0,1.0],"expected":0.404662},
+{"fn":"fertility_stress","args":[0.8,0.7,0.6,0.55,0.5,0.4,0.5,true,true,0.4,0.8],"expected":0.176},
+{"fn":"births","args":[1000.0,0.8],"expected":4.4},
+{"fn":"mortality","args":[0.8,0.8,0.6,0.3,false,false,0.0],"expected":1.96},
+{"fn":"mortality_stress","args":[0.4,0.6,0.3,0.5,true,true,0.6],"expected":4.8},
+{"fn":"life_expectancy","args":[0.7,0.8,0.5,0.2,2],"expected":63.2},
+{"fn":"founding_cohorts","args":[1000.0],"expected":{"children":290.0,"adults":610.0,"elders":100.0}},
+{"fn":"migration_push","args":[0.35,0.6],"expected":0.001845},
+{"fn":"migration_attractiveness","args":[0.5,0.8,0.6,0.5,1.2,true,true,0.4],"expected":0.41},
+{"fn":"spoilage_food","args":[true,false,0.4,0.5],"expected":0.0363},
+{"fn":"spoilage_durable","args":[false,true,0.5,0.0],"expected":0.0018},
+{"fn":"spoilage_other","args":[false,false,0.2,0.0],"expected":0.0044},
+{"fn":"price_target","args":[10.0,10.0,20.0,50.0],"expected":14.567653},
+{"fn":"price_target_no_supply","args":[10.0,0.0,5.0,0.0],"expected":36.0},
+{"fn":"price_target_no_demand","args":[10.0,5.0,0.0,0.0],"expected":7.2},
+{"fn":"price_update","args":[10.0,14.0,10.0],"expected":10.7904},
+{"fn":"effective_tax_rate","args":[0.18,0.2,1.0],"expected":0.216},
+{"fn":"effective_tax_rate_cap","args":[0.4,1.0,1.2],"expected":0.55},
+{"fn":"government_costs","args":[4,10000.0,100.0,200.0],"expected":{"admin":120.2,"army":9.0,"total":129.2}},
+{"fn":"climate_cycle","args":[50.0],"expected":{"temperature":-0.270607,"rain":0.923445}},
+{"fn":"season_weather","args":[1,0.5,0.1,1.0,20.0,1200.0],"expected":{"temperature":27.1,"rainfall":92.0}},
+{"fn":"season_weather_hot","args":[1,0.5,0.1,1.02,28.0,1200.0],"expected":{"temperature":35.1,"rainfall":67.5648}},
+{"fn":"forest_step","args":[0.2,0.8,0.5],"expected":0.2462},
+{"fn":"forest_step_max","args":[0.2,0.8,1.0],"expected":0.2717},
+{"fn":"soil_step","args":[0.4,0.5,false],"expected":0.4423},
+{"fn":"soil_step_flood","args":[1.06,0.0,true],"expected":1.09482},
+{"fn":"pollution_decay","args":[1000.0],"expected":0.05},
+{"fn":"pollution_decay_rain","args":[1200.0],"expected":0.075},
+{"fn":"disaster_deaths","args":["storm",1000.0,0.5],"expected":1.25},
+{"fn":"disaster_deaths","args":["wildfire",1000.0,0.5],"expected":3.0},
+{"fn":"disaster_deaths","args":["earthquake",1000.0,0.5],"expected":6.0},
+{"fn":"epidemic_chance","args":[1000.0,0.5,0.5,0.2,1.5,0.2,1.0],"expected":0.007065},
+{"fn":"research_points","args":[1.0,0.8,0.25],"expected":1.18},
+{"fn":"diffusion_contact","args":[true,true,true,true,true],"expected":2.7},
+{"fn":"diffusion_relation","args":[30.0,-10.0],"expected":10.0},
+{"fn":"diffusion_relation_clamp","args":[-80.0,-60.0],"expected":-50.0},
+{"fn":"diffusion_factor","args":[2.0,30.0],"expected":1.128571},
+{"fn":"diffusion_gain","args":[1.0,0.0],"expected":0.0875},
+{"fn":"age_index","args":[0.55],"expected":3},
+{"fn":"age_index_high","args":[0.95],"expected":5},
+{"fn":"final_age_unlocked","args":[3,false,true,true,6],"expected":true},
+{"fn":"final_age_locked","args":[3,true,true,true,5],"expected":false},
+{"fn":"work_progress","args":[12.0,1.1,false],"expected":2.57},
+{"fn":"work_progress_capstone","args":[80.0,1.1,true],"expected":6.37},
+{"fn":"next_exhaustion_trailing","args":[0.5,-20.0],"expected":0.519},
+{"fn":"next_exhaustion_leading","args":[0.5,20.0],"expected":0.513},
+{"fn":"next_exhaustion_edge","args":[0.5,-10.0],"expected":0.513},
+{"fn":"next_exhaustion_cap","args":[1.19,-50.0],"expected":1.2},
+{"fn":"war_peace_reason","args":[0.95,0.95,1,0.0],"expected":"exhausted"},
+{"fn":"war_peace_reason_long","args":[0.2,0.3,12,0.0],"expected":"exhausted"},
+{"fn":"war_peace_reason_broken","args":[0.2,0.3,5,-92.0],"expected":"broken"},
+{"fn":"war_peace_reason_none","args":[0.2,0.3,5,20.0],"expected":""},
+{"fn":"truce_length","args":[0],"expected":12},
+{"fn":"truce_length_prior","args":[2],"expected":20},
+{"fn":"truce_length_cap","args":[10],"expected":32},
+{"fn":"cohort_spans","args":[],"expected":{"child_years":168.0,"adult_years":480.0}},
+{"fn":"household_need","args":["food"],"expected":0.055},
+{"fn":"household_need","args":["clothing"],"expected":0.0035},
+{"fn":"household_need","args":["pottery"],"expected":0.0016},
+{"fn":"household_need","args":["furniture"],"expected":0.00045},
+{"fn":"food_basket","args":[],"expected":{"grain":0.4,"vegetables":0.2,"fruit":0.08,"livestock":0.17,"bread":0.15}}
+]
+```
+<!-- realism-formula-samples:end -->
+
 ## 9. Validation targets: the 400-year soak
 
 Three profiles run in parallel for 400 simulated years each and must pass every check in
@@ -333,8 +440,8 @@ prestige spread, and the final age alive; wars that are declared and concluded, 
 fighting more than 14 wars, no war lasting more than 40 continuous years and no peace lasting
 more than 200, with at least one war and treaty in the last century; average food coverage of
 at least 0.88 with no settlement below 0.6 for more than 3 years; and causal links in the
-chronicle. At year 240 each world saves, loads, and continues for 20 more years with an exact
-match.
+chronicle. At year 240 the small_harsh world saves, loads, and continues for 20 more years
+with an exact match; profile 0 also runs a chronicle-compaction reference check.
 
 | Profile | Seed | Size | Land fraction | Volatility | Measured end population | Cities | Techs at year 100 | Wars declared / concluded | Works | Treaties | Events |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |

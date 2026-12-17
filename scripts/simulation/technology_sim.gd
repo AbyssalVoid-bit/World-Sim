@@ -8,6 +8,19 @@ const AGE_NAMES: Array[String] = [
 	"Age of Great Works"
 ]
 const AGE_THRESHOLDS: Array[float] = [0.10, 0.28, 0.50, 0.72, 0.90]
+# Numbers quoted in docs/REALISM.md. Refactored code reads these keys.
+const RESEARCH: Dictionary = {
+	"base": 0.4, "service_default": 0.35, "stability_base": 0.72, "stability_span": 0.28,
+}
+const DIFFUSION: Dictionary = {
+	"trade": 1.0, "alliance": 0.8, "non_aggression": 0.25, "culture": 0.35, "open_borders": 0.3,
+	"relation_mid": 0.5, "relation_floor": -50.0, "relation_cap": 100.0,
+	"factor_base": 0.35, "factor_divisor": 140.0, "factor_min": 0.15, "factor_max": 0.95,
+	"gain": 0.25, "every_ticks": 3,
+}
+const WORLD_AGE: Dictionary = {
+	"final_works_per_realm": 2, "near_mastery_min_alive": 2, "within_one_tech": 1,
+}
 const EFFECT_LABELS: Dictionary = {
 	"farm_output": "farm output", "orchard_output": "orchard output",
 	"livestock_output": "livestock output", "soil_recovery": "soil recovery",
@@ -27,6 +40,56 @@ const EFFECT_LABELS: Dictionary = {
 	"scholar_satisfaction": "scholar contentment", "merchant_satisfaction": "merchant contentment",
 	"landowner_satisfaction": "landowner contentment"
 }
+
+
+static func research_points_for(raw: float, stability: float, research_rate_mod: float) -> float:
+	var r: Dictionary = RESEARCH
+	var stability_factor: float = float(r["stability_base"]) + float(r["stability_span"]) * clampf(stability, 0.0, 1.0)
+	return raw * (1.0 + research_rate_mod) * stability_factor
+
+
+static func diffusion_contact_for(trade: bool, alliance: bool, non_aggression: bool, shared_culture: bool, open_borders: bool) -> float:
+	var d: Dictionary = DIFFUSION
+	var contact: float = 0.0
+	if trade:
+		contact += float(d["trade"])
+	if alliance:
+		contact += float(d["alliance"])
+	if non_aggression:
+		contact += float(d["non_aggression"])
+	if shared_culture:
+		contact += float(d["culture"])
+	if open_borders:
+		contact += float(d["open_borders"])
+	return contact
+
+
+static func diffusion_relation_for(relation_a: float, relation_b: float) -> float:
+	var d: Dictionary = DIFFUSION
+	return clampf((relation_a + relation_b) * float(d["relation_mid"]), float(d["relation_floor"]), float(d["relation_cap"]))
+
+
+static func diffusion_factor_for(contact: float, relation: float) -> float:
+	var d: Dictionary = DIFFUSION
+	return contact * clampf(float(d["factor_base"]) + relation / float(d["factor_divisor"]), float(d["factor_min"]), float(d["factor_max"]))
+
+
+static func diffusion_gain_for(contact: float, relation: float) -> float:
+	return float(DIFFUSION["gain"]) * diffusion_factor_for(contact, relation)
+
+
+static func age_index_for(progress: float) -> int:
+	var new_idx: int = 0
+	for i: int in range(AGE_THRESHOLDS.size()):
+		if progress >= AGE_THRESHOLDS[i]:
+			new_idx = i + 1
+	return clampi(new_idx, 0, AGE_NAMES.size() - 1)
+
+
+static func final_age_unlocked_for(alive_count: int, all_mastered: bool, any_mastered: bool, all_within_one: bool, total_works: int) -> bool:
+	var w: Dictionary = WORLD_AGE
+	var near_mastery: bool = alive_count >= int(w["near_mastery_min_alive"]) and any_mastered and all_within_one
+	return (all_mastered or near_mastery) and total_works >= alive_count * int(w["final_works_per_realm"])
 
 
 static func known_count(civ: CivilizationState) -> int:
@@ -91,15 +154,14 @@ static func available_techs(civ: CivilizationState) -> Array[String]:
 
 
 static func research_points(world: WorldState, civ: CivilizationState) -> float:
-	var raw: float = 0.4
+	var raw: float = float(RESEARCH["base"])
 	for sid: int in civ.settlement_ids:
 		var s: SettlementState = world.settlement(sid)
 		if s == null or s.civ_id != civ.id or s.population < 1.0:
 			continue
-		raw += float(s.services.get("research", 0.35))
+		raw += float(s.services.get("research", float(RESEARCH["service_default"])))
 	# Stability and war affect how well scholars can work.
-	var stability_factor: float = 0.72 + 0.28 * clampf(civ.stability, 0.0, 1.0)
-	return raw * (1.0 + civ.modifier("research_rate")) * stability_factor
+	return research_points_for(raw, civ.stability, civ.modifier("research_rate"))
 
 
 static func share_kin_knowledge(world: WorldState, learner: CivilizationState, teacher: CivilizationState) -> int:
@@ -146,7 +208,7 @@ static func simulate_month(world: WorldState) -> void:
 			civ.research[focus] = float(civ.research.get(focus, 0.0)) + rp
 			_check_completion(world, civ, focus, "")
 		# Knowledge diffuses through treaties and cultural contact (quarterly).
-		if world.tick_count % 3 == 0:
+		if world.tick_count % int(DIFFUSION["every_ticks"]) == 0:
 			_diffuse_knowledge(world, civ)
 
 
@@ -214,21 +276,16 @@ static func _diffuse_knowledge(world: WorldState, learner: CivilizationState) ->
 			continue
 		if world.at_war(learner.id, other.id):
 			continue
-		var contact: float = 0.0
-		if learner.treaty_with(other.id, "trade") and other.treaty_with(learner.id, "trade"):
-			contact += 1.0
-		if learner.treaty_with(other.id, "alliance") or other.treaty_with(learner.id, "alliance"):
-			contact += 0.8
-		if learner.treaty_with(other.id, "non_aggression") and other.treaty_with(learner.id, "non_aggression"):
-			contact += 0.25
-		if learner.culture_id == other.culture_id or learner.language_family == other.language_family:
-			contact += 0.35
-		if learner.has_law("open_borders") or other.has_law("open_borders"):
-			contact += 0.3
+		var trade: bool = learner.treaty_with(other.id, "trade") and other.treaty_with(learner.id, "trade")
+		var alliance: bool = learner.treaty_with(other.id, "alliance") or other.treaty_with(learner.id, "alliance")
+		var non_aggression: bool = learner.treaty_with(other.id, "non_aggression") and other.treaty_with(learner.id, "non_aggression")
+		var shared_culture: bool = learner.culture_id == other.culture_id or learner.language_family == other.language_family
+		var open_borders: bool = learner.has_law("open_borders") or other.has_law("open_borders")
+		var contact: float = diffusion_contact_for(trade, alliance, non_aggression, shared_culture, open_borders)
 		if contact <= 0.0:
 			continue
-		var relation: float = clampf((learner.relation_with(other.id) + other.relation_with(learner.id)) * 0.5, -50.0, 100.0)
-		var factor: float = contact * clampf(0.35 + relation / 140.0, 0.15, 0.95)
+		var relation: float = diffusion_relation_for(learner.relation_with(other.id), other.relation_with(learner.id))
+		var factor: float = diffusion_factor_for(contact, relation)
 		for tid: String in other.techs:
 			if not bool(other.techs[tid]) or learner.has_tech(tid):
 				continue
@@ -241,7 +298,7 @@ static func _diffuse_knowledge(world: WorldState, learner: CivilizationState) ->
 					break
 			if not ok:
 				continue
-			learner.research[tid] = float(learner.research.get(tid, 0.0)) + 0.25 * factor
+			learner.research[tid] = float(learner.research.get(tid, 0.0)) + float(DIFFUSION["gain"]) * factor
 			_check_completion(world, learner, tid, other.name)
 
 
@@ -353,23 +410,18 @@ static func update_world_era(world: WorldState, log_event: bool = true) -> void:
 			any_mastered = true
 		else:
 			all_mastered = false
-			if kc < total_techs - 1:
+			if kc < total_techs - int(WORLD_AGE["within_one_tech"]):
 				all_within_one = false
 	var progress: float = known / float(alive.size() * total_techs)
-	var new_idx: int = 0
-	for i: int in range(AGE_THRESHOLDS.size()):
-		if progress >= AGE_THRESHOLDS[i]:
-			new_idx = i + 1
+	var new_idx: int = age_index_for(progress)
 	# The final age opens when every living realm has mastered all sciences and
 	# the living realms have completed at least two Great Works per realm between
 	# them. After late civil wars a small successor state can trail by a single
 	# science while the rest of the learned world has mastered everything; if at
 	# least two realms exist, one is fully learned, every other realm is within
 	# one science, and the Great Works threshold is met, the age still opens.
-	var near_mastery: bool = alive.size() >= 2 and any_mastered and all_within_one
-	if (all_mastered or near_mastery) and total_works >= alive.size() * 2:
+	if final_age_unlocked_for(alive.size(), all_mastered, any_mastered, all_within_one, total_works):
 		new_idx = AGE_NAMES.size() - 1
-	new_idx = clampi(new_idx, 0, AGE_NAMES.size() - 1)
 	if new_idx != world.era_index:
 		var old_name: String = world.era_name
 		world.era_index = new_idx

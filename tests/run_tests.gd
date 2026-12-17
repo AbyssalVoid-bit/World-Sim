@@ -2795,6 +2795,164 @@ func _test_military_and_revolts() -> void:
 	SaveManager.delete_slot("1")
 
 
+func _rf_num(v: float) -> String:
+	var s: String = "%.6f" % v
+	s = s.rstrip("0")
+	if s.ends_with("."):
+		s += "0"
+	return s
+
+
+func _rp_num(v: float) -> String:
+	var s: String = _rf_num(v)
+	if s.ends_with(".0"):
+		s = s.substr(0, s.length() - 2)
+	return s
+
+
+func _rp_pct(v: float) -> String:
+	return _rp_num(v * 100.0)
+
+
+func _realism_compact(s: String) -> String:
+	return s.replace("\n", "").replace("\r", "").replace("\t", "").replace(" ", "")
+
+
+func _comma_int(n: int) -> String:
+	var s: String = str(n)
+	var out: String = ""
+	while s.length() > 3:
+		out = "," + s.right(3) + out
+		s = s.left(s.length() - 3)
+	return s + out
+
+
+func _realism_compare(actual: Variant, expected: Variant) -> bool:
+	if expected is Dictionary:
+		if not (actual is Dictionary):
+			return false
+		var ad: Dictionary = actual
+		var ed: Dictionary = expected
+		if ad.size() != ed.size():
+			return false
+		for k: Variant in ed:
+			if not ad.has(k) or not _realism_compare(ad[k], ed[k]):
+				return false
+		return true
+	if expected is bool:
+		return actual is bool and bool(actual) == bool(expected)
+	if expected is String:
+		return actual is String and str(actual) == str(expected)
+	if (expected is float) or (expected is int):
+		if not ((actual is float) or (actual is int)):
+			return false
+		return absf(float(actual) - float(expected)) <= maxf(0.00001, absf(float(expected)) * 0.000001)
+	return actual == expected
+
+
+func _realism_formula_result(fn_name: String, a: Array) -> Variant:
+	match fn_name:
+		"crowd_pressure":
+			return PopulationSim.crowd_pressure_for(float(a[0]), float(a[1]))
+		"population_limit_factor":
+			return PopulationSim.population_limit_factor_for(float(a[0]), int(a[1]))
+		"fertility", "fertility_stress":
+			return PopulationSim.fertility_for(float(a[0]), float(a[1]), float(a[2]), float(a[3]), float(a[4]), float(a[5]), float(a[6]), bool(a[7]), bool(a[8]), float(a[9]), float(a[10]))
+		"births":
+			return PopulationSim.births_for(float(a[0]), float(a[1]))
+		"mortality", "mortality_stress":
+			return PopulationSim.mortality_for(float(a[0]), float(a[1]), float(a[2]), float(a[3]), bool(a[4]), bool(a[5]), float(a[6]))
+		"life_expectancy":
+			return PopulationSim.life_expectancy_for(float(a[0]), float(a[1]), float(a[2]), float(a[3]), int(a[4]))
+		"founding_cohorts":
+			return PopulationSim.founding_cohorts(float(a[0]))
+		"cohort_spans":
+			return {"child_years": float(PopulationSim.DEMOGRAPHY["child_years"]), "adult_years": float(PopulationSim.DEMOGRAPHY["adult_years"])}
+		"household_need":
+			var need_good: String = str(a[0])
+			if need_good == "food":
+				return EconomySim.FOOD_NEED_PER_PERSON
+			if need_good == "clothing":
+				return EconomySim.CLOTHING_NEED_PER_PERSON
+			if need_good == "pottery":
+				return EconomySim.POTTERY_NEED_PER_PERSON
+			if need_good == "furniture":
+				return EconomySim.FURNITURE_NEED_PER_PERSON
+			return 0.0
+		"food_basket":
+			return EconomySim.FOOD_BASKET.duplicate()
+		"migration_push":
+			return PopulationSim.migration_push_for(float(a[0]), float(a[1]))
+		"migration_attractiveness":
+			return PopulationSim.migration_attractiveness_for(float(a[0]), float(a[1]), float(a[2]), float(a[3]), float(a[4]), bool(a[5]), bool(a[6]), float(a[7]))
+		"spoilage_food", "spoilage_durable", "spoilage_other":
+			return EconomySim.spoilage_rate_for(bool(a[0]), bool(a[1]), float(a[2]), float(a[3]))
+		"price_target", "price_target_no_supply", "price_target_no_demand":
+			return EconomySim.price_target_for(float(a[0]), float(a[1]), float(a[2]), float(a[3]))
+		"price_update":
+			return EconomySim.price_after_update_for(float(a[0]), float(a[1]), float(a[2]))
+		"effective_tax_rate", "effective_tax_rate_cap":
+			return EconomySim.effective_tax_rate_for(float(a[0]), float(a[1]), float(a[2]))
+		"government_costs":
+			return EconomySim.government_costs_for(int(a[0]), float(a[1]), float(a[2]), float(a[3]))
+		"climate_cycle":
+			return EnvironmentSim.climate_cycle_for(float(a[0]))
+		"season_weather", "season_weather_hot":
+			return EnvironmentSim.season_weather_for(int(a[0]), float(a[1]), float(a[2]), float(a[3]), float(a[4]), float(a[5]))
+		"forest_step", "forest_step_max":
+			return EnvironmentSim.forest_step_for(float(a[0]), float(a[1]), float(a[2]))
+		"soil_step", "soil_step_flood":
+			return EnvironmentSim.soil_step_for(float(a[0]), float(a[1]), bool(a[2]))
+		"pollution_decay", "pollution_decay_rain":
+			return EnvironmentSim.pollution_decay_for(float(a[0]))
+		"disaster_deaths":
+			return EnvironmentSim.disaster_deaths_for(str(a[0]), float(a[1]), float(a[2]))
+		"epidemic_chance":
+			return EnvironmentSim.epidemic_chance_for(float(a[0]), float(a[1]), float(a[2]), float(a[3]), float(a[4]), float(a[5]), float(a[6]))
+		"research_points":
+			return TechnologySim.research_points_for(float(a[0]), float(a[1]), float(a[2]))
+		"diffusion_contact":
+			return TechnologySim.diffusion_contact_for(bool(a[0]), bool(a[1]), bool(a[2]), bool(a[3]), bool(a[4]))
+		"diffusion_relation", "diffusion_relation_clamp":
+			return TechnologySim.diffusion_relation_for(float(a[0]), float(a[1]))
+		"diffusion_factor":
+			return TechnologySim.diffusion_factor_for(float(a[0]), float(a[1]))
+		"diffusion_gain":
+			return TechnologySim.diffusion_gain_for(float(a[0]), float(a[1]))
+		"age_index", "age_index_high":
+			return TechnologySim.age_index_for(float(a[0]))
+		"final_age_unlocked", "final_age_locked":
+			return TechnologySim.final_age_unlocked_for(int(a[0]), bool(a[1]), bool(a[2]), bool(a[3]), int(a[4]))
+		"work_progress", "work_progress_capstone":
+			return ProgressSim.work_progress_for(float(a[0]), float(a[1]), bool(a[2]))
+		"next_exhaustion_trailing", "next_exhaustion_leading", "next_exhaustion_edge", "next_exhaustion_cap":
+			return ConflictSim.next_exhaustion_for(float(a[0]), float(a[1]))
+		"war_peace_reason", "war_peace_reason_long", "war_peace_reason_broken", "war_peace_reason_none":
+			return ConflictSim.war_peace_reason_for(float(a[0]), float(a[1]), int(a[2]), float(a[3]))
+		"truce_length", "truce_length_prior", "truce_length_cap":
+			return ConflictSim.truce_length(int(a[0]))
+	return null
+
+
+func _realism_forest_years(climax: float, recovery_mod: float) -> float:
+	var forest: float = 0.0
+	var target: float = climax * 0.9
+	var quarters: int = 0
+	while forest < target and quarters < 4000:
+		forest = EnvironmentSim.forest_step_for(forest, climax, recovery_mod)
+		quarters += 1
+	return float(quarters) / 4.0
+
+
+func _realism_soil_years(recovery_mod: float) -> float:
+	var soil: float = 0.0
+	var quarters: int = 0
+	while soil < 0.9 and quarters < 4000:
+		soil = EnvironmentSim.soil_step_for(soil, recovery_mod, false)
+		quarters += 1
+	return float(quarters) / 4.0
+
+
 func _test_realism_docs() -> void:
 	# docs/REALISM.md carries a machine-checked table; every row must match the
 	# live data packs and constants, and version claims must agree everywhere.
@@ -2950,6 +3108,316 @@ func _test_realism_docs() -> void:
 			break
 	_ok(unreleased_pos >= 0 and release_ver == version and changelog.find("## [%s]" % version) > unreleased_pos, "CHANGELOG lists unreleased work above the released version (%s)" % version)
 	_ok(not readme.contains("0.12.0"), "README does not label the unreleased 0.12 work as a released version")
+	# Stored formula samples call the live helper functions.
+	var fs_start: String = "<!-- realism-formula-samples:start -->"
+	var fs_end: String = "<!-- realism-formula-samples:end -->"
+	var fs_s: int = doc.find(fs_start)
+	var fs_e: int = doc.find(fs_end, fs_s + 1)
+	_ok(fs_s >= 0 and fs_e > fs_s, "REALISM.md has a machine-checked formula sample block")
+	var samples_parsed: Array = []
+	if fs_s >= 0 and fs_e > fs_s:
+		var raw_block: String = doc.substr(fs_s + fs_start.length(), fs_e - fs_s - fs_start.length()).strip_edges()
+		if raw_block.begins_with("```json"):
+			raw_block = raw_block.substr(7)
+		if raw_block.ends_with("```"):
+			raw_block = raw_block.substr(0, raw_block.length() - 3)
+		var parsed_v: Variant = JSON.parse_string(raw_block.strip_edges())
+		if parsed_v is Array:
+			samples_parsed = parsed_v
+	_ok(samples_parsed.size() >= 50, "REALISM formula samples parse (%d items)" % samples_parsed.size())
+	var required_fns: Array[String] = [
+		"crowd_pressure", "population_limit_factor", "fertility", "fertility_stress", "births", "mortality",
+		"mortality_stress", "life_expectancy", "founding_cohorts", "cohort_spans", "household_need", "food_basket",
+		"migration_push", "migration_attractiveness",
+		"spoilage_food", "spoilage_durable", "spoilage_other", "price_target", "price_target_no_supply",
+		"price_target_no_demand", "price_update", "effective_tax_rate", "effective_tax_rate_cap", "government_costs",
+		"climate_cycle", "season_weather", "season_weather_hot", "forest_step", "forest_step_max", "soil_step",
+		"soil_step_flood", "pollution_decay", "pollution_decay_rain", "disaster_deaths", "epidemic_chance",
+		"research_points", "diffusion_contact", "diffusion_relation", "diffusion_relation_clamp", "diffusion_factor",
+		"diffusion_gain", "age_index", "age_index_high", "final_age_unlocked", "final_age_locked", "work_progress",
+		"work_progress_capstone", "next_exhaustion_trailing", "next_exhaustion_leading", "next_exhaustion_edge",
+		"next_exhaustion_cap", "war_peace_reason", "war_peace_reason_long", "war_peace_reason_broken",
+		"war_peace_reason_none", "truce_length", "truce_length_prior", "truce_length_cap",
+	]
+	var seen_fns: Dictionary = {}
+	for item_v: Variant in samples_parsed:
+		if not (item_v is Dictionary):
+			_ok(false, "REALISM formula sample entry is an object")
+			continue
+		var item: Dictionary = item_v
+		var fn_name: String = str(item.get("fn", ""))
+		var sargs: Array = item.get("args", [])
+		seen_fns[fn_name] = true
+		var sample_actual: Variant = _realism_formula_result(fn_name, sargs)
+		var expected: Variant = item.get("expected")
+		var matches: bool = sample_actual != null and _realism_compare(sample_actual, expected)
+		_ok(matches, "REALISM formula sample %s matches live helper (expected %s, got %s)" % [fn_name, str(expected), str(sample_actual)])
+	var missing_fns: Array[String] = []
+	for req: String in required_fns:
+		if not seen_fns.has(req):
+			missing_fns.append(req)
+	_ok(missing_fns.is_empty(), "REALISM formula samples cover every guarded formula: %s" % ", ".join(missing_fns))
+	var readme_claims: Array[String] = [
+		"%d-row number table" % actual.size(),
+		"%d stored formula samples" % samples_parsed.size(),
+		"94-check realism-doc group",
+		"# 952 data",
+		"**952 passed, 0 failed**",
+		"914 fast checks plus 38",
+		"**233 checks**",
+	]
+	var readme_missing: Array[String] = []
+	for rc: String in readme_claims:
+		if not readme.contains(rc):
+			readme_missing.append(rc)
+	_ok(readme_missing.is_empty(), "README realism and test counts match the final suite (%d missing: %s)" % [readme_missing.size(), ", ".join(readme_missing)])
+	# Prose formulas are generated from the same constants that the code reads.
+	var D: Dictionary = PopulationSim.DEMOGRAPHY
+	var M: Dictionary = PopulationSim.MIGRATION
+	var SP: Dictionary = EconomySim.SPOILAGE
+	var PR: Dictionary = EconomySim.PRICES
+	var TX: Dictionary = EconomySim.TAXES
+	var SC: Dictionary = EconomySim.STATE_COSTS
+	var LU: Dictionary = EconomySim.LAND_USE
+	var CL: Dictionary = EnvironmentSim.CLIMATE
+	var RG: Dictionary = EnvironmentSim.REGROWTH
+	var DS: Dictionary = EnvironmentSim.DISASTERS
+	var EP: Dictionary = EnvironmentSim.EPIDEMIC
+	var RS: Dictionary = TechnologySim.RESEARCH
+	var DF: Dictionary = TechnologySim.DIFFUSION
+	var WA: Dictionary = TechnologySim.WORLD_AGE
+	var WP: Dictionary = ProgressSim.WORK_PROGRESS
+	var WR: Dictionary = ConflictSim.WAR_RULES
+	var prose: Array = []
+	var rf: Callable = Callable(self, "_rf_num")
+	var rp: Callable = Callable(self, "_rp_num")
+	var rpp: Callable = Callable(self, "_rp_pct")
+	prose.append({"name": "founding cohort shares", "text": "At founding they start at %s%%, %s%%, and %s%% of the population" % [rpp.call(float(D["cohort_children"])), rpp.call(float(D["cohort_adults"])), rpp.call(float(D["cohort_elders"]))]})
+	prose.append({"name": "cohort spans", "text": "children become adults at 1/%s of the child cohort (a %s-year childhood) and adults become elders at 1/%s of the adult cohort (a %s-year adult span)" % [rp.call(float(D["child_years"])), rp.call(float(D["child_years"]) / 12.0), rp.call(float(D["adult_years"])), rp.call(float(D["adult_years"]) / 12.0)]})
+	prose.append({"name": "births formula", "text": "`adults × %s × fertility`" % rf.call(float(D["births_per_adult"]))})
+	prose.append({"name": "fertility formula", "text": ("`%s + %s × food + %s × housing + %s × health + %s × (satisfaction − %s) + %s × prosperity + %s × community`" % [rf.call(float(D["fertility_base"])), rf.call(float(D["fertility_food"])), rf.call(float(D["fertility_housing"])), rf.call(float(D["fertility_health"])), rf.call(float(D["fertility_satisfaction"])), rf.call(float(D["fertility_satisfaction_mid"])), rf.call(float(D["fertility_prosperity"])), rf.call(float(D["fertility_community"]))])})
+	prose.append({"name": "fertility food clamp", "text": "`clamp((food − %s) / %s, %s, %s)`" % [rf.call(float(D["fertility_food_floor"])), rf.call(float(D["fertility_food_range"])), rf.call(float(D["fertility_food_min"])), rf.call(float(D["fertility_food_max"]))]})
+	prose.append({"name": "crowd pressure formula", "text": "`crowd_pressure = clamp((population / housing_cap − %s) / %s, 0, 1)`" % [rf.call(float(D["crowd_start"])), rf.call(float(D["crowd_span"]))]})
+	prose.append({"name": "fertility war penalty", "text": "War subtracts %s; an epidemic subtracts" % rf.call(float(D["war_fertility_penalty"]))})
+	prose.append({"name": "fertility epidemic penalty", "text": "`%s × severity`" % rf.call(float(D["epidemic_fertility_penalty"]))})
+	prose.append({"name": "fertility clamp", "text": "clamped to %s–%s" % [rf.call(float(D["fertility_min"])), rf.call(float(D["fertility_max"]))]})
+	prose.append({"name": "fertility growth floor", "text": "`max(%s, growth_factor)`" % rf.call(float(D["pop_limit_floor"]))})
+	prose.append({"name": "child death rate", "text": "`%s × children`" % rf.call(float(D["death_children"]))})
+	prose.append({"name": "adult death rate", "text": "`%s × adults`" % rf.call(float(D["death_adults"]))})
+	prose.append({"name": "elder death rate", "text": "`%s × elders`" % rf.call(float(D["death_elders"]))})
+	prose.append({"name": "hunger definition", "text": "`hunger = max(0, 1 − food)`"})
+	prose.append({"name": "water shortfall definition", "text": "`water_shortfall = max(0, %s − water)`" % rf.call(float(D["mortality_water_ref"]))})
+	prose.append({"name": "health shortfall definition", "text": "`health_shortfall = max(0, %s − health)`" % rf.call(float(D["mortality_health_ref"]))})
+	prose.append({"name": "mortality formula", "text": ("`%s + %s × hunger + %s × max(0, %s − food) + %s × water_shortfall + %s × health_shortfall + %s × crowd_pressure + %s × war`" % [rf.call(float(D["mortality_base"])), rf.call(float(D["mortality_hunger"])), rf.call(float(D["mortality_food_weight"])), rf.call(float(D["mortality_food_floor"])), rf.call(float(D["mortality_water_weight"])), rf.call(float(D["mortality_health_weight"])), rf.call(float(D["mortality_crowd_weight"])), rf.call(float(D["mortality_war"]))])})
+	prose.append({"name": "epidemic mortality", "text": "`%s + %s × severity`" % [rf.call(float(D["mortality_epidemic_base"])), rf.call(float(D["mortality_epidemic_severity"]))]})
+	prose.append({"name": "mortality clamp", "text": "clamped to %s–%s" % [rf.call(float(D["mortality_min"])), rf.call(float(D["mortality_max"]))]})
+	prose.append({"name": "life expectancy formula", "text": ("`%s + %s × health + %s × food + %s × education − %s × pollution`" % [rf.call(float(D["life_base"])), rf.call(float(D["life_health"])), rf.call(float(D["life_food"])), rf.call(float(D["life_education"])), rf.call(float(D["life_pollution"]))])})
+	prose.append({"name": "life expectancy techs", "text": "plus %s for each of sanitation, anatomy, and germ theory" % rf.call(float(D["life_tech_bonus"]))})
+	prose.append({"name": "life expectancy clamp", "text": "clamped to %s–%s" % [rf.call(float(D["life_min"])), rf.call(float(D["life_max"]))]})
+	prose.append({"name": "migration push formula", "text": "`clamp((%s − satisfaction) × %s + (%s − food) × %s, 0, %s)`" % [rf.call(float(M["satisfaction_floor"])), rf.call(float(M["push_satisfaction"])), rf.call(float(M["food_floor"])), rf.call(float(M["push_food"])), rf.call(float(M["push_max"]))]})
+	prose.append({"name": "migration attractiveness formula", "text": "`clamp(%s × satisfaction + %s × food + %s × employment + %s × prosperity − %s × max(0, occupancy − 1) + %s × coastal − %s × epidemic − %s × war_exhaustion, 0, 1)`" % [rf.call(float(M["weight_satisfaction"])), rf.call(float(M["weight_food"])), rf.call(float(M["weight_employment"])), rf.call(float(M["weight_prosperity"])), rf.call(float(M["crowd_penalty"])), rf.call(float(M["coastal_bonus"])), rf.call(float(M["epidemic_penalty"])), rf.call(float(M["war_penalty"]))]})
+	prose.append({"name": "migration push floor", "text": "pushes of %s or less are ignored" % rf.call(float(M["push_min"]))})
+	prose.append({"name": "migration destination gain", "text": "destination score at least %s above the source (%s for a foreign realm)" % [rf.call(float(M["same_gain"])), rf.call(float(M["foreign_gain"]))]})
+	prose.append({"name": "migration distance penalty", "text": "`score − %s × distance`" % rf.call(float(M["distance_penalty"]))})
+	prose.append({"name": "migration cap", "text": "capped at %s%% of the source population per step" % rpp.call(float(M["move_cap"]))})
+	prose.append({"name": "migration minimum", "text": "leaves at least %s people, and ignores moves under %s people" % [rp.call(float(M["min_remaining"])), rf.call(float(M["min_move"]))]})
+	prose.append({"name": "migration recovery", "text": "recover out-migration by %s of population per check" % rf.call(float(M["recovery"]))})
+	prose.append({"name": "migration foreign share", "text": "move only %s%% as many people" % rpp.call(float(M["foreign_share"]))})
+	prose.append({"name": "migration foreign distance", "text": "distance of at most %s districts" % rp.call(float(M["foreign_max_distance"]))})
+	prose.append({"name": "soft population limit", "text": "`clamp(1 − %s × (population − limit) / limit, %s, 1.0)`" % [rf.call(float(D["pop_limit_slope"])), rf.call(float(D["pop_limit_min"]))]})
+	# Economy formulas.
+	prose.append({"name": "household needs", "text": "Each person needs %s units of food nutrition per month (%s per year), %s clothing, %s pottery, and %s furniture" % [rf.call(EconomySim.FOOD_NEED_PER_PERSON), rf.call(EconomySim.FOOD_NEED_PER_PERSON * 12.0), rf.call(EconomySim.CLOTHING_NEED_PER_PERSON), rf.call(EconomySim.POTTERY_NEED_PER_PERSON), rf.call(EconomySim.FURNITURE_NEED_PER_PERSON)]})
+	var fb_order: Array[String] = ["grain", "vegetables", "fruit", "livestock", "bread"]
+	var fb_bits: Array[String] = []
+	var fb_sum: float = 0.0
+	for fgood: String in fb_order:
+		var fshare: float = float(EconomySim.FOOD_BASKET.get(fgood, 0.0))
+		fb_sum += fshare
+		fb_bits.append("%s %.2f" % [fgood, fshare])
+	prose.append({"name": "food basket shares", "text": "The food basket shares are %s, and %s (sum %.2f)." % [", ".join(fb_bits.slice(0, 4)), fb_bits[4], fb_sum]})
+	prose.append({"name": "spoilage preserve", "text": "`preserve = clamp(food_reserve × %s, 0, %s)`" % [rf.call(float(SP["preserve_scale"])), rf.call(float(SP["preserve_cap"]))]})
+	prose.append({"name": "spoilage overflow", "text": "`overflow = clamp((stored − storage_capacity) / max(storage_capacity, 1.0), 0, 1)`"})
+	prose.append({"name": "food spoilage formula", "text": "`clamp(%s × (1 − preserve) + overflow × %s, 0, %s)`" % [rf.call(float(SP["food_base"])), rf.call(float(SP["food_overflow"])), rf.call(float(SP["cap"]))]})
+	prose.append({"name": "durable spoilage formula", "text": "`clamp(%s + overflow × %s, 0, %s)`" % [rf.call(float(SP["durable_base"])), rf.call(float(SP["durable_overflow"])), rf.call(float(SP["cap"]))]})
+	prose.append({"name": "other spoilage formula", "text": "`clamp(%s + overflow × %s, 0, %s)`" % [rf.call(float(SP["other_base"])), rf.call(float(SP["other_overflow"])), rf.call(float(SP["cap"]))]})
+	prose.append({"name": "spoilage summary", "text": "food loses %s%% a month, reduced by up to %s%% by the `food_reserve` modifier (via preserve), plus up to %s%% overflow when stores exceed storage capacity; durable goods lose %s%% plus %s%% overflow; other goods %s%% plus %s%% overflow. Spoilage is capped at %s%% a month." % [rpp.call(float(SP["food_base"])), rpp.call(float(SP["preserve_cap"])), rpp.call(float(SP["food_overflow"])), rpp.call(float(SP["durable_base"])), rpp.call(float(SP["durable_overflow"])), rpp.call(float(SP["other_base"])), rpp.call(float(SP["other_overflow"])), rpp.call(float(SP["cap"]))]})
+	prose.append({"name": "price target formula", "text": "`base × clamp((demand / supply)^%s, %s, %s) × stock_factor`" % [rf.call(float(PR["elasticity"])), rf.call(float(PR["ratio_min"])), rf.call(float(PR["ratio_max"]))]})
+	prose.append({"name": "stock factor formula", "text": "`stock_factor = clamp(%s − %s × min(stock / max(demand, %s), %s), %s, %s)`" % [rf.call(float(PR["stock_base"])), rf.call(float(PR["stock_slope"])), rf.call(float(PR["demand_floor"])), rf.call(float(PR["stock_cap"])), rf.call(float(PR["stock_min"])), rf.call(float(PR["stock_max"]))]})
+	prose.append({"name": "price no supply", "text": "demand but no supply the target is %s× base; with supply but no demand it is %s× base" % [rf.call(float(PR["no_supply_mult"])), rf.call(float(PR["no_demand_mult"]))]})
+	prose.append({"name": "price update rates", "text": "price moves %s%% of the way to the target, then %s%% back toward base, and is clamped to %s–%s× base" % [rpp.call(float(PR["move_rate"])), rpp.call(float(PR["reversion"])), rf.call(float(PR["clamp_min"])), rf.call(float(PR["clamp_max"]))]})
+	var min_rid: String = ""
+	var max_rid: String = ""
+	var min_bp: float = 999999.0
+	var max_bp: float = -1.0
+	for rid2: String in GameData.resources:
+		var bp2: float = float(GameData.resources[rid2].get("base_price", 1.0))
+		if bp2 < min_bp:
+			min_bp = bp2
+			min_rid = rid2
+		if bp2 > max_bp:
+			max_bp = bp2
+			max_rid = rid2
+	prose.append({"name": "base price range", "text": "The %d base prices run from %s for %s to %s for %s in the data pack." % [GameData.resources.size(), rf.call(min_bp), min_rid, rf.call(max_bp), max_rid]})
+	prose.append({"name": "trade flow threshold", "text": "monthly flow reaches %s units" % rf.call(EconomySim.TRADE_FLOW_THRESHOLD)})
+	prose.append({"name": "tax default", "text": "default tax rate is %s%%" % rp.call(float(fresh_civ.tax_rate) * 100.0)})
+	prose.append({"name": "tax AI bounds", "text": "steps of at most %s points toward its target within %s–%s%%; the manual and God Mode setter accepts %s–%s%%" % [rp.call(float(TX["ai_step"]) * 100.0), rp.call(float(TX["ai_min"]) * 100.0), rp.call(float(TX["ai_max"]) * 100.0), rp.call(float(TX["setter_min"]) * 100.0), rp.call(float(TX["setter_max"]) * 100.0)]})
+	prose.append({"name": "effective tax formula", "text": "`clamp(tax_rate × (1 + tax_efficiency) × clamp(admin_efficiency, %s, %s), 0, %s)`" % [rf.call(float(TX["admin_min"])), rf.call(float(TX["admin_max"])), rf.call(float(TX["cap"]))]})
+	# Environment formulas.
+	var month_names: Array[String] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+	var qm: Array = CL["quarter_months"]
+	var qm_text: Array[String] = []
+	var qn_text: Array[String] = []
+	for mi: int in qm:
+		qm_text.append(str(mi))
+		qn_text.append(month_names[int(mi)])
+	prose.append({"name": "quarter months", "text": "months %s, and %s (%s)" % [", ".join([qm_text[0], qm_text[1], qm_text[2]]), qm_text[3], ", ".join(qn_text)]})
+	prose.append({"name": "seasonal temperature", "text": "`[%s, %s, %s, −%s] × (%s + %s × latitude)`" % [rf.call(float(CL["season_temp"][0])), rf.call(float(CL["season_temp"][1])), rf.call(float(CL["season_temp"][2])), rf.call(absf(float(CL["season_temp"][3]))), rf.call(float(CL["temp_amp_base"])), rf.call(float(CL["temp_amp_lat"]))]})
+	prose.append({"name": "seasonal rain", "text": "`[%s, %s, %s, %s]`" % [rf.call(float(CL["season_rain"][0])), rf.call(float(CL["season_rain"][1])), rf.call(float(CL["season_rain"][2])), rf.call(float(CL["season_rain"][3]))]})
+	prose.append({"name": "hot summer rain cut", "text": "rain is multiplied by `%s` when the district's baseline temperature is above %s" % [rf.call(float(CL["hot_summer_rain_cut"])), rf.call(float(CL["hot_summer_threshold"]))]})
+	prose.append({"name": "temperature cycle", "text": "`%s × sin(TAU × year / %s + %s)`" % [rf.call(float(CL["temp_cycle_amp"])), rf.call(float(CL["temp_cycle_period"])), rf.call(float(CL["temp_cycle_phase"]))]})
+	prose.append({"name": "rain cycle", "text": "`1.0 + %s × sin(TAU × year / %s + %s)`" % [rf.call(float(CL["rain_cycle_amp"])), rf.call(float(CL["rain_cycle_period"])), rf.call(float(CL["rain_cycle_phase"]))]})
+	prose.append({"name": "forest growth formula", "text": "`%s + %s × forest_recovery` of the gap, plus `%s × min(1, 2 × forest_climax)`, clamped to %s–%s" % [rf.call(float(RG["forest_base"])), rf.call(float(RG["forest_mod"])), rf.call(float(RG["forest_seed"])), rf.call(float(RG["forest_floor"])), rf.call(float(RG["forest_ceil"]))]})
+	prose.append({"name": "forest recovery years", "text": "closes 90%% of its gap in %s years at climax 0.5 and %s years at climax 0.96; at the maximum recovery bonus those take %s and %s years" % [rp.call(_realism_forest_years(0.5, 0.0)), rp.call(_realism_forest_years(0.96, 0.0)), rp.call(_realism_forest_years(0.5, 1.0)), rp.call(_realism_forest_years(0.96, 1.0))]})
+	prose.append({"name": "soil growth formula", "text": "`%s + %s × soil_recovery` of the gap plus 0.0015 per quarter (clamped to %s–%s; floods add %s, capped at %s)" % [rf.call(float(RG["soil_base"])), rf.call(float(RG["soil_mod"])), rf.call(float(RG["soil_floor"])), rf.call(float(RG["soil_ceil"])), rf.call(float(RG["flood_soil_bonus"])), rf.call(float(RG["flood_soil_ceil"]))]})
+	prose.append({"name": "soil recovery years", "text": "closes 90%% of its gap in %s years at base rate and %s years at the maximum bonus" % [rp.call(_realism_soil_years(0.0)), rp.call(_realism_soil_years(1.0))]})
+	prose.append({"name": "pollution decay", "text": "Pollution decays %s%% a quarter, or %s%% when rainfall is above %s mm" % [rpp.call(float(RG["pollution_decay"])), rpp.call(float(RG["pollution_decay"]) + float(RG["rain_decay_bonus"])), rf.call(float(RG["rain_decay_threshold"]))]})
+	prose.append({"name": "crop land use", "text": "`%s × (1 − clamp(%s × soil_recovery, 0, %s))` soil health" % [rf.call(float(LU["crop_soil_cost"])), rf.call(float(LU["soil_recovery_scale"])), rf.call(float(LU["soil_recovery_cap"]))]})
+	prose.append({"name": "lumber land use", "text": "`%s × (1 − clamp(%s × forest_recovery, 0, %s))` forest" % [rf.call(float(LU["lumber_forest_cost"])), rf.call(float(LU["forest_recovery_scale"])), rf.call(float(LU["forest_recovery_cap"]))]})
+	prose.append({"name": "mining land use", "text": "Mining takes %s from a district deposit per output unit (floor %s)" % [rf.call(float(LU["mine_deposit_cost"])), rf.call(float(LU["deposit_floor"]))]})
+	prose.append({"name": "industry pollution", "text": "add %s pollution per output unit; mines, quarries, and masons add %s" % [rf.call(float(LU["industry_pollution"])), rf.call(float(LU["mine_pollution"]))]})
+	prose.append({"name": "disaster minimums", "text": "settlement of %s or more people faces one disaster check per quarter, with an %s-month cooldown" % [rp.call(float(DS["min_population"])), rp.call(float(DS["cooldown"]))]})
+	var dis_order: Array[String] = ["drought", "flood", "storm", "wildfire"]
+	var dis_names: Dictionary = {"drought": "drought", "flood": "flood", "storm": "coastal storm", "wildfire": "wildfire"}
+	for dk: String in dis_order:
+		var dd: Dictionary = GameData.disasters.get(dk, {})
+		var dur_text: String = ""
+		var dmin: int = int(dd.get("min_duration", 1))
+		var dmax: int = int(dd.get("max_duration", 1))
+		if dmin == dmax:
+			dur_text = "%d month" % dmin
+		else:
+			dur_text = "%d–%d months" % [dmin, dmax]
+		prose.append({"name": "disaster %s row" % dk, "text": "%s %s (%s, %s–%s)" % [str(dis_names[dk]), rp.call(float(dd.get("base_chance", 0.0))), dur_text, rp.call(float(dd.get("min_severity", 0.0))), rp.call(float(dd.get("max_severity", 0.0)))]})
+	var eqd: Dictionary = GameData.disasters.get("earthquake", {})
+	prose.append({"name": "disaster earthquake row", "text": "earthquake %s (immediate, %s–%s)" % [rp.call(float(eqd.get("base_chance", 0.0))), rp.call(float(eqd.get("min_severity", 0.0))), rp.call(float(eqd.get("max_severity", 0.0)))]})
+	prose.append({"name": "disaster deaths", "text": "are %s%%, %s%%, and %s%% of the settlement's people times severity; a single event cannot kill more than %s%% of a settlement" % [rpp.call(float(DS["storm_death_rate"])), rpp.call(float(DS["wildfire_death_rate"])), rpp.call(float(DS["earthquake_death_rate"])), rpp.call(float(DS["kill_cap"]))]})
+	var ep_base: float = float(GameData.epidemic_config.get("base_chance", 0.0012))
+	var ep_threshold: float = float(GameData.epidemic_config.get("crowding_threshold", 260.0))
+	prose.append({"name": "epidemic threshold", "text": "Settlements of %s or more people (%s%% of the %s crowding threshold in the data pack)" % [rp.call(ep_threshold * float(EP["min_population_share"])), rpp.call(float(EP["min_population_share"])), rp.call(ep_threshold)]})
+	prose.append({"name": "epidemic chance formula", "text": ("`%s × volatility × max(1.0, population / %s)^%s × (1.0 + max(0, %s − health) × %s + max(0, %s − water) × %s + pollution × %s + max(0, occupancy − 1.0) × %s) × (1.0 − %s × clamp(plague_resistance, 0, %s))`" % [rf.call(ep_base), rf.call(float(EP["pop_scale"])), rf.call(float(EP["pop_exponent"])), rf.call(float(EP["health_ref"])), rf.call(float(EP["health_weight"])), rf.call(float(EP["water_ref"])), rf.call(float(EP["water_weight"])), rf.call(float(EP["pollution_weight"])), rf.call(float(EP["density_weight"])), rf.call(float(EP["resistance_weight"])), rf.call(float(EP["resistance_cap"]))])})
+	prose.append({"name": "epidemic duration severity", "text": "Epidemics last %s–%s months with severity %s–%s" % [rp.call(float(GameData.epidemic_config.get("min_duration", 4))), rp.call(float(GameData.epidemic_config.get("max_duration", 12))), rf.call(float(EP["severity_min"])), rf.call(float(EP["severity_max"]))]})
+	# Knowledge, Great Works, war, state, and save formulas.
+	prose.append({"name": "research formula", "text": "`(%s + sum of settlement research service) × (1 + research_rate modifier) × (%s + %s × stability)`" % [rf.call(float(RS["base"])), rf.call(float(RS["stability_base"])), rf.call(float(RS["stability_span"]))]})
+	prose.append({"name": "research service default", "text": "counts as %s" % rf.call(float(RS["service_default"]))})
+	prose.append({"name": "technology counts", "text": "There are %d technologies grouped in %d eras" % [GameData.technologies.size(), GameData.tech_eras.size()]})
+	prose.append({"name": "diffusion formula", "text": "`%s × contact × clamp(%s + relation / %s, %s, %s)`" % [rf.call(float(DF["gain"])), rf.call(float(DF["factor_base"])), rf.call(float(DF["factor_divisor"])), rf.call(float(DF["factor_min"])), rf.call(float(DF["factor_max"]))]})
+	prose.append({"name": "diffusion relation clamp", "text": "clamped to %s–%s" % [rf.call(float(DF["relation_floor"])), rf.call(float(DF["relation_cap"]))]})
+	prose.append({"name": "diffusion contact weights", "text": "Contact adds %s for a trade agreement, %s for an alliance, %s for non-aggression, %s for a shared culture or language family, and %s for open borders" % [rf.call(float(DF["trade"])), rf.call(float(DF["alliance"])), rf.call(float(DF["non_aggression"])), rf.call(float(DF["culture"])), rf.call(float(DF["open_borders"]))]})
+	var thr_text: Array[String] = []
+	for ti: int in range(TechnologySim.AGE_THRESHOLDS.size()):
+		thr_text.append("%.2f" % TechnologySim.AGE_THRESHOLDS[ti])
+	var thr_join: String = ", ".join(thr_text.slice(0, 4)) + ", and " + thr_text[4]
+	prose.append({"name": "age thresholds", "text": "thresholds %s across %d named ages" % [thr_join, TechnologySim.AGE_NAMES.size()]})
+	prose.append({"name": "final age mastery", "text": "mastered all %d sciences" % GameData.technologies.size()})
+	prose.append({"name": "final age works", "text": "at least %s Great Works per realm" % rp.call(float(WA["final_works_per_realm"]))})
+	prose.append({"name": "final age realms", "text": "with at least %s living realms" % rp.call(float(WA["near_mastery_min_alive"]))})
+	prose.append({"name": "final age near mastery", "text": "every other living realm is within one science"})
+	var common_works2: int = 0
+	var branch_works: Dictionary = {}
+	var branch_caps: Dictionary = {}
+	var trend_order: Array[String] = ["commerce", "industry", "civic"]
+	for wid2: String in GameData.great_works:
+		var wd2: Dictionary = GameData.great_works[wid2]
+		var wb2: String = str(wd2.get("branch", ""))
+		var is_cap2: bool = float(wd2.get("effort", 0.0)) >= float(WP["capstone_effort"])
+		if wb2 == "":
+			common_works2 += 1
+		else:
+			branch_works[wb2] = int(branch_works.get(wb2, 0)) + 1
+			if is_cap2:
+				branch_caps[wb2] = int(branch_caps.get(wb2, 0)) + 1
+	prose.append({"name": "great works content", "text": "data pack has %d Great Works: %d common works open to every realm, and %d traditions (commerce, industry, civic) of %d works each — two branch works and one long capstone" % [GameData.great_works.size(), common_works2, branch_works.size(), int(branch_works.get("commerce", 0))]})
+	prose.append({"name": "great works branches", "text": "Capstone works are those with effort at least %s" % rf.call(float(WP["capstone_effort"]))})
+	var tradition_ok: bool = true
+	for bk2: String in trend_order:
+		if int(branch_works.get(bk2, 0)) != 3 or int(branch_caps.get(bk2, 0)) != 1:
+			tradition_ok = false
+	_ok(tradition_ok, "each Great Work tradition has 3 works including 1 capstone")
+	prose.append({"name": "work progress formula", "text": "`%s + research_points × %s + admin_term × %s`" % [rf.call(float(WP["base"])), rf.call(float(WP["research_share"])), rf.call(float(WP["admin_share"]))]})
+	prose.append({"name": "work admin term", "text": "`admin_term = (1.0 + sum of settlement admin_efficiency) / max(1, settlement count)`"})
+	prose.append({"name": "work capstone cap", "text": "research term is capped at %s" % rf.call(float(WP["capstone_research_cap"]))})
+	prose.append({"name": "war minimum military", "text": "military strength of at least %s" % rf.call(float(WR["min_military"]))})
+	prose.append({"name": "war declare cooldown", "text": "`war_cooldown` to %s ticks (%s years)" % [rp.call(float(WR["declare_cooldown_ticks"])), rp.call(float(WR["declare_cooldown_ticks"]) / float(Simulation.TICKS_PER_YEAR))]})
+	prose.append({"name": "war AI limits", "text": "exhaustion is at most %s, stability at least %s, and treasury at least %s" % [rf.call(float(WR["ai_exhaustion_limit"])), rf.call(float(WR["ai_stability_min"])), rf.call(float(WR["ai_treasury_min"]))]})
+	prose.append({"name": "war exhaustion formula", "text": "`%s` for each side, plus `%s` for a side trailing on war score by more than `%s` (`war_perspective < −%s`), clamped to %s" % [rf.call(float(WR["exhaustion_gain"])), rf.call(float(WR["exhaustion_leader_bonus"])), rf.call(float(WR["exhaustion_gap"])), rf.call(float(WR["exhaustion_gap"])), rf.call(float(WR["exhaustion_cap"]))]})
+	prose.append({"name": "war peace terms", "text": "both sides reach %s exhaustion or after %s years; otherwise it ends at once when the absolute war score reaches %s" % [rf.call(float(WR["peace_exhaustion"])), rp.call(float(WR["peace_years"])), rf.call(float(WR["surrender_warscore"]))]})
+	prose.append({"name": "war truce formula", "text": "`clamp(%s + prior_wars × %s, %s, %s)` years and a %s-tick AI `war_cooldown` on both sides, where `prior_wars` counts wars between the pair in the previous %s years" % [rp.call(float(WR["truce_base_years"])), rp.call(float(WR["truce_per_prior_war"])), rp.call(float(WR["truce_base_years"])), rp.call(float(WR["truce_cap_years"])), rp.call(float(WR["peace_cooldown_ticks"])), rp.call(float(WR["prior_war_window_years"]))]})
+	prose.append({"name": "state admin costs", "text": "`%s × settlements + %s × population + %s × settlements + %s × max(0, tax income − %s)`" % [rf.call(float(SC["admin_per_settlement_a"])), rf.call(float(SC["admin_per_population"])), rf.call(float(SC["admin_per_settlement_b"])), rf.call(float(SC["admin_tax_share"])), rf.call(float(SC["admin_tax_free"]))]})
+	prose.append({"name": "state army costs", "text": "`%s × military` for the army" % rf.call(float(SC["army_per_military"]))})
+	prose.append({"name": "state empty treasury", "text": "cuts military strength by %s%% a month (`× %s`) and lowers stability by `clamp(shortfall × %s, 0, %s)`" % [rpp.call(1.0 - float(SC["empty_military_multiplier"])), rf.call(float(SC["empty_military_multiplier"])), rf.call(float(SC["shortfall_stability_per_gold"])), rf.call(float(SC["shortfall_stability_cap"]))]})
+	prose.append({"name": "rng stream list", "text": "%d streams: %s" % [RngStreams.STREAM_NAMES.size(), ", ".join(RngStreams.STREAM_NAMES)]})
+	prose.append({"name": "save format", "text": "outer format is `%s`, `SAVE_VERSION = %d`, and the world state carries `SIM_VERSION = %d`" % [SaveManager.FORMAT_NAME, SaveManager.SAVE_VERSION, WorldState.SIM_VERSION]})
+	var doc_c: String = _realism_compact(doc)
+	var missing_prose: Array[String] = []
+	for p: Dictionary in prose:
+		if not doc_c.contains(_realism_compact(str(p["text"]))):
+			missing_prose.append(str(p["name"]))
+	_ok(missing_prose.is_empty(), "REALISM prose formulas and claims match code constants (%d missing: %s)" % [missing_prose.size(), ", ".join(missing_prose)])
+	# docs/GAME_DESIGN.md counts, bounds, costs and formulas match the live code and data.
+	var gd: String = FileAccess.get_file_as_string("res://docs/GAME_DESIGN.md")
+	var gd_c: String = _realism_compact(gd)
+	var gd_checks: Array = []
+	var wz: Dictionary = WorldGen.SIZE_PRESETS
+	gd_checks.append({"name": "GAME_DESIGN map presets", "text": "%d×%d districts by default (Small %d×%d, Large %d×%d)" % [int(wz["standard"]["width"]), int(wz["standard"]["height"]), int(wz["small"]["width"]), int(wz["small"]["height"]), int(wz["large"]["width"]), int(wz["large"]["height"])]})
+	var lim2: Dictionary = WorldGen.WORLD_LIMITS
+	gd_checks.append({"name": "GAME_DESIGN world limits", "text": "Land share %s%%–%s%%, world volatility %s×–%s×, and %s–%s starting realms" % [rpp.call(float(lim2["land_min"])), rpp.call(float(lim2["land_max"])), rf.call(float(lim2["volatility_min"])), rf.call(float(lim2["volatility_max"])), rp.call(float(lim2["civ_min"])), rp.call(float(lim2["civ_max"]))]})
+	var pow_targets: Dictionary = {"region": "land", "settlement": "settlement", "civ": "realm"}
+	var pow_claims: Array[String] = []
+	for pid: String in ["rain", "harvest", "inspiration", "aid"]:
+		var pdef2: Dictionary = Simulation.POWERS[pid]
+		pow_claims.append("%s (%s target, %d months)" % [str(pdef2["name"]), str(pow_targets.get(str(pdef2["target"]), str(pdef2["target"]))), int(pdef2["cooldown_months"])])
+	gd_checks.append({"name": "GAME_DESIGN world powers", "text": ", ".join(pow_claims)})
+	var max_level: int = 0
+	for bid2: String in GameData.buildings:
+		max_level = maxi(max_level, int(GameData.buildings[bid2].get("max_level", 1)))
+	var gd_table: Array = [
+		["resources", "| Resources | %d (%d categories) |" % [GameData.resources.size(), GameData.resource_categories.size()]],
+		["buildings", "| Buildings | %d (%d categories, up to %d levels each) |" % [GameData.buildings.size(), GameData.building_categories.size(), max_level]],
+		["technologies", "| Technologies | %d across %d eras |" % [GameData.technologies.size(), GameData.tech_eras.size()]],
+		["governments", "| Governments | %d |" % GameData.governments.size()],
+		["laws", "| Laws | %d |" % GameData.laws.size()],
+		["classes", "| Social classes | %d |" % GameData.class_names.size()],
+		["cultures", "| Cultures | %d data families plus per-realm living identities |" % GameData.cultures.size()],
+		["societies", "| Society types | %d |" % SocietySim.SOCIETY_NAMES.size()],
+		["aspirations", "| Citizen aspirations | %d (plus personalities, values, fears, loyalties, beliefs) |" % SocietySim.ASPIRATIONS.size()],
+		["traits", "| Leader traits | %d (with %d given names, %d epithets, %d backgrounds, plus personas) |" % [GameData.leader_traits.size(), GameData.given_names.size(), GameData.epithets.size(), GameData.backgrounds.size()]],
+		["disasters", "| Disasters | %d plus configurable epidemics |" % GameData.disasters.size()],
+		["layers", "| Map layers | %d |" % UITheme.LAYER_NAMES.size()],
+		["powers", "| World powers | %d (Steward) plus full God Tools |" % Simulation.POWERS.size()],
+		["causes", "| Civil war causes | %d (autonomy, class, religious, pretender) |" % CivilWarSim.CAUSE_LABELS.size()],
+		["slots", "| Save slots | %d + autosave |" % SaveManager.SLOT_KEYS.size()],
+	]
+	for row2: Array in gd_table:
+		gd_checks.append({"name": "GAME_DESIGN table row %s" % str(row2[0]), "text": str(row2[1])})
+	var cap_efforts: Array[int] = []
+	for bname2: String in ["commerce", "industry", "civic"]:
+		for wid3: String in GameData.great_works:
+			var wd3: Dictionary = GameData.great_works[wid3]
+			if str(wd3.get("branch", "")) == bname2 and float(wd3.get("effort", 0.0)) >= float(WP["capstone_effort"]):
+				cap_efforts.append(int(round(float(wd3["effort"]))))
+	if cap_efforts.size() == 3:
+		gd_checks.append({"name": "GAME_DESIGN capstone efforts", "text": "(%s, %s, and %s respectively)" % [_comma_int(cap_efforts[0]), _comma_int(cap_efforts[1]), _comma_int(cap_efforts[2])]})
+	gd_checks.append({"name": "GAME_DESIGN work progress formula", "text": "`%s + research points × %.2f + admin_term × %s`" % [rf.call(float(WP["base"])), float(WP["research_share"]), rf.call(float(WP["admin_share"]))]})
+	gd_checks.append({"name": "GAME_DESIGN admin term", "text": "`admin_term = (1 + sum of settlement admin_efficiency) / max(1, settlement count)`"})
+	gd_checks.append({"name": "GAME_DESIGN capstone cap", "text": "capstones cap the research-point term at %s" % rf.call(float(WP["capstone_research_cap"]))})
+	gd_checks.append({"name": "GAME_DESIGN capstone research equivalent", "text": "capped at the equivalent of %s research points" % rp.call(float(WP["capstone_research_cap"]) / float(WP["research_share"]))})
+	gd_checks.append({"name": "GAME_DESIGN peace cooldown", "text": "%s-tick (%s-year) AI war cooldown" % [rp.call(float(WR["peace_cooldown_ticks"])), rp.call(float(WR["peace_cooldown_ticks"]) / float(Simulation.TICKS_PER_YEAR))]})
+	gd_checks.append({"name": "GAME_DESIGN AI war gates", "text": "declines to start wars above %s war exhaustion, below %s stability or below %s gold" % [rf.call(float(WR["ai_exhaustion_limit"])), rf.call(float(WR["ai_stability_min"])), rf.call(float(WR["ai_treasury_min"]))]})
+	var gd_missing: Array[String] = []
+	for pc: Dictionary in gd_checks:
+		if not gd_c.contains(_realism_compact(str(pc["text"]))):
+			gd_missing.append(str(pc["name"]))
+	_ok(gd_missing.is_empty(), "GAME_DESIGN counts, bounds and formulas match live code (%d missing: %s)" % [gd_missing.size(), ", ".join(gd_missing)])
 
 
 func _test_soak() -> void:

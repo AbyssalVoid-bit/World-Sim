@@ -33,8 +33,9 @@ Design pillars:
 | **Manage** | Ruler of one realm | Direct buildings, roads, pioneers, taxes, laws, research focus, government reform, and diplomacy for your realm | Your realm is skipped by AI decision loops; other realms stay autonomous |
 | **God Mode** | Direct controller of the world | God Tools: create/destroy realms, found settlements, claim districts, edit population/resources/treasury, reshape terrain and climate, plant/reform faiths, transform cultures, change governments, shape rulers, grant/revoke technology and laws, force treaties/wars, trigger events | All realms stay autonomous; every intervention changes real state and continues the simulation |
 
-World powers (Steward): Gentle Rains (land target, 24 months), Bountiful Harvest (settlement,
-48 months), Spark of Insight (realm target, 36 months), Aid Caravan (settlement, 18 months).
+World powers (Steward): Gentle Rains (land target, 24 months), Bountiful Harvest (settlement
+target, 48 months), Spark of Insight (realm target, 36 months), Aid Caravan (settlement target,
+18 months).
 Powers are recorded as chronicle events, respect role restrictions, refuse invalid targets (one
 shared validation function in `Simulation` drives both the action and the Powers dialog), and
 cool down in proportion to their strength. Trade routes stand in for their first settlement and
@@ -164,7 +165,8 @@ goods, workers, terrain requirements where relevant, optional technology require
   tradition (finance and communications, production and engineering, or administration, culture and
   learning), not a shared cross-domain package.
   Research points keep their value after the last discovery: monthly progress on a realm's active
-  Great Work comes from `0.6 + research points × 0.10 + average admin efficiency × 0.7`
+  Great Work comes from `0.6 + research points × 0.10 + admin_term × 0.7`, where
+  `admin_term = (1 + sum of settlement admin_efficiency) / max(1, settlement count)`
   (capstones cap the research-point term at 5.0). Each realm
   works on one project at a time. Starting costs gold (scaled by settlement count and population)
   plus pooled goods from the realm's settlements. Completion applies permanent modifiers through
@@ -185,9 +187,9 @@ goods, workers, terrain requirements where relevant, optional technology require
   the final works remain multi-decade efforts even for very learned realms. The final world
   era, **Age of Great Works**, opens when every living realm has mastered all sciences and the
   living realms have completed at least twice as many Great Works as there are living realms. If
-  late civil wars leave one small successor state a single science behind while at least one
-  living realm is fully learned and every other living realm is within one science of mastery,
-  the works threshold still opens the age; late-born breakaway realms also share their parent's
+  late civil wars leave one small successor state a single science behind while at least two
+  living realms exist, one is fully learned and every other living realm is within one science
+  of mastery, the works threshold still opens the age; late-born breakaway realms also share their parent's
   later discoveries while at peace, so they are not stranded outside the learned world.
 - **Monuments:** completing a Great Work raises its monument in the realm's capital. Monuments
   are stored on the settlement (`SettlementState.monuments`), belong to the place rather than the
@@ -297,10 +299,12 @@ goods, workers, terrain requirements where relevant, optional technology require
 
 #### 4.7.2 Battles and sieges
 
-- War declaration requires a living attacker, no existing war, no active truce, a free war
-  cooldown and sufficient military. Declaring tears up treaties and records a linked war event
-  with its causes (relations, border friction, ambition, old grudges). Diplomacy, alliances,
-  guarantees and peace all go through the existing `ConflictSim` and `DiplomacySim` rules.
+- War declaration requires a living attacker, no existing war, no active truce and sufficient
+  military; only the AI war-seeking check enforces the attacker's 144-tick AI war cooldown, so
+  the basic declaration check does not block a player or scripted war. Declaring tears up
+  treaties and records a linked war event with its causes (relations, border friction, ambition,
+  old grudges). Diplomacy, alliances, guarantees and peace all go through the existing
+  `ConflictSim` and `DiplomacySim` rules.
 - Hostile armies that occupy the same district intercept each other and begin a `BattleState`.
   Battles last up to several monthly rounds. Each round compares effective strength: raw
   strength, morale, commander martial skill, technology, terrain defence (biomes, rivers),
@@ -322,8 +326,9 @@ goods, workers, terrain requirements where relevant, optional technology require
   exhaustion; the map result stands, and a decisive war score (≥45) with no occupied ground
   takes a frontier district as indemnity. Peace records truces that last 12 years plus 4 years
   for each earlier war between the same pair in the last 60 years (capped at 32), and both sides
-  get a 15-year war cooldown. AI war scoring penalizes recent own wars and wars against the same
-  target and declines to start wars above 0.38 war exhaustion.
+  get a 180-tick (15-year) AI war cooldown. AI war scoring penalizes recent own wars and wars
+  against the same target and declines to start wars above 0.38 war exhaustion, below 0.36
+  stability or below 22.0 gold.
 
 #### 4.7.3 Civil wars, rebellions and coups
 
@@ -481,21 +486,21 @@ and Manage worlds.
   morale and deserters. Civil war risk triggers at 0.72 with a 36-year cooldown per realm, so
   civil wars are serious crises rather than frequent noise. The 400-year soak profiles were
   re-measured after these values were set; results are in `docs/PLAYTESTING.md`.
-- **Late game:** after full mastery (about years 203–240; measured 204–239 for the first realm
-  across the soak profiles), Great Works turn surplus treasury, stores, and research into national
-  projects that take years and leave permanent effects on the realm. Exclusive traditions and long
-  capstones make realms follow different paths through year 400 instead of all finishing the same
-  list; measured soak profiles end with different traditions, prestige spreads of 24–74 points,
-  and works still under construction at year 400 (see `docs/PLAYTESTING.md`). Branch works carry
+- **Late game:** after full mastery (measured 199–217 for the first realm across the soak
+  profiles), Great Works turn surplus treasury, stores, and research into national projects that
+  take years and leave permanent effects on the realm. Exclusive traditions and long capstones
+  make realms follow different paths through year 400 instead of all finishing the same list;
+  measured soak profiles end with different traditions, prestige spreads of 168.8–287.2 points,
+  and four works still under construction at year 400 in each profile (see
+  `docs/PLAYTESTING.md`). Branch works carry
   small, human-authored, two-decimal effect sets that state what each tradition means (finance,
   tax and communications for Commerce; production, tools and building costs for Industry;
   administration, culture, education and research for Civic), and capstones keep their distinct
   prestige and effects. The final data changes only those six branch effect sets and leaves
   capstone cost, effort, gold, prestige and effects unchanged (capstone gold timing was swept and
-  rejected); every conflict, truce, cooldown, weariness and treaty rule stayed unchanged. The exact Large harsh war
-  target (23 wars / 46 active war years / max 8 per pair / 4 last-century wars / 6 last-century
-  treaties) was not reached with the authored effects, and the measured trade-off is recorded in
-  `docs/PLAYTESTING.md`.
+  rejected); every conflict, truce, cooldown, weariness and treaty rule stayed unchanged. The
+  measured Large harsh profile ends with 33 wars / 80 active war years / max 9 per pair / 7
+  last-century wars / 11 last-century treaties (see `docs/PLAYTESTING.md` section 11).
 - **Volatility:** scales shock frequency and severity without changing core economic rules.
 
 Balance is checked with `tests/balance_probe.gd` and the headless test suite; see

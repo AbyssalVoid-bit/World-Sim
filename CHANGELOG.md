@@ -11,10 +11,12 @@ All notable changes to WORLDSEED are recorded here. The format follows
 - **Realism dossier and checked documentation (`docs/REALISM.md`):** a reviewable realism guide
   in the style of Common Ground's `REALISM.md`, with named sources, what the code does now and
   the exact numbers it uses, honest deviations, 400-year soak targets with observed results,
-  and a "What comes later" list. A machine-checked table of 46 numbers is compared with the live
-  data packs and constants by a new `realism doc and version claims` test; the same test checks
-  README content counts and that version claims agree between `project.godot` (0.11.0), the
-  title screen, the help credit, the user guide and `CHANGELOG.md`. Fixed doc contradictions
+  and a "What comes later" list. A machine-checked table of 46 numbers, 63 stored formula
+  samples and prose formulas built from code constants are compared with the live helpers, data
+  packs and constants by the 94-check `realism doc and version claims` test; the same test checks
+  README and `docs/GAME_DESIGN.md` counts and formulas, and that version claims agree between
+  `project.godot` (0.11.0), the title screen, the help credit, the user guide and `CHANGELOG.md`.
+  Fixed doc contradictions
   found on the way: README called 0.12.0 a released version, `CHANGELOG.md` listed
   `[Unreleased]` below 0.11.0, `GAME_DESIGN.md` said "ten ways of looking at" the twelve-layer
   map, and `TECHNICAL_DESIGN.md` gave a stale military-check count. An independent audit then
@@ -217,8 +219,8 @@ All notable changes to WORLDSEED are recorded here. The format follows
   completions, late years, rival-completion checks and foreclosed counts are derived by a small
   metrics builder from the collected `work_events` timeline and live state
   (`ProgressSim.foreclosed_work_count`), with duplicate fields and null placeholder save keys
-  removed from reports. The soak is part of `tests/run_tests.gd` (572 checks total, 534 fast plus
-  38 soak, about 3 minutes) and CI; `-- --no-soak` skips it for quick development runs.
+  removed from reports. The soak is part of `tests/run_tests.gd` (914 fast checks plus 38 soak
+  checks, 952 total) and CI; `-- --no-soak` skips it for quick development runs.
   Standalone reports are written under `user://test_soak_results/`.
 - **Regression checks:** trade partner cache keys are tested against infrastructure and sea-trade
   changes; the migration probe now grows a copy of the short-run world until a connected
@@ -262,8 +264,8 @@ All notable changes to WORLDSEED are recorded here. The format follows
   works, active works at year 400, late completions after year 375 and non-uniform end-state
   prestige. The test-only war penalty-cause scanner now lives in `tests/war_checks.gd` instead of
   production `conflict_sim.gd`, and redundant all-works test scaffolding was replaced by exact
-  seven-work path checks. The tradition test group is table-driven (30 checks instead of 74
-  repeated loops, with the same per-branch assertions plus legacy mixed-completion coverage); the
+  seven-work path checks. The tradition test group is table-driven (30 checks, with the same
+  per-branch assertions plus legacy mixed-completion coverage); the
   main suite adds focused checks for score penalties, weariness/cooldown gates, pro-war rationale,
   an integrated `ai_quarterly` declaration, and lost-start-event completion text.
 - **Great Works branch data and balance follow-up:** replaced the temporary four-decimal, 35%
@@ -279,9 +281,8 @@ All notable changes to WORLDSEED are recorded here. The format follows
   docs/PLAYTESTING.md.
 - **Performance:** lazy settlement indexes, cached neighbours/borders/trade reach, reused context
   objects, staggered annual AI construction, stock caps, and reduced economy hot-loop work. The
-  400-year soak profiles complete in roughly 109–184 seconds of worker time on a two-core VM
-  (185.0 seconds soak wall time and 189.0 seconds for the full suite in the final run; allow
-  2.5–5 minutes depending on machine load for the three parallel workers).
+  performance pass was measured on a two-core VM; the latest full-suite timings are recorded in
+  `docs/PLAYTESTING.md` section 11.
 
 ### Fixed
 
@@ -386,14 +387,14 @@ All notable changes to WORLDSEED are recorded here. The format follows
 - **History and statistics:** wars, battles, sieges, captures, revolts, civil wars and outcomes
   record typed `war` chronicle entries with causes and consequences, readable in the existing
   timeline/chronicle filters and detail view; world snapshots add war, battle and revolt counts.
-- **Tests and verification:** new `_test_military_and_revolts` group (116 checks) covers
+- **Tests and verification:** the `_test_military_and_revolts` group (121 checks now) covers
   determinism of army materialization and seeded battles, commanders/ambitions, population and
   ruler effects, recruitment/disband/upkeep, pathing and attrition, battle outcomes and events,
   sieges, capture and occupation (including occupation marks clearing at peace and elimination),
   every civil-war cause/outcome, God actions, save/load continuation and legacy-save backfill,
   snapshots and chronicle entries; UI God smoke now exercises army, battle and revolt
   inspectors, army follow, God military/civil-war controls and the clickable rebel-standard map
-  marker. Web export rebuilt (688/688 checks passing, 0 script errors on load).
+  marker. Web export rebuilt (0 script errors on load; the full suite is now 952 checks).
 
 ## [0.9.0] — 2026-12-15
 
@@ -416,7 +417,7 @@ and on desktop.
   supply-and-demand prices; inter-settlement and inter-realm trade routes;
   taxes, treasuries, and government costs; class structure, needs, and
   migration; 37 technologies in 4 eras with research and knowledge diffusion;
-  6 governments, 13 laws, legitimacy, factions, reforms, and secession;
+  13 governments, 13 laws, legitimacy, factions, reforms, and secession;
   relations with explained reasons, gifts, treaties, embargoes, and unions;
   wars with battles, occupation, exhaustion, truces, and elimination; 5
   disasters plus epidemics and climate anomalies; named rulers, governors, and
@@ -424,8 +425,8 @@ and on desktop.
 - **Causal chronicle**: every event records what happened, where, when, who,
   why (with linked earlier entries), what happened at once, and what followed.
   The chronicle can be filtered by type and traversed by cause and consequence.
-- **Ten map layers**: Terrain, Political, Population, Climate, Resources,
-  Economy, Infrastructure, Trade, Culture, and Environment, with hover
+- **Twelve map layers**: Terrain, Political, Population, Climate, Resources,
+  Economy, Infrastructure, Trade, Culture, Religion, Society, and Environment, with hover
   tooltips, pan, zoom, markers, borders, routes, and selection.
 - **Interface**: main menu with live world backdrop, New World dialog with a
   real generated preview, realm/settlement/district/notable/war/route
@@ -438,10 +439,10 @@ and on desktop.
 - **Accessibility**: high-contrast mode, colorblind-safe realm palette,
   reduced motion, and three text sizes.
 - **Content packs** under `data/`: 20 resources, 30 buildings, 37 technologies, 13 Great Works,
-  6 governments, 13 laws, 8 cultures, 12 leader traits, 5 disasters, and
+  13 governments, 13 laws, 8 cultures, 12 leader traits, 5 disasters, and
   epidemic parameters.
-- **Automated checks**: 392 simulation/data checks at release (572 including the later passes) and a headless UI smoke
-  test, plus GitHub Actions CI.
+- **Automated checks**: 914 fast simulation/data checks plus 38 soak checks (952 total) and a
+  headless UI smoke test, plus GitHub Actions CI.
 - **Documentation**: game design, technical design, inspiration notes,
   decisions, playtesting notes, user guide, roadmap, and this changelog.
 - **Web export** preset (no threads) and a small local static server

@@ -525,9 +525,10 @@ static func _consider_tax_rate(world: WorldState, civ: CivilizationState) -> voi
 		elif civ.ruler.traits.has("just"):
 			target -= 0.025
 	target = clampf(target, 0.1, 0.3)
+	var t: Dictionary = EconomySim.TAXES
 	var old: float = civ.tax_rate
-	var step: float = clampf(target - civ.tax_rate, -0.02, 0.02)
-	civ.tax_rate = clampf(civ.tax_rate + step, 0.08, 0.34)
+	var step: float = clampf(target - civ.tax_rate, -float(t["ai_step"]), float(t["ai_step"]))
+	civ.tax_rate = clampf(civ.tax_rate + step, float(t["ai_min"]), float(t["ai_max"]))
 	if absf(civ.tax_rate - old) > 0.004:
 		civ.log_decision("Adjusted tax rate to %d%% — %s." % [int(round(civ.tax_rate * 100.0)), "war costs and a thin treasury need revenue" if target > 0.2 else "easing the burden on households" if target < 0.17 else "balancing revenue and contentment"], world.year)
 

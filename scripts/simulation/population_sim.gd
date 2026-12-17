@@ -9,6 +9,128 @@ const NEED_WEIGHTS: Dictionary = {
 	"employment": 0.09, "prosperity": 0.07, "community": 0.06
 }
 const CLASS_BASE_SHARES: Dictionary = {"farmers": 0.37, "laborers": 0.23, "artisans": 0.16, "merchants": 0.07, "scholars": 0.04, "officials": 0.05, "landowners": 0.08}
+const LIFE_TECHS: Array[String] = ["sanitation", "anatomy", "germ_theory"]
+# Demography numbers quoted in docs/REALISM.md. The formulas below read these
+# keys, and the realism doc test compares the prose formulas with them.
+const DEMOGRAPHY: Dictionary = {
+	"cohort_children": 0.29, "cohort_adults": 0.61, "cohort_elders": 0.10,
+	"child_years": 168.0, "adult_years": 480.0,
+	"births_per_adult": 0.0055,
+	"fertility_base": 0.42, "fertility_food": 0.62, "fertility_housing": 0.24,
+	"fertility_health": 0.22, "fertility_satisfaction": 0.2, "fertility_satisfaction_mid": 0.5,
+	"fertility_prosperity": 0.1, "fertility_community": 0.08,
+	"fertility_food_floor": 0.68, "fertility_food_range": 0.32,
+	"fertility_food_min": 0.2, "fertility_food_max": 1.0,
+	"crowd_start": 0.95, "crowd_span": 0.5, "crowd_penalty": 0.35,
+	"war_fertility_penalty": 0.15, "epidemic_fertility_penalty": 0.25,
+	"fertility_min": 0.22, "fertility_max": 1.65,
+	"pop_limit_slope": 4.0, "pop_limit_min": 0.03, "pop_limit_floor": 0.05,
+	"mortality_base": 1.0, "mortality_hunger": 4.0,
+	"mortality_food_floor": 0.55, "mortality_food_weight": 2.2,
+	"mortality_water_ref": 0.85, "mortality_water_weight": 0.5,
+	"mortality_health_ref": 0.5, "mortality_health_weight": 0.65,
+	"mortality_crowd_weight": 0.45,
+	"mortality_epidemic_base": 0.8, "mortality_epidemic_severity": 1.5,
+	"mortality_war": 0.1, "mortality_min": 0.75, "mortality_max": 4.8,
+	"death_children": 0.0033, "death_adults": 0.0023, "death_elders": 0.0108,
+	"life_base": 27.0, "life_health": 28.0, "life_food": 10.0, "life_education": 4.0,
+	"life_pollution": 7.0, "life_tech_bonus": 4.0, "life_min": 22.0, "life_max": 84.0,
+}
+# Migration numbers quoted in docs/REALISM.md.
+const MIGRATION: Dictionary = {
+	"min_population": 40.0, "check_every_ticks": 2,
+	"satisfaction_floor": 0.5, "food_floor": 0.72,
+	"push_satisfaction": 0.0075, "push_food": 0.006, "push_max": 0.009, "push_min": 0.0003,
+	"recovery": 0.0006,
+	"weight_satisfaction": 0.48, "weight_food": 0.24,
+	"weight_employment": 0.14, "weight_prosperity": 0.10,
+	"crowd_penalty": 0.22, "epidemic_penalty": 0.12, "coastal_bonus": 0.04,
+	"war_penalty": 0.08, "foreign_gain": 0.16, "same_gain": 0.02,
+	"distance_penalty": 0.012, "foreign_max_distance": 10.0,
+	"foreign_share": 0.35, "move_cap": 0.012, "min_remaining": 30.0, "min_move": 0.5,
+}
+
+
+static func founding_cohorts(population: float) -> Dictionary:
+	var d: Dictionary = DEMOGRAPHY
+	return {
+		"children": population * float(d["cohort_children"]),
+		"adults": population * float(d["cohort_adults"]),
+		"elders": population * float(d["cohort_elders"]),
+	}
+
+
+static func crowd_pressure_for(population: float, housing_cap: float) -> float:
+	var d: Dictionary = DEMOGRAPHY
+	return clampf((population / maxf(housing_cap, 1.0) - float(d["crowd_start"])) / float(d["crowd_span"]), 0.0, 1.0)
+
+
+static func population_limit_factor_for(total_pop: float, pop_cap: int) -> float:
+	var d: Dictionary = DEMOGRAPHY
+	if pop_cap <= 0 or total_pop <= float(pop_cap):
+		return 1.0
+	return clampf(1.0 - (total_pop - float(pop_cap)) / float(pop_cap) * float(d["pop_limit_slope"]), float(d["pop_limit_min"]), 1.0)
+
+
+static func fertility_for(food: float, housing: float, health: float, satisfaction: float, prosperity: float, community: float, crowd_pressure: float, at_war: bool, epidemic_active: bool, epidemic_severity: float, growth_factor: float = 1.0) -> float:
+	var d: Dictionary = DEMOGRAPHY
+	var fertility: float = float(d["fertility_base"]) + float(d["fertility_food"]) * food + float(d["fertility_housing"]) * housing + float(d["fertility_health"]) * health + float(d["fertility_satisfaction"]) * (satisfaction - float(d["fertility_satisfaction_mid"])) + float(d["fertility_prosperity"]) * prosperity + float(d["fertility_community"]) * community
+	fertility *= clampf((food - float(d["fertility_food_floor"])) / float(d["fertility_food_range"]), float(d["fertility_food_min"]), float(d["fertility_food_max"]))
+	fertility *= (1.0 - float(d["crowd_penalty"]) * crowd_pressure)
+	if at_war:
+		fertility -= float(d["war_fertility_penalty"])
+	if epidemic_active:
+		fertility -= float(d["epidemic_fertility_penalty"]) * epidemic_severity
+	fertility = clampf(fertility, float(d["fertility_min"]), float(d["fertility_max"]))
+	fertility *= maxf(float(d["pop_limit_floor"]), growth_factor)
+	return fertility
+
+
+static func births_for(adults: float, fertility: float) -> float:
+	return adults * float(DEMOGRAPHY["births_per_adult"]) * fertility
+
+
+static func mortality_for(food: float, water: float, health: float, crowd_pressure: float, at_war: bool, epidemic_active: bool, epidemic_severity: float) -> float:
+	var d: Dictionary = DEMOGRAPHY
+	var hunger: float = maxf(0.0, 1.0 - food)
+	var mortality: float = float(d["mortality_base"]) + hunger * float(d["mortality_hunger"]) + maxf(0.0, float(d["mortality_food_floor"]) - food) * float(d["mortality_food_weight"])
+	mortality += maxf(0.0, float(d["mortality_water_ref"]) - water) * float(d["mortality_water_weight"])
+	mortality += maxf(0.0, float(d["mortality_health_ref"]) - health) * float(d["mortality_health_weight"])
+	mortality += crowd_pressure * float(d["mortality_crowd_weight"])
+	if epidemic_active:
+		mortality += float(d["mortality_epidemic_base"]) + float(d["mortality_epidemic_severity"]) * epidemic_severity
+	if at_war:
+		mortality += float(d["mortality_war"])
+	return clampf(mortality, float(d["mortality_min"]), float(d["mortality_max"]))
+
+
+static func life_expectancy_for(health: float, food: float, education: float, pollution: float, era_techs: int) -> float:
+	var d: Dictionary = DEMOGRAPHY
+	var life: float = float(d["life_base"]) + health * float(d["life_health"]) + food * float(d["life_food"]) + education * float(d["life_education"]) - pollution * float(d["life_pollution"]) + float(era_techs) * float(d["life_tech_bonus"])
+	return clampf(life, float(d["life_min"]), float(d["life_max"]))
+
+
+static func migration_push_for(satisfaction: float, food: float) -> float:
+	var m: Dictionary = MIGRATION
+	var push: float = 0.0
+	if satisfaction < float(m["satisfaction_floor"]):
+		push += (float(m["satisfaction_floor"]) - satisfaction) * float(m["push_satisfaction"])
+	if food < float(m["food_floor"]):
+		push += (float(m["food_floor"]) - food) * float(m["push_food"])
+	return clampf(push, 0.0, float(m["push_max"]))
+
+
+static func migration_attractiveness_for(satisfaction: float, food: float, employment: float, prosperity: float, crowd: float, epidemic_active: bool, coastal: bool, war_exhaustion: float) -> float:
+	var m: Dictionary = MIGRATION
+	var attr: float = float(m["weight_satisfaction"]) * satisfaction + float(m["weight_food"]) * food + float(m["weight_employment"]) * employment + float(m["weight_prosperity"]) * prosperity
+	if crowd > 1.0:
+		attr -= (crowd - 1.0) * float(m["crowd_penalty"])
+	if epidemic_active:
+		attr -= float(m["epidemic_penalty"])
+	if coastal:
+		attr += float(m["coastal_bonus"])
+	attr -= war_exhaustion * float(m["war_penalty"])
+	return clampf(attr, 0.0, 1.0)
 
 
 static func simulate_month(world: WorldState) -> void:
@@ -16,9 +138,7 @@ static func simulate_month(world: WorldState) -> void:
 	for ps: SettlementState in world.settlements:
 		total_pop += ps.population
 	var pop_cap: int = int(world.settings.get("population_limit", 0))
-	var growth_factor: float = 1.0
-	if pop_cap > 0 and total_pop > float(pop_cap):
-		growth_factor = clampf(1.0 - (total_pop - float(pop_cap)) / float(pop_cap) * 4.0, 0.03, 1.0)
+	var growth_factor: float = population_limit_factor_for(total_pop, pop_cap)
 	# 1. Needs, class moods, and overall satisfaction.
 	for s: SettlementState in world.settlements:
 		if s.population < 1.0:
@@ -36,7 +156,7 @@ static func simulate_month(world: WorldState) -> void:
 			continue
 		_demography_month(world, civ, s, growth_factor)
 	# 3. Migration between connected settlements.
-	if world.tick_count % 2 == 0:
+	if world.tick_count % int(MIGRATION["check_every_ticks"]) == 0:
 		_migration_step(world)
 
 
@@ -136,9 +256,10 @@ static func _update_needs(world: WorldState, civ: CivilizationState, s: Settleme
 
 
 static func _demography_month(world: WorldState, civ: CivilizationState, s: SettlementState, growth_factor: float = 1.0) -> void:
-	var children: float = float(s.cohorts.get("children", s.population * 0.29))
-	var adults: float = float(s.cohorts.get("adults", s.population * 0.61))
-	var elders: float = float(s.cohorts.get("elders", s.population * 0.10))
+	var d: Dictionary = DEMOGRAPHY
+	var children: float = float(s.cohorts.get("children", s.population * float(d["cohort_children"])))
+	var adults: float = float(s.cohorts.get("adults", s.population * float(d["cohort_adults"])))
+	var elders: float = float(s.cohorts.get("elders", s.population * float(d["cohort_elders"])))
 	var needs: Dictionary = s.needs
 	var food: float = float(needs.get("food", 0.8))
 	var housing: float = float(needs.get("housing", 0.8))
@@ -149,33 +270,16 @@ static func _demography_month(world: WorldState, civ: CivilizationState, s: Sett
 	# Births respond to food, housing, health, and hope. Fertility drops steeply
 	# when food is short, so populations settle near what their land can feed
 	# instead of growing into permanent famine.
-	var crowd_pressure: float = clampf((s.population / maxf(s.housing_cap, 1.0) - 0.95) / 0.5, 0.0, 1.0)
-	var fertility: float = 0.42 + 0.62 * food + 0.24 * housing + 0.22 * health + 0.2 * (s.satisfaction - 0.5) + 0.1 * prosperity + 0.08 * community
-	fertility *= clampf((food - 0.68) / 0.32, 0.2, 1.0)
-	fertility *= (1.0 - 0.35 * crowd_pressure)
-	if at_war:
-		fertility -= 0.15
-	if s.epidemic_months > 0:
-		fertility -= 0.25 * s.epidemic_severity
-	fertility = clampf(fertility, 0.22, 1.65)
-	fertility *= maxf(0.05, growth_factor)
-	var births: float = adults * 0.0055 * fertility
+	var crowd_pressure: float = crowd_pressure_for(s.population, s.housing_cap)
+	var fertility: float = fertility_for(food, housing, health, s.satisfaction, prosperity, community, crowd_pressure, at_war, s.epidemic_months > 0, s.epidemic_severity, growth_factor)
+	var births: float = births_for(adults, fertility)
 	# Mortality rises with hunger, bad water, epidemic, crowding, and war.
-	var hunger: float = maxf(0.0, 1.0 - food)
-	var mortality: float = 1.0 + hunger * 4.0 + maxf(0.0, 0.55 - food) * 2.2
-	mortality += maxf(0.0, 0.85 - float(needs.get("water", 0.7))) * 0.5
-	mortality += maxf(0.0, 0.5 - health) * 0.65
-	mortality += crowd_pressure * 0.45
-	if s.epidemic_months > 0:
-		mortality += 0.8 + 1.5 * s.epidemic_severity
-	if at_war:
-		mortality += 0.1
-	mortality = clampf(mortality, 0.75, 4.8)
-	var deaths_children: float = children * 0.0033 * mortality
-	var deaths_adults: float = adults * 0.0023 * mortality
-	var deaths_elders: float = elders * 0.0108 * mortality
-	var child_to_adult: float = children / 168.0
-	var adult_to_elder: float = adults / 480.0
+	var mortality: float = mortality_for(food, float(needs.get("water", 0.7)), health, crowd_pressure, at_war, s.epidemic_months > 0, s.epidemic_severity)
+	var deaths_children: float = children * float(d["death_children"]) * mortality
+	var deaths_adults: float = adults * float(d["death_adults"]) * mortality
+	var deaths_elders: float = elders * float(d["death_elders"]) * mortality
+	var child_to_adult: float = children / float(d["child_years"])
+	var adult_to_elder: float = adults / float(d["adult_years"])
 	children = maxf(0.0, children + births - deaths_children - child_to_adult)
 	adults = maxf(0.0, adults + child_to_adult - deaths_adults - adult_to_elder)
 	elders = maxf(0.0, elders + adult_to_elder - deaths_elders)
@@ -190,9 +294,10 @@ static func _demography_month(world: WorldState, civ: CivilizationState, s: Sett
 
 
 static func _migration_step(world: WorldState) -> void:
+	var m: Dictionary = MIGRATION
 	var active: Array[SettlementState] = []
 	for s: SettlementState in world.settlements:
-		if s.population >= 40.0:
+		if s.population >= float(m["min_population"]):
 			var civ: CivilizationState = world.civ(s.civ_id)
 			if civ != null and civ.alive:
 				active.append(s)
@@ -204,27 +309,14 @@ static func _migration_step(world: WorldState) -> void:
 		var food: float = float(s.needs.get("food", 1.0))
 		var employment: float = float(s.needs.get("employment", 0.7))
 		var prosperity: float = float(s.needs.get("prosperity", 0.4))
-		var attr: float = 0.48 * s.satisfaction + 0.24 * food + 0.14 * employment + 0.1 * prosperity
-		var crowd: float = s.population / maxf(s.housing_cap, 1.0)
-		if crowd > 1.0:
-			attr -= (crowd - 1.0) * 0.22
-		if s.epidemic_months > 0:
-			attr -= 0.12
-		attr += (0.04 if world.is_coastal(world.settlement(s.id).region_id) else 0.0)
-		attr -= civ.war_exhaustion * 0.08
-		attractiveness[s.id] = clampf(attr, 0.0, 1.0)
+		attractiveness[s.id] = migration_attractiveness_for(s.satisfaction, food, employment, prosperity, s.population / maxf(s.housing_cap, 1.0), s.epidemic_months > 0, world.is_coastal(world.settlement(s.id).region_id), civ.war_exhaustion)
 	for src: SettlementState in active:
 		var food: float = float(src.needs.get("food", 1.0))
-		if src.satisfaction >= 0.5 and food >= 0.72:
-			src.migration_out = maxf(0.0, src.migration_out - src.population * 0.0006)
+		if src.satisfaction >= float(m["satisfaction_floor"]) and food >= float(m["food_floor"]):
+			src.migration_out = maxf(0.0, src.migration_out - src.population * float(m["recovery"]))
 			continue
-		var push: float = 0.0
-		if src.satisfaction < 0.5:
-			push += (0.5 - src.satisfaction) * 0.0075
-		if food < 0.72:
-			push += (0.72 - food) * 0.006
-		push = clampf(push, 0.0, 0.009)
-		if push <= 0.0003:
+		var push: float = migration_push_for(src.satisfaction, food)
+		if push <= float(m["push_min"]):
 			continue
 		var src_civ: CivilizationState = world.civ(src.civ_id)
 		# Choose best reachable destination.
@@ -251,25 +343,25 @@ static func _migration_step(world: WorldState) -> void:
 					continue
 				if not (dst_civ.has_law("open_borders") or (src_civ.treaty_with(dst_civ.id, "trade") and src_civ.has_law("open_borders"))):
 					continue
-				if dist > 10.0:
+				if dist > float(m["foreign_max_distance"]):
 					continue
-				if float(attractiveness[dst.id]) < float(attractiveness[src.id]) + 0.16:
+				if float(attractiveness[dst.id]) < float(attractiveness[src.id]) + float(m["foreign_gain"]):
 					continue
-			var score: float = float(attractiveness[dst.id]) - dist * 0.012
+			var score: float = float(attractiveness[dst.id]) - dist * float(m["distance_penalty"])
 			if score > best_score:
 				best_score = score
 				best_dest = dst
 				best_foreign = not same_civ
 		if best_dest == null:
 			continue
-		if float(attractiveness[best_dest.id]) <= float(attractiveness[src.id]) + 0.02:
+		if float(attractiveness[best_dest.id]) <= float(attractiveness[src.id]) + float(m["same_gain"]):
 			continue
 		var moving: float = src.population * push
 		if best_foreign:
-			moving *= 0.35
-		moving = minf(moving, src.population * 0.012)
-		moving = minf(moving, maxf(0.0, src.population - 30.0))
-		if moving < 0.5:
+			moving *= float(m["foreign_share"])
+		moving = minf(moving, src.population * float(m["move_cap"]))
+		moving = minf(moving, maxf(0.0, src.population - float(m["min_remaining"])))
+		if moving < float(m["min_move"]):
 			continue
 		# Move people in proportion to each age cohort.
 		var share: float = moving / maxf(src.population, 1.0)
@@ -308,12 +400,11 @@ static func annual_step(world: WorldState) -> void:
 		var health: float = float(s.services.get("health", 0.5))
 		var food: float = s.last_food_ratio
 		var pollution: float = world.region(s.region_id).pollution if world.region(s.region_id) != null else 0.0
-		var era_bonus: float = 0.0
-		for txt: String in ["sanitation", "anatomy", "germ_theory"]:
+		var era_techs: int = 0
+		for txt: String in LIFE_TECHS:
 			if civ.has_tech(txt):
-				era_bonus += 4.0
-		var life: float = 27.0 + health * 28.0 + food * 10.0 + float(s.services.get("education", 0.3)) * 4.0 - pollution * 7.0 + era_bonus
-		s.services["life_expectancy"] = clampf(life, 22.0, 84.0)
+				era_techs += 1
+		s.services["life_expectancy"] = life_expectancy_for(health, food, float(s.services.get("education", 0.3)), pollution, era_techs)
 		# Migration waves get a causal chronicle entry once a year.
 		if s.population > 80.0 and s.migration_out / maxf(s.population, 1.0) > 0.035 and world.year - s.last_migration_event_year > 2:
 			s.last_migration_event_year = world.year

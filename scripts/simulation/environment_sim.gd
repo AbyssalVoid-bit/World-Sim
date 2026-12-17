@@ -3,6 +3,102 @@ extends RefCounted
 ## Climate seasons, weather anomalies, natural disasters, epidemics, and slow
 ## environmental change (forests, soil, pollution, mineral depletion).
 
+# Numbers quoted in docs/REALISM.md. The formulas below read these keys.
+const CLIMATE: Dictionary = {
+	"quarter_months": [2, 5, 8, 11],
+	"temp_cycle_amp": 0.55, "temp_cycle_period": 110.0, "temp_cycle_phase": 0.8,
+	"rain_cycle_amp": 0.08, "rain_cycle_period": 95.0, "rain_cycle_phase": 1.7,
+	"season_temp": [0.25, 1.0, 0.05, -1.0],
+	"season_rain": [1.18, 0.92, 1.0, 0.78],
+	"temp_amp_base": 2.0, "temp_amp_lat": 10.0,
+	"hot_summer_threshold": 26.0, "hot_summer_rain_cut": 0.72,
+}
+const REGROWTH: Dictionary = {
+	"forest_base": 0.032, "forest_mod": 0.085, "forest_seed": 0.0015,
+	"forest_seed_cap": 2.0, "forest_floor": 0.01, "forest_ceil": 0.98,
+	"soil_base": 0.028, "soil_mod": 0.08, "soil_seed": 0.0015,
+	"soil_floor": 0.3, "soil_ceil": 1.08, "flood_soil_bonus": 0.035, "flood_soil_ceil": 1.12,
+	"pollution_decay": 0.05, "rain_decay_bonus": 0.025, "rain_decay_threshold": 1100.0,
+}
+const DISASTERS: Dictionary = {
+	"min_population": 30.0, "cooldown": 8, "min_severity": 0.1, "max_severity": 1.0,
+	"volatility_min": 0.5, "volatility_max": 1.5, "kill_cap": 0.5,
+	"storm_death_rate": 0.0025, "wildfire_death_rate": 0.006, "earthquake_death_rate": 0.012,
+}
+const EPIDEMIC: Dictionary = {
+	"min_population_share": 0.6, "pop_scale": 500.0, "pop_exponent": 1.15,
+	"health_ref": 0.85, "health_weight": 2.1, "water_ref": 0.75, "water_weight": 1.2,
+	"pollution_weight": 1.5, "density_ref": 1.0, "density_weight": 1.5,
+	"resistance_cap": 0.85, "resistance_weight": 0.7,
+	"severity_min": 0.3, "severity_max": 0.72,
+}
+
+
+static func climate_cycle_for(year: float) -> Dictionary:
+	var c: Dictionary = CLIMATE
+	return {
+		"temperature": float(c["temp_cycle_amp"]) * sin(TAU * year / float(c["temp_cycle_period"]) + float(c["temp_cycle_phase"])),
+		"rain": 1.0 + float(c["rain_cycle_amp"]) * sin(TAU * year / float(c["rain_cycle_period"]) + float(c["rain_cycle_phase"])),
+	}
+
+
+static func quarter_season_index_for(month: int) -> int:
+	return int((month - 2) / 3)
+
+
+static func season_weather_for(season_idx: int, lat: float, cycle_t: float, cycle_rain: float, base_temp: float, rainfall: float) -> Dictionary:
+	var c: Dictionary = CLIMATE
+	var amp: float = float(c["temp_amp_base"]) + float(c["temp_amp_lat"]) * lat
+	var seasonal: float = float(c["season_temp"][season_idx]) * amp
+	var rain_mult: float = float(c["season_rain"][season_idx])
+	if base_temp > float(c["hot_summer_threshold"]) and season_idx == 1:
+		rain_mult *= float(c["hot_summer_rain_cut"])
+	return {
+		"temperature": base_temp + cycle_t + seasonal,
+		"rainfall": maxf(0.0, rainfall / 12.0 * rain_mult * cycle_rain),
+	}
+
+
+static func forest_step_for(forest: float, climax: float, recovery_mod: float) -> float:
+	var g: Dictionary = REGROWTH
+	var growth: float = float(g["forest_base"]) + clampf(recovery_mod, 0.0, 1.0) * float(g["forest_mod"])
+	return clampf(forest + (climax - forest) * growth + float(g["forest_seed"]) * minf(1.0, climax * float(g["forest_seed_cap"])), float(g["forest_floor"]), float(g["forest_ceil"]))
+
+
+static func soil_step_for(soil: float, recovery_mod: float, flood: bool) -> float:
+	var g: Dictionary = REGROWTH
+	var growth: float = float(g["soil_base"]) + clampf(recovery_mod, 0.0, 1.0) * float(g["soil_mod"])
+	var out: float = clampf(soil + (1.0 - soil) * growth + float(g["soil_seed"]), float(g["soil_floor"]), float(g["soil_ceil"]))
+	if flood:
+		out = minf(float(g["flood_soil_ceil"]), out + float(g["flood_soil_bonus"]))
+	return out
+
+
+static func pollution_decay_for(rainfall: float) -> float:
+	var g: Dictionary = REGROWTH
+	return float(g["pollution_decay"]) + (float(g["rain_decay_bonus"]) if rainfall > float(g["rain_decay_threshold"]) else 0.0)
+
+
+static func disaster_deaths_for(kind: String, population: float, severity: float) -> float:
+	var d: Dictionary = DISASTERS
+	var rate: float = 0.0
+	if kind == "storm":
+		rate = float(d["storm_death_rate"])
+	elif kind == "wildfire":
+		rate = float(d["wildfire_death_rate"])
+	elif kind == "earthquake":
+		rate = float(d["earthquake_death_rate"])
+	return population * rate * severity
+
+
+static func epidemic_chance_for(population: float, health: float, water: float, pollution: float, density: float, resistance: float, volatility: float) -> float:
+	var e: Dictionary = EPIDEMIC
+	var chance: float = float(GameData.epidemic_config.get("base_chance", 0.0012)) * volatility
+	chance *= pow(maxf(1.0, population / float(e["pop_scale"])), float(e["pop_exponent"]))
+	chance *= 1.0 + maxf(0.0, float(e["health_ref"]) - health) * float(e["health_weight"]) + maxf(0.0, float(e["water_ref"]) - water) * float(e["water_weight"]) + pollution * float(e["pollution_weight"]) + maxf(0.0, density - float(e["density_ref"])) * float(e["density_weight"])
+	chance *= 1.0 - clampf(resistance, 0.0, float(e["resistance_cap"])) * float(e["resistance_weight"])
+	return chance
+
 
 static func monthly_step(world: WorldState) -> void:
 	# Anomaly countdown and recovery entries.
@@ -39,15 +135,16 @@ static func monthly_step(world: WorldState) -> void:
 				})
 				s.epidemic_severity = 0.0
 				s.epidemic_event = 0
-	if world.month in [2, 5, 8, 11]:
+	if world.month in CLIMATE["quarter_months"]:
 		_quarterly_step(world)
 
 
 static func _quarterly_step(world: WorldState) -> void:
 	# Deterministic slow climate cycles: ~110-year temperature wave, ~95-year rain wave.
-	var cycle_t: float = 0.55 * sin(TAU * float(world.year) / 110.0 + 0.8)
-	var cycle_rain: float = 1.0 + 0.08 * sin(TAU * float(world.year) / 95.0 + 1.7)
-	var season_idx: int = [0, 1, 2, 3][(world.month - 2) / 3]
+	var cycle: Dictionary = climate_cycle_for(float(world.year))
+	var cycle_t: float = float(cycle["temperature"])
+	var cycle_rain: float = float(cycle["rain"])
+	var season_idx: int = quarter_season_index_for(world.month)
 	# season_idx from months 2,5,8,11 => spring, summer, autumn, winter.
 	_update_season(world, season_idx, cycle_t, cycle_rain)
 	_regenerate_environment(world)
@@ -65,19 +162,13 @@ static func _quarterly_step(world: WorldState) -> void:
 
 
 static func _update_season(world: WorldState, season_idx: int, cycle_t: float, cycle_rain: float) -> void:
-	var season_temp: Array[float] = [0.25, 1.0, 0.05, -1.0]
-	var season_rain: Array[float] = [1.18, 0.92, 1.0, 0.78]
 	for r: RegionState in world.regions:
 		if not r.land:
 			continue
 		var lat: float = absf((float(r.y) + 0.5) / float(world.height) * 2.0 - 1.0)
-		var amp: float = 2.0 + 10.0 * lat
-		var seasonal: float = season_temp[season_idx] * amp
-		r.temp_current = r.temperature + cycle_t + seasonal
-		var rain_mult: float = season_rain[season_idx]
-		if r.temperature > 26.0 and season_idx == 1:
-			rain_mult *= 0.72
-		r.rain_current = maxf(0.0, r.rainfall / 12.0 * rain_mult * cycle_rain)
+		var weather: Dictionary = season_weather_for(season_idx, lat, cycle_t, cycle_rain, r.temperature, r.rainfall)
+		r.temp_current = float(weather["temperature"])
+		r.rain_current = float(weather["rainfall"])
 
 
 static func season_growth_factor(world: WorldState, region: RegionState) -> float:
@@ -108,23 +199,20 @@ static func _regenerate_environment(world: WorldState) -> void:
 		var forest_mod: float = owner.modifier("forest_recovery") if owner != null else 0.0
 		var soil_mod: float = owner.modifier("soil_recovery") if owner != null else 0.0
 		# Forest succession and stewardship.
-		var growth: float = 0.032 + clampf(forest_mod, 0.0, 1.0) * 0.085
-		r.forest = clampf(r.forest + (r.forest_climax - r.forest) * growth + 0.0015 * minf(1.0, r.forest_climax * 2.0), 0.01, 0.98)
+		r.forest = forest_step_for(r.forest, r.forest_climax, forest_mod)
 		# Soil recovery is slow; floods deposit fresh silt.
-		var soil_growth: float = 0.028 + clampf(soil_mod, 0.0, 1.0) * 0.08
-		r.soil_health = clampf(r.soil_health + (1.0 - r.soil_health) * soil_growth + 0.0015, 0.3, 1.08)
-		if r.anomaly == "flood":
-			r.soil_health = minf(1.12, r.soil_health + 0.035)
+		r.soil_health = soil_step_for(r.soil_health, soil_mod, r.anomaly == "flood")
 		# Pollution breaks down and washes away slowly.
-		var decay: float = 0.05 + (0.025 if r.rainfall > 1100.0 else 0.0)
+		var decay: float = pollution_decay_for(r.rainfall)
 		r.pollution = clampf(r.pollution * (1.0 - decay), 0.0, 1.0)
 
 
 static func _trigger_disasters(world: WorldState, season_idx: int, cycle_rain: float) -> void:
 	var rng: RandomNumberGenerator = world.rng("disasters")
-	var volatility: float = clampf(float(world.settings.get("volatility", 1.0)), 0.5, 1.5)
+	var d: Dictionary = DISASTERS
+	var volatility: float = clampf(float(world.settings.get("volatility", 1.0)), float(d["volatility_min"]), float(d["volatility_max"]))
 	for s: SettlementState in world.settlements:
-		if s.population < 30.0:
+		if s.population < float(d["min_population"]):
 			continue
 		var r: RegionState = world.region(s.region_id)
 		if r == null or not r.land or r.anomaly_months > 0 or r.disaster_cooldown > 0:
@@ -146,10 +234,11 @@ static func _trigger_disasters(world: WorldState, season_idx: int, cycle_rain: f
 
 
 static func _trigger_disaster(world: WorldState, r: RegionState, s: SettlementState, civ: CivilizationState, kind: String, severity: float, duration: int, title: String, text: String, causes: Array[String], immediate: String, icon: String) -> int:
+	var d: Dictionary = DISASTERS
 	r.anomaly = kind
-	r.anomaly_severity = clampf(severity, 0.1, 1.0)
+	r.anomaly_severity = clampf(severity, float(d["min_severity"]), float(d["max_severity"]))
 	r.anomaly_months = maxi(1, duration)
-	r.disaster_cooldown = 8
+	r.disaster_cooldown = int(d["cooldown"])
 	var eid: int = world.record_event("disaster", title, text, 3 if severity >= 0.62 else 2, {
 		"region_id": r.id, "settlement_id": s.id, "civ_ids": [civ.id] if civ != null else [],
 		"causes": causes, "immediate": immediate, "location": s.name, "icon": icon
@@ -247,7 +336,7 @@ static func _check_storm(world: WorldState, r: RegionState, s: SettlementState, 
 	var duration: int = rng.randi_range(int(ddef.get("min_duration", 1)), int(ddef.get("max_duration", 2)))
 	r.forest = clampf(r.forest - 0.06 * severity, 0.01, 0.98)
 	s.infrastructure = maxf(2.0, s.infrastructure - 6.0 * severity)
-	var deaths: float = s.population * 0.0025 * severity
+	var deaths: float = disaster_deaths_for("storm", s.population, severity)
 	_kill_population(s, deaths)
 	var causes: Array[String] = ["A coastal gale made landfall at %s." % s.name]
 	if season_idx == 2:
@@ -270,7 +359,7 @@ static func _check_wildfire(world: WorldState, r: RegionState, s: SettlementStat
 	var severity: float = rng.randf_range(float(ddef.get("min_severity", 0.4)), float(ddef.get("max_severity", 0.9)))
 	r.forest = clampf(r.forest - (0.22 + 0.32 * severity), 0.02, 0.98)
 	s.infrastructure = maxf(2.0, s.infrastructure - 4.0 * severity)
-	var deaths: float = s.population * 0.006 * severity
+	var deaths: float = disaster_deaths_for("wildfire", s.population, severity)
 	_kill_population(s, deaths)
 	var causes: Array[String] = ["Dry undergrowth and strong winds let a fire spread through the woods near %s." % s.name]
 	if r.rainfall < 900.0:
@@ -292,7 +381,7 @@ static func _check_earthquake(world: WorldState, r: RegionState, s: SettlementSt
 		return
 	var severity: float = rng.randf_range(float(ddef.get("min_severity", 0.3)), float(ddef.get("max_severity", 0.8)))
 	s.infrastructure = maxf(2.0, s.infrastructure - 16.0 * severity)
-	var deaths: float = s.population * 0.012 * severity
+	var deaths: float = disaster_deaths_for("earthquake", s.population, severity)
 	_kill_population(s, deaths)
 	# Sometimes a fragile building is damaged.
 	var damaged: String = ""
@@ -327,10 +416,12 @@ static func _trigger_epidemics(world: WorldState) -> void:
 	if GameData.epidemic_config.is_empty():
 		return
 	var rng: RandomNumberGenerator = world.rng("disasters")
-	var volatility: float = clampf(float(world.settings.get("volatility", 1.0)), 0.5, 1.5)
+	var d: Dictionary = DISASTERS
+	var e: Dictionary = EPIDEMIC
+	var volatility: float = clampf(float(world.settings.get("volatility", 1.0)), float(d["volatility_min"]), float(d["volatility_max"]))
 	var threshold: float = float(GameData.epidemic_config.get("crowding_threshold", 260.0))
 	for s: SettlementState in world.settlements:
-		if s.population < threshold * 0.6 or s.epidemic_months > 0:
+		if s.population < threshold * float(e["min_population_share"]) or s.epidemic_months > 0:
 			continue
 		var r: RegionState = world.region(s.region_id)
 		if r == null:
@@ -340,13 +431,10 @@ static func _trigger_epidemics(world: WorldState) -> void:
 		var health: float = float(services.get("health", 0.5))
 		var water: float = float(services.get("water", 0.6))
 		var resistance: float = float(services.get("plague_resistance", 0.0))
-		var chance: float = float(GameData.epidemic_config.get("base_chance", 0.0012)) * volatility
-		chance *= pow(maxf(1.0, s.population / 500.0), 1.15)
-		chance *= 1.0 + maxf(0.0, 0.85 - health) * 2.1 + maxf(0.0, 0.75 - water) * 1.2 + r.pollution * 1.5 + maxf(0.0, density - 1.0) * 1.5
-		chance *= 1.0 - clampf(resistance, 0.0, 0.85) * 0.7
+		var chance: float = epidemic_chance_for(s.population, health, water, r.pollution, density, resistance, volatility)
 		if rng.randf() > chance:
 			continue
-		var severity: float = rng.randf_range(0.3, 0.72)
+		var severity: float = rng.randf_range(float(e["severity_min"]), float(e["severity_max"]))
 		var duration: int = rng.randi_range(int(GameData.epidemic_config.get("min_duration", 4)), int(GameData.epidemic_config.get("max_duration", 12)))
 		s.epidemic_months = duration
 		s.epidemic_severity = severity
@@ -372,7 +460,7 @@ static func _trigger_epidemics(world: WorldState) -> void:
 static func _kill_population(s: SettlementState, deaths: float) -> void:
 	if deaths <= 0.0 or s.population <= 0.0:
 		return
-	deaths = minf(deaths, s.population * 0.5)
+	deaths = minf(deaths, s.population * float(DISASTERS["kill_cap"]))
 	var share: float = deaths / s.population
 	for cohort: String in ["children", "adults", "elders"]:
 		s.cohorts[cohort] = maxf(0.0, float(s.cohorts.get(cohort, 0.0)) * (1.0 - share))
