@@ -189,6 +189,21 @@ goods, workers, terrain requirements where relevant, optional technology require
   living realm is fully learned and every other living realm is within one science of mastery,
   the works threshold still opens the age; late-born breakaway realms also share their parent's
   later discoveries while at peace, so they are not stranded outside the learned world.
+- **Monuments:** completing a Great Work raises its monument in the realm's capital. Monuments
+  are stored on the settlement (`SettlementState.monuments`), belong to the place rather than the
+  builder, and therefore remain after conquest or the realm's fall. Each capital's monuments
+  appear on the map above the town: marble-and-gold structures shaped by category (viaduct arch,
+  green-domed agricultural hall, observatory, ironworks, civic tower, amphitheatre, columned
+  exchange or civic hall) at detail zoom, and category-coloured diamond markers at far zoom; up
+  to thirteen fan out on an arc that widens as the collection grows, and sizes ease down for
+  large collections at close zoom. Monuments draw over army markers, show a tooltip on hover,
+  and clicking one opens its settlement. The settlement inspector has a **Great Works** section
+  listing each standing monument with its category and description. In God Mode, the **Great
+  Works and monuments** card raises any unfinished Great Work by divine will (a completed work is
+  refused); the resulting chronicle entry and settlement history use truthful divine wording
+  instead of claiming years of labour, and an active project is left untouched. Legacy saves
+  backfill monuments for already completed works once per realm; a realm without a capital places
+  no monument.
 
 ### 4.5 Politics, culture, religion and society
 
@@ -398,8 +413,10 @@ and Manage worlds.
   a siege ring; occupied districts are hatched; breakaway realms and civil-war borders use rebel
   colours. Armies, battle clashes, revolts and rebel realms are clickable (inspect) and armies
   can be followed by the camera. Smooth zoom, pan, focus on double-click, camera follow, hover
-  tooltips and selection highlights. Graphics quality presets, LOD, reduced motion and
-  citizen/weather toggles.
+  tooltips and selection highlights. Completed Great Works stand as monuments above their
+  capitals: category-shaped marble-and-gold structures at detail zoom and coloured diamond
+  markers at far zoom, drawn over armies, with hover tooltips and click-to-open-settlement.
+  Graphics quality presets, LOD, reduced motion and citizen/weather toggles.
 - **Top bar:** identity and date, time controls (+ Month, + Year, + 10 Years), God Tools in God
   Mode, and modal shortcuts.
 - **Left rail:** twelve-layer selector and fit-map button; control hints.
@@ -408,8 +425,8 @@ and Manage worlds.
   culture/faith/society/citizen sections, Follow controls, and role-appropriate action controls.
 - **Ticker:** latest important event and a Timeline shortcut.
 - **Overlays:** title screen over a live generated showcase world; New World dialog with a real
-  preview and four roles; Save/Load; Settings; How to Play; Powers; God Tools (including army
-  and civil-war controls); Chronicle (with Religion and Society filters; wars, battles, sieges,
+  preview and four roles; Save/Load; Settings; How to Play; Powers; God Tools (including army,
+  civil-war and Great Work monument controls); Chronicle (with Religion and Society filters; wars, battles, sieges,
   conquests, revolts and civil wars are `war` entries); World Atlas; pause menu.
 - **Theme:** deep blue-slate surfaces, warm gold accent, Cormorant Garamond display type, Manrope
   body type, realm colour palette (plus a colorblind-safe alternative), high-contrast option,

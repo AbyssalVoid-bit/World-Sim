@@ -290,6 +290,41 @@ func _build() -> void:
 	_build_tech_law(world, civ)
 	_build_diplomacy(world, civ)
 	_build_events(world, civ, sel_settle)
+	_build_great_works(world, civ)
+
+
+func _build_great_works(world: WorldState, civ: CivilizationState) -> void:
+	var v: VBoxContainer = _add_card("Great Works and monuments", "Raise a Great Work at once in the selected realm's capital. Its monument appears on the map and in the settlement panel, and the realm gains its effects and prestige.")
+	var opts: Array = []
+	for wid: String in GameData.great_works:
+		opts.append([wid, str(GameData.great_works[wid].get("name", wid.capitalize()))])
+	opts.sort_custom(func(a: Array, b: Array) -> bool: return str(a[1]) < str(b[1]))
+	if opts.is_empty():
+		v.add_child(UIKit.dim_label("No Great Works are defined in this world."))
+		return
+	var default_work: String = str(opts[0][0])
+	if civ != null:
+		var all_done: bool = true
+		for item: Array in opts:
+			if not bool(civ.great_works.get(str(item[0]), false)):
+				default_work = str(item[0])
+				all_done = false
+				break
+		if all_done:
+			v.add_child(UIKit.dim_label("Every Great Work already stands in this realm."))
+			return
+	_option_row(v, "Great Work", "great_work", opts, default_work)
+	v.add_child(UIKit.wrapped("A divine command completes the work at once and leaves any project already under construction untouched. A work the realm has already completed cannot be raised twice.", 11, UITheme.faint()))
+	_flow(v, [
+		["Raise Great Work", "primary", func() -> void:
+			if _civ_id < 0:
+				_run(_need_civ())
+				return
+			var chosen: String = str(draft.get("great_work", ""))
+			if chosen == "":
+				chosen = default_work
+			_run(GodMode.raise_great_work(world, _civ_id, chosen))],
+	])
 
 
 func _add_card(title_text: String, desc: String = "") -> VBoxContainer:

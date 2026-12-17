@@ -627,6 +627,7 @@ static func start_revolt(world: WorldState, parent: CivilizationState, opts: Dic
 	var rebel: CivilizationState = CivilizationState.new()
 	rebel.id = world.civs.size()
 	rebel.alive = true
+	rebel.monuments_placed = true
 	rebel.founded_year = world.year
 	_copy_rebel_base(parent, rebel, world)
 	rebel.government = _rebel_government(parent, cause)

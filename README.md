@@ -60,6 +60,12 @@ culture, governments and history directly in **God Mode**.
   Industry and Enterprise, and Civic and Culture — each offer two branch works with small
   tradition-specific effects and a long capstone, so different realms finish on different paths
   and prestige totals.
+- **Great Works leave monuments on the map.** Completing a Great Work raises a marble-and-gold
+  monument in the realm's capital, shaped by the work's category at close zoom and shown as a
+  coloured diamond marker at world view. Monuments belong to the place and remain after conquest
+  or the fall of the realm; hover one for a tooltip and click it to open the settlement, whose
+  inspector lists its **Great Works** monuments. God Mode can raise any unfinished Great Work
+  without years of labour from the **Great Works and monuments** card.
 - **A causal chronicle.** Every event states what happened, where, when, who was involved, why
   it happened (with clickable earlier entries), what happened at once, and what followed.
 - **A living, painted world.** The custom-drawn map replaces flat hex fills with organic
@@ -190,8 +196,8 @@ window.
 The repository ships four headless Godot test entry points:
 
 ```bash
-# 768 data, simulation, causality, economy, diplomacy, war, armies, civil wars, Great Works,
-# crown ambitions, save/load and 400-year soak checks
+# 814 data, simulation, causality, economy, diplomacy, war, armies, civil wars, Great Works,
+# monuments, crown ambitions, save/load and 400-year soak checks
 # (the soak runs three seeded 400-year worlds in parallel and took about 7 minutes on the shared VM)
 godot --headless --path . --script res://tests/run_tests.gd
 
@@ -211,7 +217,7 @@ godot --headless --path . --script res://tests/deep_sim_tests.gd
 godot --headless --path . --script res://tests/ui_god_smoke.gd
 ```
 
-Current result on Godot 4.8 Stable (Linux): **768 passed, 0 failed** (730 fast checks plus 38
+Current result on Godot 4.8 Stable (Linux): **814 passed, 0 failed** (776 fast checks plus 38
 soak checks, about 7 minutes on the shared VM), deep-system tests pass (**233 checks**), UI smoke
 and God UI smoke exit with **0 errors**. The suite covers:
 
@@ -231,6 +237,11 @@ and God UI smoke exit with **0 errors**. The suite covers:
   complete, and reconcile legacy traditions through one helper (`ProgressSim.reconcile_tradition`:
   stored field, else active branch work and its completion persistence, else a single completed
   branch, else open for mixed branches);
+- Great Work monuments: completion raises a monument in the capital and records history, God
+  Mode raising and its divine wording, already-complete/unknown/dead/non-God guards, active
+  project preservation, ordering, save round-trips and ownership transfer, capital-less and
+  legacy backfill without duplicates, and the God UI smoke's raise → map hover/click →
+  inspector GREAT WORKS flow;
 - laws, cooldowns, tax clamping, reforms, costs, and cooldowns;
 - gifts, cooldowns, treaties, refusals, embargoes, and invalid kinds;
 - war declaration, battles, invariants during war, negotiated peace and truces;
@@ -317,7 +328,7 @@ export_presets.cfg     Web (no-threads) export preset
 - [Playtesting](docs/PLAYTESTING.md) — automated results, browser verification notes, findings,
   balance probes, and a manual checklist.
 - [Roadmap](docs/ROADMAP.md) — near- and long-term plans.
-- [Changelog](CHANGELOG.md) — what is in 0.11.0, 0.10.0, 0.9.0 and what was fixed along the way.
+- [Changelog](CHANGELOG.md) — what is new in 0.12.0, 0.11.0, 0.10.0 and 0.9.0 and what was fixed along the way.
 
 ## Design principles
 

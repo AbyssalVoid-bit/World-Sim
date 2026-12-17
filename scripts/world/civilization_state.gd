@@ -39,6 +39,9 @@ var great_work_tradition: String = ""
 var great_work_progress: float = 0.0
 var great_work_start_event: int = 0
 var last_great_work_event: int = 0
+# True once monuments for this realm's completed Great Works have been placed
+# (or there were none to backfill). Legacy saves backfill once on load.
+var monuments_placed: bool = false
 var laws: Dictionary = {}
 var law_cooldowns: Dictionary = {}
 var modifiers: Dictionary = {}
@@ -178,7 +181,8 @@ func to_dict() -> Dictionary:
 		"great_works": great_works.duplicate(true), "active_great_work": active_great_work,
 		"great_work_tradition": great_work_tradition,
 		"great_work_progress": great_work_progress, "great_work_start_event": great_work_start_event,
-		"last_great_work_event": last_great_work_event, "laws": laws.duplicate(true),
+		"last_great_work_event": last_great_work_event, "monuments_placed": monuments_placed,
+		"laws": laws.duplicate(true),
 		"law_cooldowns": law_cooldowns.duplicate(true), "modifiers": modifiers.duplicate(true),
 		"relations": relations.duplicate(true), "relation_reasons": relation_reasons.duplicate(true),
 		"goodwill": goodwill.duplicate(true),
@@ -279,6 +283,7 @@ static func from_dict(d: Dictionary, notable_lookup: Dictionary = {}) -> Civiliz
 	c.great_work_progress = maxf(0.0, float(d.get("great_work_progress", 0.0)))
 	c.great_work_start_event = int(d.get("great_work_start_event", 0))
 	c.last_great_work_event = int(d.get("last_great_work_event", 0))
+	c.monuments_placed = bool(d.get("monuments_placed", false))
 	c.laws = {}
 	for k: Variant in d.get("laws", {}):
 		c.laws[str(k)] = bool(d["laws"][k])

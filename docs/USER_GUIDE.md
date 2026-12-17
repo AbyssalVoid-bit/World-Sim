@@ -79,7 +79,9 @@ You rule **one realm**; all other realms remain autonomous. Select your capital 
   **Commerce and Communications**, **Industry and Enterprise**, and **Civic and Culture**. Starting
   the first branch work commits your realm to that tradition and locks the other two, so the realm
   can complete at most seven works. The final work of each tradition is a capstone that requires
-  six earlier completions and takes many decades to build.
+  six earlier completions and takes many decades to build. Completing a work raises a monument
+  in your capital: hover it on the map for its tooltip, click it to open the settlement, and find
+  it listed under **Great Works** in the settlement panel.
 
 ### God Mode
 
@@ -116,6 +118,11 @@ toasts the result. With nothing selected, cards that need a target show a hint i
   When a civil war is active it can be resolved as independence, autonomy, reforms or suppression,
   and the selected realm can be made to join the rebels or the parent realm. All of it happens
   live without resetting the world.
+- **Great Works and monuments** — pick any Great Work and raise it for the selected realm by
+  divine will. The work completes at once, applies its effects and prestige, and places its
+  monument in the realm's capital (or reports that no capital stands to hold it). Any project
+  already under construction is left untouched, and a work that is already complete cannot be
+  raised again.
 - **Shape history** — trigger a golden age, plague, migration wave, religious revival, a general
   unrest crisis (labelled Rebellion) or a great discovery in the selected realm. These use the
   same condition-driven event pipeline and cause chains as natural events. For a real breakaway
@@ -160,7 +167,10 @@ settlement or district to inspect it. **Double-click** any of them to smoothly f
 pointer. The lower-left hint lists the controls. The map itself is a painted, living view:
 organic coastlines, textured biomes, individual trees, mountain relief, animated rivers, roads,
 bridges, trade routes, caravans, boats, birds, smoke, fields, ports and settlement buildings that
-grow with population, tier and culture. Citizens move around their settlements at close zoom;
+grow with population, tier and culture. Completed Great Works stand above their capital as
+monuments: marble-and-gold structures shaped by the work's kind at close zoom, or coloured diamond
+markers at wide view; hover one for its name and click it to open the settlement. Citizens move
+around their settlements at close zoom;
 zoom in further or select Follow to track one. Zooming the map while following an army or
 citizen cancels follow mode and shows a short notice.
 
@@ -182,7 +192,7 @@ to the selection:
 - **District** — biome, owner, terrain, fertility, deposits, anomalies, and local history.
 - **Settlement** — population, housing, satisfaction, food coverage and months stored, clothing,
   infrastructure, workforce and unemployment, trade, treasury/wealth, income and taxes, governor,
-  public services, buildings, stores, class satisfaction, local culture and faith mix,
+  public services, buildings, **Great Works** monuments, stores, class satisfaction, local culture and faith mix,
   representative citizens, and local events. In Manage mode, your own settlements also show the
   action list (build, upgrade, roads, founding sites). In God Mode the God Tools modal can act on
   the selected settlement or district.

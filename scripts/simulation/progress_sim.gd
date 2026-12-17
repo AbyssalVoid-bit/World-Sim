@@ -28,6 +28,24 @@ static func work_branch(wid: String) -> String:
 	return str(GameData.great_works.get(wid, {}).get("branch", ""))
 
 
+static func ensure_monuments(world: WorldState) -> void:
+	# Backfill monuments once for legacy saves created before monuments existed.
+	# Each realm is handled once; monuments then remain on the settlement where
+	# they were raised, even if the realm later loses or abandons the capital.
+	if world == null:
+		return
+	for civ: CivilizationState in world.civs:
+		if civ.monuments_placed:
+			continue
+		civ.monuments_placed = true
+		var cap: SettlementState = world.settlement(civ.capital_id)
+		if cap == null:
+			continue
+		for wid: String in civ.great_works:
+			if bool(civ.great_works[wid]) and GameData.great_works.has(wid) and not cap.monuments.has(wid):
+				cap.monuments.append(wid)
+
+
 static func tradition_name(branch: String) -> String:
 	if branch == "":
 		return "No tradition"
@@ -308,7 +326,7 @@ static func simulate_month(world: WorldState) -> void:
 			_complete_work(world, civ)
 
 
-static func _complete_work(world: WorldState, civ: CivilizationState, extra_cause_id: int = 0) -> Dictionary:
+static func _complete_work(world: WorldState, civ: CivilizationState, extra_cause_id: int = 0, god_raised: bool = false) -> Dictionary:
 	var wid: String = civ.active_great_work
 	if wid == "" or not GameData.great_works.has(wid):
 		return {"completed": false}
@@ -323,12 +341,15 @@ static func _complete_work(world: WorldState, civ: CivilizationState, extra_caus
 	var span_text: String = "After long effort,"
 	if has_start_event:
 		span_text = "After %d %s," % [duration, "year" if duration == 1 else "years"]
+	if god_raised:
+		span_text = "By divine command,"
 	var completed_branch: String = work_branch(wid)
 	if completed_branch != "" and civ.great_work_tradition == "":
 		# Legacy saves with a completed rival work and an active branch project
 		# resolve to that active project's tradition once it completes.
 		civ.great_work_tradition = completed_branch
 	civ.great_works[wid] = true
+	civ.monuments_placed = true
 	civ.active_great_work = ""
 	civ.great_work_progress = 0.0
 	civ.great_work_start_event = 0
@@ -343,28 +364,50 @@ static func _complete_work(world: WorldState, civ: CivilizationState, extra_caus
 	var region_id: int = cap.region_id if cap != null else -1
 	var eff_text: String = TechnologySim.effects_summary(def.get("effects", {}))
 	var causes: Array[String] = ["%s invested years of scholarly and public effort in the %s." % [civ.name, wname]]
+	if god_raised:
+		causes = ["A divine command raised the %s without years of labour." % wname]
 	var cause_ids: Array[int] = []
-	if start_event > 0 and has_start_event:
+	if not god_raised and start_event > 0 and has_start_event:
 		cause_ids.append(start_event)
 	if extra_cause_id > 0 and not cause_ids.has(extra_cause_id):
 		cause_ids.append(extra_cause_id)
-	if civ.mastery_event_id > 0 and not cause_ids.has(civ.mastery_event_id):
+	if not god_raised and civ.mastery_event_id > 0 and not cause_ids.has(civ.mastery_event_id):
 		cause_ids.append(civ.mastery_event_id)
 	var title: String = "%s completes the %s" % [civ.name, wname]
 	if first_world:
 		title = "%s completes the first %s in the world" % [civ.name, wname]
+	if god_raised:
+		title = "%s raises the %s by divine will" % [civ.name, wname]
+		if first_world:
+			title = "%s raises the first %s in the world by divine will" % [civ.name, wname]
+	var body_text: String = "%s %s has completed the %s in %s." % [span_text, civ.name, wname, loc]
+	if god_raised:
+		body_text = "By divine command, %s raised the %s in %s." % [civ.name, wname, loc]
 	var eid: int = world.record_event("work", title,
-		"%s %s has completed the %s in %s. %s %s" % [span_text, civ.name, wname, loc, str(def.get("description", "")), "It will long serve the realm: %s." % eff_text],
+		"%s %s %s" % [body_text, str(def.get("description", "")), "It will long serve the realm: %s." % eff_text],
 		3, {"civ_ids": [civ.id], "settlement_id": cap.id if cap != null else -1, "region_id": region_id,
 			"causes": causes, "cause_ids": cause_ids,
 			"immediate": "The realm gains %s and %d prestige." % [eff_text, int(round(float(def.get("prestige", 6.0))))],
 			"location": loc, "icon": "sun"})
 	civ.last_great_work_event = eid
-	civ.log_decision("Completed the %s — %d prestige won." % [wname, int(round(float(def.get("prestige", 6.0))))], world.year)
+	if god_raised:
+		civ.log_decision("Raised the %s by divine will — %d prestige won." % [wname, int(round(float(def.get("prestige", 6.0))))], world.year)
+	else:
+		civ.log_decision("Completed the %s — %d prestige won." % [wname, int(round(float(def.get("prestige", 6.0))))], world.year)
 	if cap != null:
-		cap.add_history("Year %d — The %s was completed." % [world.year, wname])
+		# The completed work becomes a standing monument on the map and in the
+		# settlement panel. It stays there regardless of later conquest.
+		if not cap.monuments.has(wid):
+			cap.monuments.append(wid)
+		if god_raised:
+			cap.add_history("Year %d — The %s was raised as a monument by divine will." % [world.year, wname])
+		else:
+			cap.add_history("Year %d — The %s was completed." % [world.year, wname])
 	if civ.ruler != null:
-		civ.ruler.add_history("Year %d — Saw the %s completed." % [world.year, wname])
+		if god_raised:
+			civ.ruler.add_history("Year %d — Saw the %s raised by divine will." % [world.year, wname])
+		else:
+			civ.ruler.add_history("Year %d — Saw the %s completed." % [world.year, wname])
 	return {"completed": true, "event_id": eid, "work_id": wid}
 
 

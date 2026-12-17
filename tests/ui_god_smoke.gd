@@ -28,6 +28,15 @@ func _find_button(node: Node, text: String) -> Button:
 	return null
 
 
+func _text_contains(node: Node, needle: String) -> bool:
+	if node is Label and (node as Label).text.contains(needle):
+		return true
+	for child: Node in node.get_children():
+		if _text_contains(child, needle):
+			return true
+	return false
+
+
 func _press(text: String) -> bool:
 	var b: Button = _find_button(app.overlays, text)
 	if b == null:
@@ -189,6 +198,74 @@ func _run() -> void:
 	await process_frame
 	if civ.prestige <= prestige_before:
 		_fail("Golden Age button did not raise prestige")
+	# Great Works and monuments: raise one through the God card, then check the
+	# map marker, hit test, hover, click and settlement panel.
+	var gw_ids: Array = GameData.great_works.keys()
+	gw_ids.sort()
+	var gw_pick: String = ""
+	for gwid: String in gw_ids:
+		if not bool(civ.great_works.get(gwid, false)):
+			gw_pick = gwid
+			break
+	if gw_pick == "":
+		_fail("no uncompleted Great Work available for the God monument smoke")
+	else:
+		app.overlays._god_draft["great_work"] = gw_pick
+		app.overlays.refresh_current()
+		await process_frame
+		var works_before: int = ProgressSim.completed_count(civ)
+		if _press("Raise Great Work"):
+			await process_frame
+			await process_frame
+			if ProgressSim.completed_count(civ) <= works_before:
+				_fail("Raise Great Work button did not complete a Great Work")
+			var gw_cap: SettlementState = world.settlement(civ.capital_id)
+			if gw_cap == null or not gw_cap.monuments.has(gw_pick):
+				_fail("raised Great Work did not get a monument in the capital")
+			else:
+				app.close_modal()
+				await process_frame
+				app.set_selection({"type": "civ", "id": other.id})
+				await process_frame
+				var gw_region: RegionState = world.region(gw_cap.region_id)
+				var gw_rad: float = app.world_map.R * app.world_map.zoom
+				var gw_c: Vector2 = app.world_map._screen_center(gw_region)
+				var gw_sr: float = app.world_map._settle_radius(gw_cap, gw_rad)
+				var gw_pos: Vector2 = Vector2(-1.0, -1.0)
+				for gwp: Dictionary in app.world_map._monument_positions(gw_cap, gw_c, gw_sr):
+					if str(gwp.get("wid", "")) == gw_pick:
+						gw_pos = gwp["pos"]
+				if gw_pos.x < 0.0:
+					_fail("map produced no monument position for the raised work")
+				else:
+					var mhit: Dictionary = app.world_map._monument_at(gw_pos)
+					if int(mhit.get("sid", -1)) != gw_cap.id or str(mhit.get("wid", "")) != gw_pick:
+						_fail("monument hit test did not find the raised work")
+					# Monuments draw above army markers and are checked before them, so
+					# hovering and clicking the marker targets the monument while a
+					# real army is mustered in the capital district.
+					var gw_muster: Dictionary = GodMode.spawn_army(world, {"civ_id": other.id, "region_id": gw_cap.region_id, "strength": 20.0})
+					var gw_army: ArmyState = world.army(int(gw_muster.get("army_id", -1)))
+					if gw_army == null:
+						_fail("could not muster an army in the monument district for the priority smoke")
+					app.world_map._update_hover(gw_pos)
+					if app.world_map._hover_monument_wid != gw_pick or app.world_map._hover_monument_sid != gw_cap.id:
+						_fail("monument hover did not target the raised work")
+					app.world_map._handle_click(gw_pos)
+					await process_frame
+					await process_frame
+					if str(app.selection.get("type", "")) != "settlement" or int(app.selection.get("id", -1)) != gw_cap.id:
+						_fail("clicking a monument did not open its settlement")
+					if not _text_contains(app.hud.inspector, "GREAT WORKS"):
+						_fail("settlement inspector has no Great Works section for a monument")
+					if not _text_contains(app.hud.inspector, str(GameData.great_works[gw_pick].get("name", ""))):
+						_fail("settlement inspector does not name the raised monument")
+					if gw_army != null:
+						world.armies.erase(gw_army)
+				app.world_map._on_mouse_exited()
+				app.open_modal("god")
+				await process_frame
+				await process_frame
 	# Create realm.
 	app.overlays._god_draft["new_civ_name"] = "Testland"
 	app.overlays._god_draft["new_civ_pop"] = "260"

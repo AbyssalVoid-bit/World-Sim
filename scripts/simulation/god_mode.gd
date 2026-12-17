@@ -60,6 +60,7 @@ static func create_civilization(world: WorldState, args: Dictionary = {}) -> Dic
 	var civ: CivilizationState = CivilizationState.new()
 	civ.id = world.civs.size()
 	civ.alive = true
+	civ.monuments_placed = true
 	civ.founded_year = world.year
 	var ckeys: Array = GameData.cultures.keys()
 	civ.culture_id = str(args.get("culture_id", ""))
@@ -693,6 +694,56 @@ static func influence_leader(world: WorldState, civ_id: int, mode: String = "rep
 			"causes": ["A divine gift of presence turned a ruler into a charismatic figure."], "immediate": "Legitimacy and stability rise; the ruler becomes charismatic.", "icon": "crown"})
 		return {"ok": true, "message": "%s's ruler becomes a charismatic leader." % civ.name}
 	return {"ok": false, "message": "Unknown leadership action."}
+
+
+static func raise_great_work(world: WorldState, civ_id: int, wid: String = "") -> Dictionary:
+	# A God can raise any Great Work at once. The work completes through the
+	# normal path (effects, prestige, event, monument), but the completion text
+	# says plainly that divine will raised it, not years of labour.
+	var guard: Dictionary = _require_god(world)
+	if not bool(guard["ok"]):
+		return guard
+	var civ: CivilizationState = world.civ(civ_id)
+	if civ == null or not civ.alive:
+		return {"ok": false, "message": "Select a living civilization."}
+	if wid == "":
+		for candidate: String in GameData.great_works:
+			if not bool(civ.great_works.get(candidate, false)):
+				wid = candidate
+				break
+	if not GameData.great_works.has(wid):
+		return {"ok": false, "message": "Unknown Great Work."}
+	var wname: String = str(GameData.great_works[wid].get("name", wid))
+	if bool(civ.great_works.get(wid, false)):
+		return {"ok": false, "message": "The %s is already complete in %s." % [wname, civ.name]}
+	var prev_work: String = civ.active_great_work
+	var prev_progress: float = civ.great_work_progress
+	var prev_start: int = civ.great_work_start_event
+	if prev_work != wid:
+		civ.active_great_work = wid
+		civ.great_work_progress = 0.0
+		civ.great_work_start_event = 0
+	var res: Dictionary = ProgressSim._complete_work(world, civ, 0, true)
+	if not bool(res.get("completed", false)):
+		if prev_work != wid:
+			civ.active_great_work = prev_work
+			civ.great_work_progress = prev_progress
+			civ.great_work_start_event = prev_start
+		return {"ok": false, "message": "The Great Work could not be raised."}
+	# Leave an existing project under construction untouched when a different
+	# work is raised. Raising the active work itself completes it as normal.
+	if prev_work != "" and prev_work != wid:
+		civ.active_great_work = prev_work
+		civ.great_work_progress = prev_progress
+		civ.great_work_start_event = prev_start
+	var cap: SettlementState = world.settlement(civ.capital_id)
+	var loc: String = cap.name if cap != null else civ.name
+	var msg: String = "%s raises the %s by divine will." % [civ.name, wname]
+	if cap != null and cap.monuments.has(wid):
+		msg += " Its monument now stands in %s." % loc
+	else:
+		msg += " No capital stands to hold its monument."
+	return {"ok": true, "message": msg, "work_id": wid, "event_id": int(res.get("event_id", 0)), "settlement_id": cap.id if cap != null else -1}
 
 
 static func trigger_event(world: WorldState, kind: String, civ_id: int = -1, sid: int = -1) -> Dictionary:

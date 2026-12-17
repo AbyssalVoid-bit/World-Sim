@@ -687,6 +687,7 @@ static func _finish_foundation(world: WorldState) -> void:
 	ReligionSim.initialize_world(world)
 	SocietySim.initialize_world(world)
 	AmbitionSim.initialize_world(world)
+	ProgressSim.ensure_monuments(world)
 	# Prices start at base values.
 	for rid: String in GameData.resources:
 		world.prices[rid] = float(GameData.resources[rid].get("base_price", 1.0))

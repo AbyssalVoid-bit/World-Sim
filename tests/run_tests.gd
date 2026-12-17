@@ -33,6 +33,7 @@ func _init() -> void:
 		["technology and diffusion", Callable(self, "_test_technology")],
 		["late-game Great Works", Callable(self, "_test_great_works")],
 		["Great Work tradition rules", Callable(self, "_test_great_work_traditions")],
+		["Great Work monuments", Callable(self, "_test_monuments")],
 		["politics, laws, and reform", Callable(self, "_test_politics")],
 		["crown ambitions", Callable(self, "_test_crown_ambitions")],
 		["diplomacy", Callable(self, "_test_diplomacy")],
@@ -1293,6 +1294,146 @@ func _test_politics() -> void:
 		_ok(not bool(chk2.get("ok", true)), "second reform is blocked by cooldown")
 		var last: Dictionary = w.events[w.events.size() - 1]
 		_ok(last.has("causes") and not (last.get("causes", []) as Array).is_empty(), "reform event records its cause")
+
+
+func _test_monuments() -> void:
+	var w: WorldState = WorldGen.generate(8642, {"size": "small", "mode": "god"})
+	var civ: CivilizationState = w.alive_civs()[0]
+	var other: CivilizationState = w.alive_civs()[1] if w.alive_civs().size() > 1 else null
+	var cap: SettlementState = w.settlement(civ.capital_id)
+	_ok(cap != null, "monuments test realm has a capital")
+	if cap == null:
+		return
+	var total_mon: int = 0
+	for s0: SettlementState in w.settlements:
+		total_mon += s0.monuments.size()
+	_ok(total_mon == 0, "a new world has no Great Work monuments")
+	_ok(civ.monuments_placed and (other == null or other.monuments_placed), "new realms start with monument backfill already settled")
+	for tid: String in GameData.technologies:
+		civ.techs[tid] = true
+	civ.treasury = 12000.0
+	for gid: String in WORK_TEST_GOODS:
+		cap.inventory[gid] = float(cap.inventory.get(gid, 0.0)) + 900.0
+	var s1: Dictionary = ProgressSim.start_work(w, civ, "grand_trunk_rail", true)
+	_ok(bool(s1.get("ok", false)), "Great Work starts for the monument test: %s" % str(s1))
+	var done1: Dictionary = ProgressSim.add_progress(w, civ, 99999.0, 0)
+	_ok(bool(done1.get("completed", false)), "normal Great Work completion finishes")
+	_ok(cap.monuments.size() == 1 and cap.monuments[0] == "grand_trunk_rail", "completing a Great Work raises its monument in the capital")
+	_ok(civ.monuments_placed, "completion marks the realm's monuments as placed")
+	var ev1: Dictionary = Chronicle.event_by_id(w, int(done1.get("event_id", 0)))
+	_ok(str(ev1.get("title", "")).contains("completes the") and not str(ev1.get("text", "")).contains("divine"), "normal completion event keeps its ordinary wording")
+	_ok(str(ev1.get("text", "")).contains("It will long serve the realm") and (ev1.get("causes", []) as Array).size() > 0, "normal completion event keeps its causes and result")
+	var hist_hit: bool = false
+	for line: String in cap.log:
+		if line.contains("was completed"):
+			hist_hit = true
+	_ok(hist_hit, "settlement history records the completed Great Work")
+	var s2: Dictionary = ProgressSim.start_work(w, civ, "agricultural_college", true)
+	_ok(bool(s2.get("ok", false)), "a second common Great Work starts: %s" % str(s2))
+	ProgressSim.add_progress(w, civ, 99999.0, 0)
+	_ok(cap.monuments.size() == 2 and cap.monuments[0] == "grand_trunk_rail" and cap.monuments[1] == "agricultural_college", "monuments keep the order in which works were completed")
+	ProgressSim.ensure_monuments(w)
+	ProgressSim.ensure_monuments(w)
+	_ok(cap.monuments.size() == 2, "ensure_monuments is idempotent for an up-to-date world")
+	var cap_dict: Dictionary = cap.to_dict()
+	_ok(typeof(cap_dict.get("monuments")) == TYPE_ARRAY and (cap_dict["monuments"] as Array).has("grand_trunk_rail"), "settlement dict serializes monuments")
+	var cap_rt: SettlementState = SettlementState.from_dict(cap_dict)
+	_ok(cap_rt.monuments == cap.monuments, "settlement monuments survive a save round trip")
+	var civ_rt: CivilizationState = CivilizationState.from_dict(civ.to_dict())
+	_ok(civ_rt.monuments_placed, "civilization monument flag survives a save round trip")
+	var owned_copy: Dictionary = cap_dict.duplicate(true)
+	owned_copy["civ_id"] = 999
+	var cap_new_owner: SettlementState = SettlementState.from_dict(owned_copy)
+	_ok(cap_new_owner.monuments == cap.monuments, "monuments stay with the settlement under a new owner")
+	var old_s: SettlementState = SettlementState.from_dict({"id": 7, "name": "Old Town"})
+	_ok(old_s.monuments.is_empty(), "a legacy settlement entry loads with no monuments")
+	var old_c: CivilizationState = CivilizationState.from_dict({"id": 3, "name": "Old Realm"})
+	_ok(not old_c.monuments_placed, "a legacy civilization entry starts with the monument flag unset")
+	var legacy: WorldState = WorldState.from_dict(w.to_dict())
+	for ls: SettlementState in legacy.settlements:
+		ls.monuments.clear()
+	for lc: CivilizationState in legacy.civs:
+		lc.monuments_placed = false
+	ProgressSim.ensure_monuments(legacy)
+	var lcap: SettlementState = legacy.settlement(civ.capital_id)
+	_ok(lcap != null and lcap.monuments.size() == 2 and lcap.monuments.has("grand_trunk_rail") and lcap.monuments.has("agricultural_college"), "legacy backfill places monuments for completed works in the capital")
+	var flags_ok: bool = true
+	for lc2: CivilizationState in legacy.civs:
+		if not lc2.monuments_placed:
+			flags_ok = false
+	_ok(flags_ok, "legacy backfill marks every realm once")
+	ProgressSim.ensure_monuments(legacy)
+	_ok(lcap != null and lcap.monuments.size() == 2, "a second legacy backfill adds no duplicate monuments")
+	if other != null:
+		other.monuments_placed = false
+		other.great_works["national_museum"] = true
+		var old_cap_id: int = other.capital_id
+		other.capital_id = 999999
+		ProgressSim.ensure_monuments(w)
+		_ok(other.monuments_placed, "legacy backfill marks a realm with no valid capital without crashing")
+		var stray_found: bool = false
+		for s3: SettlementState in w.settlements:
+			if s3.monuments.has("national_museum"):
+				stray_found = true
+		_ok(not stray_found, "a realm without a capital places no stray monument")
+		other.capital_id = old_cap_id
+		other.great_works.erase("national_museum")
+	var prestige_before: float = civ.prestige
+	var events_before: int = w.events.size()
+	var raise_res: Dictionary = GodMode.raise_great_work(w, civ.id, "national_academy")
+	_ok(bool(raise_res.get("ok", false)), "God Mode raises a Great Work: %s" % str(raise_res.get("message", "")))
+	_ok(bool(civ.great_works.get("national_academy", false)) and cap.monuments.has("national_academy"), "a God-raised work completes and gains a monument")
+	_ok(civ.prestige > prestige_before, "a God-raised work still grants its prestige")
+	var gev: Dictionary = Chronicle.event_by_id(w, int(raise_res.get("event_id", 0)))
+	_ok(str(gev.get("title", "")).contains("by divine will") and str(gev.get("text", "")).begins_with("By divine command,"), "God-raised event states divine will instead of years of labour")
+	_ok(not str(gev.get("text", "")).contains("After long effort") and not str(gev.get("text", "")).contains("invested years"), "God-raised event does not claim long labour")
+	var gh: bool = false
+	for line2: String in cap.log:
+		if line2.contains("National Academy") and line2.contains("divine will"):
+			gh = true
+	_ok(gh, "settlement history records the divine raising")
+	_ok(w.events.size() >= events_before + 1 and str(raise_res.get("message", "")).contains(cap.name), "God raising reports where the monument stands")
+	var mon_after: int = cap.monuments.size()
+	var dup_res: Dictionary = GodMode.raise_great_work(w, civ.id, "national_academy")
+	_ok(not bool(dup_res.get("ok", true)) and str(dup_res.get("message", "")).contains("already complete") and cap.monuments.size() == mon_after, "raising an already complete work is refused cleanly")
+	var active_work: String = "public_health_institute"
+	var s3b: Dictionary = ProgressSim.start_work(w, civ, active_work, true)
+	_ok(bool(s3b.get("ok", false)), "an active work starts before the God raise: %s" % str(s3b))
+	civ.great_work_progress = 123.5
+	var active_event: int = civ.great_work_start_event
+	var raise2: Dictionary = GodMode.raise_great_work(w, civ.id, "central_bank")
+	_ok(bool(raise2.get("ok", false)) and bool(civ.great_works.get("central_bank", false)), "God can raise a branch work while another project is active")
+	_ok(civ.active_great_work == active_work and absf(civ.great_work_progress - 123.5) < 0.001 and civ.great_work_start_event == active_event, "raising another work leaves the active project untouched")
+	_ok(civ.great_work_tradition == "commerce", "completing a branch work sets the realm's tradition")
+	var raise3: Dictionary = GodMode.raise_great_work(w, civ.id, "national_museum")
+	_ok(bool(raise3.get("ok", false)) and bool(civ.great_works.get("national_museum", false)), "God can still raise a rival-tradition work")
+	var cap_saved: int = civ.capital_id
+	civ.capital_id = 999999
+	var raise4: Dictionary = GodMode.raise_great_work(w, civ.id, "telegraph_post")
+	_ok(bool(raise4.get("ok", false)) and bool(civ.great_works.get("telegraph_post", false)), "God raise succeeds even without a capital: %s" % str(raise4.get("message", "")))
+	_ok(int(raise4.get("settlement_id", -2)) == -1 and str(raise4.get("message", "")).contains("No capital"), "a capital-less God raise reports that no monument stands")
+	var gev4: Dictionary = Chronicle.event_by_id(w, int(raise4.get("event_id", 0)))
+	_ok(str(gev4.get("location", "")) == civ.name and int(gev4.get("settlement_id", -1)) == -1, "capital-less completion event names the realm, not a fake city")
+	civ.capital_id = cap_saved
+	var bad_work: Dictionary = GodMode.raise_great_work(w, civ.id, "not_a_work")
+	_ok(not bool(bad_work.get("ok", true)) and str(bad_work.get("message", "")).contains("Unknown"), "unknown Great Work is refused")
+	var bad_civ: Dictionary = GodMode.raise_great_work(w, 99999, "central_bank")
+	_ok(not bool(bad_civ.get("ok", true)) and str(bad_civ.get("message", "")).contains("living"), "missing or dead realm is refused")
+	var nw: WorldState = WorldGen.generate(8642, {"size": "small", "mode": "steward"})
+	var nw_civ: CivilizationState = nw.alive_civs()[0]
+	var non_god: Dictionary = GodMode.raise_great_work(nw, nw_civ.id, "grand_trunk_rail")
+	_ok(not bool(non_god.get("ok", true)) and str(non_god.get("message", "")).contains("God Mode"), "God raise is refused outside a God Mode world")
+	var null_res: Dictionary = GodMode.raise_great_work(null, 0, "grand_trunk_rail")
+	_ok(not bool(null_res.get("ok", true)) and str(null_res.get("message", "")).contains("No world"), "God raise handles a missing world cleanly")
+	var w_rt: WorldState = WorldState.from_dict(w.to_dict())
+	var rt_cap: SettlementState = w_rt.settlement(cap.id)
+	_ok(rt_cap != null and rt_cap.monuments.has("national_academy"), "monuments survive a whole-world save round trip")
+	if other != null:
+		var ocap: SettlementState = w_rt.settlement(other.capital_id)
+		var other_has: bool = false
+		if ocap != null and not ocap.monuments.is_empty():
+			other_has = true
+		_ok(not other_has, "one realm's raises do not place monuments in another realm's capital")
 
 
 func _test_crown_ambitions() -> void:

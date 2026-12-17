@@ -619,6 +619,17 @@ func _build_settlement(world: WorldState, sid: int) -> void:
 			bflow.add_child(UIKit.chip("%s %d" % [GameData.building_name(bid), int(s.buildings[bid])], UITheme.panel_hi(), UITheme.text(), 10))
 	if s.buildings.is_empty():
 		bcard.add_child(UIKit.dim_label("No buildings stand here yet."))
+	# Great Works monuments raised in this settlement. They belong to the place,
+	# so they remain listed even after a change of ruler or realm.
+	if not s.monuments.is_empty():
+		_section("Great Works")
+		var gw_card: VBoxContainer = _card_vbox(12, 8)
+		for wid_m: String in s.monuments:
+			var mwdef: Dictionary = GameData.great_works.get(wid_m, {})
+			if mwdef.is_empty():
+				continue
+			gw_card.add_child(UIKit.label("★ " + str(mwdef.get("name", wid_m.capitalize())), 12, UITheme.accent(), false, true))
+			gw_card.add_child(UIKit.wrapped("%s monument. %s" % [str(mwdef.get("category", "Great Work")), str(mwdef.get("description", ""))], 11, UITheme.dim()))
 	# History chart and log.
 	_section("Local history")
 	var hp: Array = _hist_points(s.history, "pop")

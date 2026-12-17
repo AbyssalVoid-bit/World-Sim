@@ -56,6 +56,9 @@ var event_ids: Array[int] = []
 var citizens: Array = []
 var faith_mix: Dictionary = {}
 var culture_mix: Dictionary = {}
+# Completed Great Works whose monuments stand in this settlement. Monuments
+# belong to the place, not to the realm, so they outlast conquest and collapse.
+var monuments: Array[String] = []
 
 
 func tier_for_population(pop: float) -> String:
@@ -124,7 +127,7 @@ func to_dict() -> Dictionary:
 		"last_migration_event_year": last_migration_event_year,
 		"history": history.duplicate(true), "log": log.duplicate(), "event_ids": event_ids.duplicate(),
 		"citizens": citizens.duplicate(true), "faith_mix": faith_mix.duplicate(true),
-		"culture_mix": culture_mix.duplicate(true)
+		"culture_mix": culture_mix.duplicate(true), "monuments": monuments.duplicate()
 	}
 
 
@@ -199,6 +202,13 @@ static func from_dict(d: Dictionary) -> SettlementState:
 				s.citizens.append((ce as Dictionary).duplicate(true))
 	s.faith_mix = _float_dict(d.get("faith_mix", {}))
 	s.culture_mix = _float_dict(d.get("culture_mix", {}))
+	s.monuments.clear()
+	var raw_mon: Variant = d.get("monuments", [])
+	if typeof(raw_mon) == TYPE_ARRAY:
+		for mw: Variant in raw_mon:
+			var mws: String = str(mw)
+			if mws != "" and not s.monuments.has(mws):
+				s.monuments.append(mws)
 	return s
 
 

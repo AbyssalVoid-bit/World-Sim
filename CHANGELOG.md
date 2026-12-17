@@ -90,6 +90,23 @@ All notable changes to WORLDSEED are recorded here. The format follows
 
 ### Added
 
+- **Great Work monuments on the map and in the settlement panel:** completing a Great Work now
+  raises its monument in the realm's capital (`SettlementState.monuments`), and realms mark
+  `CivilizationState.monuments_placed` so each realm is backfilled once. Monuments belong to the
+  settlement where they stand, so they survive conquest and the fall of the realm that raised
+  them. Capitals show their monuments above the town on the map: an arc of marble-and-gold
+  structures shaped by category (viaduct arch, green-domed agricultural hall, observatory,
+  ironworks, civic tower, amphitheatre, columned exchange or hall) at detail zoom, and
+  category-coloured diamond markers at far zoom; monuments draw over army markers, show a tooltip
+  on hover, and a click opens their settlement. The settlement inspector gained a **Great Works**
+  section listing each monument with its category and description, and settlement history and
+  the chronicle record each raising. Older saves backfill monuments for completed works once via
+  `ProgressSim.ensure_monuments`; a capital-less realm places no stray monument, repeated
+  backfill adds no duplicates, and a new world starts with none. The God Tools card **Great Works
+  and monuments** raises any unfinished Great Work by divine will without years of labour, with its own
+  truthful event and history wording ("By divine command…"), leaving any active project
+  untouched. Automated coverage adds a 46-check `Great Work monuments` group plus map
+  hover/click/inspector checks in the God UI smoke.
 - **Crown ambitions (`AmbitionSim`):** every ruler adopts a defining aim for the realm from
   their persona and the realm's situation: a land of plenty (population), a full treasury
   (treasury), a wider realm (districts), a lamp of learning (technologies), a monument for

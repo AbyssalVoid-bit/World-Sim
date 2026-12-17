@@ -67,8 +67,16 @@ Delivered in this pass:
 
 ## 0.12 — Deeper simulation and emergent story (in progress)
 
-Delivered in the crown-ambitions pass:
+Delivered in the 0.12 passes:
 
+- **Great Work monuments (part of Economy and infrastructure depth):** completing a Great Work
+  raises its monument in the realm's capital, stored on the settlement so it remains after
+  conquest or the fall of the realm. Capitals show monuments on the map above the town —
+  category-shaped marble-and-gold structures at detail zoom and category-coloured diamond
+  markers at far zoom — with hover tooltips and click-to-open-settlement; the settlement
+  inspector lists standing monuments under **Great Works**. Saves backfill monuments for
+  completed works once, and God Tools can raise an unfinished Great Work by divine will from the
+  **Great Works and monuments** card. Completion events, history and tests record the raising.
 - **Crown ambitions (part of Better AI narratives):** every ruler adopts a defining aim for the
   realm from their persona and the realm's needs (a land of plenty, a full treasury, a wider
   realm, a lamp of learning, a monument for the ages, or a name for the age). Realm and ruler
@@ -82,7 +90,7 @@ Delivered in the crown-ambitions pass:
 Remaining for 0.12:
 
 - **Economy and infrastructure depth:** guilds, credit, tolls, more visible trade goods and
-  disruption events; Great Works and wonders shown on the map as monuments.
+  disruption events.
 - **Conflict and diplomacy follow-ups:** a player-drafted peace-terms screen (cession,
   indemnity, truce length), naval warfare and blockades, and ruler war aims beyond the current
   war-score settlement.

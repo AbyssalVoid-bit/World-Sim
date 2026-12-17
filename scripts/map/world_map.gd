@@ -72,6 +72,8 @@ var _hover_building_id: String = ""
 var _hover_army: int = -1
 var _hover_battle: int = -1
 var _hover_revolt: int = -1
+var _hover_monument_sid: int = -1
+var _hover_monument_wid: String = ""
 var _max_pop: float = 1.0
 var _max_prod: float = 1.0
 var _label_ids: Dictionary = {}
@@ -126,6 +128,8 @@ func set_world(new_world: WorldState) -> void:
 	_hover_army = -1
 	_hover_battle = -1
 	_hover_revolt = -1
+	_hover_monument_sid = -1
+	_hover_monument_wid = ""
 	_hover_citizen_sid = -1
 	_hover_building_sid = -1
 	_cam_easing = false
@@ -489,7 +493,7 @@ func _gui_input(event: InputEvent) -> void:
 func _update_hover(pos: Vector2) -> void:
 	var hb0: int = _battle_core_at(pos)
 	if hb0 >= 0:
-		if _hover_battle != hb0 or _hover_army != -1 or _hover_revolt != -1 or _hover_settlement != -1 or _hover_region != -1:
+		if _hover_battle != hb0 or _hover_army != -1 or _hover_revolt != -1 or _hover_settlement != -1 or _hover_region != -1 or _hover_monument_sid != -1 or _hover_monument_wid != "":
 			_hover_army = -1
 			_hover_revolt = -1
 			_hover_battle = hb0
@@ -499,13 +503,35 @@ func _update_hover(pos: Vector2) -> void:
 			_hover_citizen_id = -1
 			_hover_building_sid = -1
 			_hover_building_id = ""
+			_hover_monument_sid = -1
+			_hover_monument_wid = ""
+			queue_redraw()
+		return
+	# Monuments draw above army markers, so a pointer on a monument targets it
+	# first; battle clash cores still win above.
+	var mon: Dictionary = _monument_at(pos)
+	if not mon.is_empty():
+		var msid: int = int(mon.get("sid", -1))
+		var mwid: String = str(mon.get("wid", ""))
+		if _hover_monument_sid != msid or _hover_monument_wid != mwid or _hover_settlement != msid or _hover_region != -1 or _hover_army != -1 or _hover_battle != -1 or _hover_revolt != -1 or _hover_citizen_sid != -1 or _hover_citizen_id != -1 or _hover_building_sid != -1 or _hover_building_id != "":
+			_hover_army = -1
+			_hover_revolt = -1
+			_hover_battle = -1
+			_hover_settlement = msid
+			_hover_region = -1
+			_hover_citizen_sid = -1
+			_hover_citizen_id = -1
+			_hover_building_sid = -1
+			_hover_building_id = ""
+			_hover_monument_sid = msid
+			_hover_monument_wid = mwid
 			queue_redraw()
 		return
 	var ha: int = _army_at(pos)
 	var hrv: int = _revolt_at(pos) if ha < 0 else -1
 	var hb: int = _battle_at(pos) if ha < 0 and hrv < 0 else -1
 	if ha >= 0 or hrv >= 0 or hb >= 0:
-		if ha != _hover_army or hrv != _hover_revolt or hb != _hover_battle or _hover_settlement != -1 or _hover_region != -1:
+		if ha != _hover_army or hrv != _hover_revolt or hb != _hover_battle or _hover_settlement != -1 or _hover_region != -1 or _hover_monument_sid != -1 or _hover_monument_wid != "":
 			_hover_army = ha
 			_hover_revolt = hrv
 			_hover_battle = hb
@@ -515,6 +541,8 @@ func _update_hover(pos: Vector2) -> void:
 			_hover_citizen_id = -1
 			_hover_building_sid = -1
 			_hover_building_id = ""
+			_hover_monument_sid = -1
+			_hover_monument_wid = ""
 			queue_redraw()
 		return
 	var cs: int = _citizen_at(pos)
@@ -534,7 +562,7 @@ func _update_hover(pos: Vector2) -> void:
 	var bid: String = str(bld[1]) if not bld.is_empty() else ""
 	var sid: int = _settlement_at(pos) if (csid < 0 and bsid < 0) else (bsid if bsid >= 0 else csid)
 	var rid: int = -1 if sid >= 0 else _region_at(pos)
-	if sid != _hover_settlement or rid != _hover_region or csid != _hover_citizen_sid or cid != _hover_citizen_id or bsid != _hover_building_sid or bid != _hover_building_id or _hover_army != -1 or _hover_battle != -1 or _hover_revolt != -1:
+	if sid != _hover_settlement or rid != _hover_region or csid != _hover_citizen_sid or cid != _hover_citizen_id or bsid != _hover_building_sid or bid != _hover_building_id or _hover_army != -1 or _hover_battle != -1 or _hover_revolt != -1 or _hover_monument_sid != -1 or _hover_monument_wid != "":
 		_hover_army = -1
 		_hover_revolt = -1
 		_hover_battle = -1
@@ -544,6 +572,8 @@ func _update_hover(pos: Vector2) -> void:
 		_hover_citizen_id = cid
 		_hover_building_sid = bsid
 		_hover_building_id = bid
+		_hover_monument_sid = -1
+		_hover_monument_wid = ""
 		queue_redraw()
 
 
@@ -559,6 +589,8 @@ func _on_mouse_exited() -> void:
 		_hover_citizen_id = -1
 		_hover_building_sid = -1
 		_hover_building_id = ""
+		_hover_monument_sid = -1
+		_hover_monument_wid = ""
 		queue_redraw()
 
 
@@ -623,6 +655,12 @@ func _handle_click(pos: Vector2) -> void:
 	var bcore: int = _battle_core_at(pos)
 	if bcore >= 0:
 		battle_clicked.emit(bcore)
+		return
+	# Standing monuments draw above army markers, so clicking one opens its
+	# settlement even when an army stands in the district.
+	var mon_hit: Dictionary = _monument_at(pos)
+	if not mon_hit.is_empty():
+		settlement_clicked.emit(int(mon_hit.get("sid", -1)))
 		return
 	var aid: int = _army_at(pos)
 	if aid >= 0:
@@ -1494,10 +1532,11 @@ func _draw() -> void:
 	_draw_selection(rad)
 	_draw_settlements(rad)
 	_draw_military(rad)
+	_draw_monuments(rad)
 	if not _is_data_layer() and quality != "low":
 		_draw_traffic(rad)
 	_draw_atmosphere(rad)
-	if _mouse_inside and not _pressing and (_hover_region >= 0 or _hover_settlement >= 0 or _hover_citizen_id >= 0 or _hover_building_sid >= 0 or _hover_army >= 0 or _hover_battle >= 0 or _hover_revolt >= 0):
+	if _mouse_inside and not _pressing and (_hover_region >= 0 or _hover_settlement >= 0 or _hover_citizen_id >= 0 or _hover_building_sid >= 0 or _hover_army >= 0 or _hover_battle >= 0 or _hover_revolt >= 0 or _hover_monument_sid >= 0):
 		_draw_tooltip()
 
 
@@ -2513,6 +2552,216 @@ func _settle_radius(s: SettlementState, rad: float) -> float:
 	return clampf(base, 6.0, rad * 1.04)
 
 
+# ---------------------------- MONUMENTS -----------------------------------
+# Completed Great Works stand as monuments above their settlement: an arc of
+# small marble-and-gold structures at detail zoom, and category-coloured
+# diamond markers at far zoom. Monuments belong to the settlement, so they
+# remain after conquest or the fall of the realm that raised them.
+func _monument_positions(s: SettlementState, c: Vector2, sr: float) -> Array:
+	var out: Array = []
+	if s == null or s.monuments.is_empty():
+		return out
+	var n: int = mini(s.monuments.size(), 13)
+	# One to three monuments sit in a tight crown; larger collections fan out
+	# into a wider arc and lift slightly so every structure stays legible.
+	var spread: float = 108.0 if n <= 3 else 108.0 + clampf(float(n - 3) * 12.0, 0.0, 96.0)
+	var spread_rad: float = deg_to_rad(spread)
+	var size_scale: float = 1.0 if n <= 7 else lerpf(1.0, 0.72, float(n - 7) / 6.0)
+	var center_ang: float = -PI * 0.5
+	var rad: float = R * zoom
+	var base_size: float = clampf(sr * 0.72 * size_scale, 10.5, 24.0)
+	var orbit: float = sr * 1.62 + clampf(rad * 0.2, 0.0, 16.0) + clampf(float(n - 1) * base_size * 0.22, 0.0, 30.0)
+	for i: int in range(n):
+		var slot: float = 0.5 if n == 1 else float(i) / float(n - 1)
+		var ang: float = center_ang - spread_rad * 0.5 + spread_rad * slot
+		var pos: Vector2 = c + Vector2(cos(ang), sin(ang)) * orbit
+		out.append({"wid": s.monuments[i], "pos": pos, "size": base_size, "index": i})
+	return out
+
+
+func _monument_at(pos: Vector2) -> Dictionary:
+	if world == null:
+		return {}
+	var rad: float = R * zoom
+	for s: SettlementState in world.settlements:
+		if s.monuments.is_empty():
+			continue
+		var r: RegionState = world.region(s.region_id)
+		if r == null:
+			continue
+		var c: Vector2 = _screen_center(r)
+		var sr: float = _settle_radius(s, rad)
+		for e: Dictionary in _monument_positions(s, c, sr):
+			var mp: Vector2 = e["pos"]
+			var sz: float = float(e["size"])
+			if pos.distance_to(mp) <= maxf(6.5, sz * 1.02):
+				return {"sid": s.id, "wid": str(e["wid"])}
+	return {}
+
+
+func _draw_monuments(rad: float) -> void:
+	if world == null:
+		return
+	var detail: bool = _detail_zoom() and quality != "low" and rad >= 8.0
+	for s: SettlementState in world.settlements:
+		if s.monuments.is_empty():
+			continue
+		var r: RegionState = world.region(s.region_id)
+		if r == null:
+			continue
+		var c: Vector2 = _screen_center(r)
+		var sr: float = _settle_radius(s, rad)
+		var margin: float = sr * 2.8 + 34.0
+		if c.x < -margin or c.y < -margin or c.x > size.x + margin or c.y > size.y + margin:
+			continue
+		for e: Dictionary in _monument_positions(s, c, sr):
+			var p: Vector2 = e["pos"]
+			var sz: float = float(e["size"])
+			var wid: String = str(e["wid"])
+			# Soft ink disc under the marble keeps it readable over forests,
+			# roads and army banners at every zoom level.
+			draw_circle(p + Vector2(0.0, -sz * 0.28), sz * 0.95, Color(0.05, 0.06, 0.06, 0.22))
+			if s.id == _hover_monument_sid and wid == _hover_monument_wid:
+				draw_circle(p + Vector2(0.0, -sz * 0.35), sz * 1.25, _alpha(Color("#ffe7a3"), 0.28))
+			if detail:
+				_draw_monument(p, sz, wid)
+			else:
+				_draw_monument_marker(p, sz, wid)
+
+
+func _monument_color(cat: String) -> Color:
+	var c: String = cat.to_lower()
+	if c.contains("infra"):
+		return Color("#c9b18a")
+	if c.contains("agri"):
+		return Color("#9fc27a")
+	if c.contains("health"):
+		return Color("#e6a7a0")
+	if c.contains("science"):
+		return Color("#9fc3d9")
+	if c.contains("industry"):
+		return Color("#d09a6a")
+	if c.contains("state"):
+		return Color("#b3a7d9")
+	if c.contains("culture"):
+		return Color("#e0a3c2")
+	return Color("#e8c25c")
+
+
+func _draw_monument_marker(p: Vector2, sz: float, wid: String) -> void:
+	var def: Dictionary = GameData.great_works.get(wid, {})
+	var col: Color = _monument_color(str(def.get("category", "")))
+	var r: float = maxf(4.2, sz * 0.72)
+	draw_circle(p + Vector2(0.0, 0.8), r + 1.6, Color(0.04, 0.05, 0.05, 0.55))
+	draw_colored_polygon(PackedVector2Array([p + Vector2(0.0, -r * 1.25), p + Vector2(r, 0.0), p + Vector2(0.0, r * 1.25), p + Vector2(-r, 0.0)]), col)
+	draw_polyline(PackedVector2Array([p + Vector2(0.0, -r * 1.25), p + Vector2(r, 0.0), p + Vector2(0.0, r * 1.25), p + Vector2(-r, 0.0), p + Vector2(0.0, -r * 1.25)]), Color("#3b2f1d"), 1.2, true)
+	draw_circle(p, r * 0.34, Color("#fff4d0"))
+
+
+func _draw_monument(p: Vector2, sz: float, wid: String) -> void:
+	var def: Dictionary = GameData.great_works.get(wid, {})
+	var cat: String = str(def.get("category", "")).to_lower()
+	var kind: String = "hall"
+	if cat.contains("infra"):
+		kind = "arch"
+	elif cat.contains("agri"):
+		kind = "dome"
+	elif cat.contains("science"):
+		kind = "observatory"
+	elif cat.contains("industry"):
+		kind = "factory"
+	elif cat.contains("state"):
+		kind = "tower"
+	elif cat.contains("culture"):
+		kind = "amphitheatre"
+	elif cat.contains("commerce"):
+		kind = "exchange"
+	var stone: Color = Color("#efe4c7")
+	var shade: Color = Color("#b7a683")
+	var gold: Color = Color("#e8bf57")
+	var dark: Color = Color("#4a3f30")
+	# Ground shadow, stepped plinth and base course.
+	draw_circle(p + Vector2(0.0, sz * 0.42), sz * 0.86, Color(0.05, 0.06, 0.05, 0.28))
+	draw_rect(Rect2(p.x - sz * 0.72, p.y + sz * 0.22, sz * 1.44, sz * 0.14), shade.darkened(0.18))
+	draw_rect(Rect2(p.x - sz * 0.62, p.y + sz * 0.08, sz * 1.24, sz * 0.16), stone.darkened(0.08))
+	var base_y: float = p.y + sz * 0.08
+	var hole: Color = Color(0.1, 0.1, 0.1, 0.38)
+	match kind:
+		"arch":
+			# Viaduct gate: two piers, a golden deck and an open arch.
+			draw_rect(Rect2(p.x - sz * 0.58, base_y - sz * 0.86, sz * 0.24, sz * 0.86), stone)
+			draw_rect(Rect2(p.x + sz * 0.34, base_y - sz * 0.86, sz * 0.24, sz * 0.86), stone)
+			draw_rect(Rect2(p.x - sz * 0.72, base_y - sz * 1.04, sz * 1.44, sz * 0.2), shade.darkened(0.08))
+			draw_rect(Rect2(p.x - sz * 0.72, base_y - sz * 1.1, sz * 1.44, sz * 0.07), gold)
+			draw_rect(Rect2(p.x - sz * 0.34, base_y - sz * 0.74, sz * 0.68, sz * 0.5), hole)
+			draw_circle(p + Vector2(0.0, base_y - sz * 0.74), sz * 0.34, hole)
+			draw_circle(p + Vector2(0.0, base_y - sz * 1.06), sz * 0.11, gold)
+		"dome":
+			# Agricultural hall with a green dome and gilded finial.
+			draw_rect(Rect2(p.x - sz * 0.58, base_y - sz * 0.42, sz * 1.16, sz * 0.42), stone)
+			draw_rect(Rect2(p.x - sz * 0.08, base_y - sz * 0.34, sz * 0.16, sz * 0.34), shade)
+			draw_circle(p + Vector2(0.0, base_y - sz * 0.42), sz * 0.46, Color("#8fae7a"))
+			draw_arc(p + Vector2(0.0, base_y - sz * 0.42), sz * 0.46, PI, TAU, 18, gold, maxf(1.2, sz * 0.07), true)
+			draw_line(p + Vector2(0.0, base_y - sz * 0.88), p + Vector2(0.0, base_y - sz * 1.12), gold, maxf(1.4, sz * 0.08), true)
+			draw_circle(p + Vector2(0.0, base_y - sz * 1.15), sz * 0.1, gold)
+		"observatory":
+			draw_rect(Rect2(p.x - sz * 0.56, base_y - sz * 0.48, sz * 1.12, sz * 0.48), stone)
+			draw_circle(p + Vector2(0.0, base_y - sz * 0.48), sz * 0.44, Color("#9fb7c7"))
+			draw_rect(Rect2(p.x - sz * 0.08, base_y - sz * 0.42, sz * 0.16, sz * 0.42), shade)
+			draw_line(p + Vector2(sz * 0.12, base_y - sz * 0.66), p + Vector2(sz * 0.66, base_y - sz * 1.16), dark, maxf(1.6, sz * 0.12), true)
+			draw_circle(p + Vector2(sz * 0.68, base_y - sz * 1.18), sz * 0.1, gold)
+			draw_circle(p + Vector2(0.0, base_y - sz * 0.96), sz * 0.09, gold)
+		"factory":
+			# Ironworks: sawtooth shed, chimney and cog wheel.
+			draw_rect(Rect2(p.x - sz * 0.64, base_y - sz * 0.56, sz * 1.28, sz * 0.56), Color("#c9a988"))
+			draw_rect(Rect2(p.x - sz * 0.54, base_y - sz * 0.76, sz * 0.36, sz * 0.22), Color("#b98f6c"))
+			draw_rect(Rect2(p.x - sz * 0.1, base_y - sz * 0.76, sz * 0.36, sz * 0.22), Color("#b98f6c"))
+			draw_rect(Rect2(p.x - sz * 0.5, base_y - sz * 1.12, sz * 0.16, sz * 0.42), shade)
+			draw_rect(Rect2(p.x - sz * 0.5, base_y - sz * 1.18, sz * 0.16, sz * 0.08), gold)
+			draw_circle(p + Vector2(sz * 0.38, base_y - sz * 0.3), sz * 0.22, gold)
+			draw_circle(p + Vector2(sz * 0.38, base_y - sz * 0.3), sz * 0.09, dark)
+		"tower":
+			# Civic tower: broad hall, tapering shaft and golden orb.
+			draw_rect(Rect2(p.x - sz * 0.42, base_y - sz * 0.5, sz * 0.84, sz * 0.5), stone)
+			draw_colored_polygon(PackedVector2Array([Vector2(p.x - sz * 0.3, base_y - sz * 0.5), Vector2(p.x + sz * 0.3, base_y - sz * 0.5), Vector2(p.x + sz * 0.16, base_y - sz * 1.22), Vector2(p.x - sz * 0.16, base_y - sz * 1.22)]), stone.lightened(0.06))
+			draw_rect(Rect2(p.x - sz * 0.34, base_y - sz * 0.58, sz * 0.68, sz * 0.12), shade)
+			draw_line(p + Vector2(0.0, base_y - sz * 1.22), p + Vector2(0.0, base_y - sz * 1.4), gold, maxf(1.4, sz * 0.08), true)
+			draw_circle(p + Vector2(0.0, base_y - sz * 1.44), sz * 0.1, gold)
+			draw_rect(Rect2(p.x - sz * 0.08, base_y - sz * 0.32, sz * 0.16, sz * 0.32), hole)
+		"amphitheatre":
+			# Stepped museum / amphitheatre tiers with a gilded crown.
+			draw_rect(Rect2(p.x - sz * 0.66, base_y - sz * 0.34, sz * 1.32, sz * 0.34), stone)
+			draw_rect(Rect2(p.x - sz * 0.52, base_y - sz * 0.58, sz * 1.04, sz * 0.24), stone.darkened(0.05))
+			draw_rect(Rect2(p.x - sz * 0.38, base_y - sz * 0.8, sz * 0.76, sz * 0.22), stone.darkened(0.1))
+			draw_rect(Rect2(p.x - sz * 0.2, base_y - sz * 0.98, sz * 0.4, sz * 0.18), stone)
+			draw_circle(p + Vector2(0.0, base_y - sz * 1.12), sz * 0.14, gold)
+			draw_line(p + Vector2(-sz * 0.44, base_y - sz * 0.46), p + Vector2(sz * 0.44, base_y - sz * 0.46), gold, maxf(1.0, sz * 0.06), true)
+		"exchange":
+			# Bourse: columned hall with a pediment and golden bar.
+			draw_rect(Rect2(p.x - sz * 0.66, base_y - sz * 0.5, sz * 1.32, sz * 0.5), stone)
+			for ci: int in range(4):
+				var cx: float = p.x - sz * 0.42 + float(ci) * sz * 0.28
+				draw_rect(Rect2(cx - sz * 0.06, base_y - sz * 0.48, sz * 0.12, sz * 0.44), shade)
+			draw_colored_polygon(PackedVector2Array([Vector2(p.x - sz * 0.72, base_y - sz * 0.5), Vector2(p.x + sz * 0.72, base_y - sz * 0.5), Vector2(p.x, base_y - sz * 0.94)]), stone.lightened(0.05))
+			draw_circle(p + Vector2(0.0, base_y - sz * 0.66), sz * 0.12, gold)
+			draw_line(p + Vector2(-sz * 0.6, base_y - sz * 0.94), p + Vector2(sz * 0.6, base_y - sz * 0.94), gold, maxf(1.2, sz * 0.06), true)
+		_:
+			# Columned hall for health, finance and other civic institutes.
+			draw_rect(Rect2(p.x - sz * 0.64, base_y - sz * 0.16, sz * 1.28, sz * 0.16), shade)
+			for ci2: int in range(4):
+				var cx2: float = p.x - sz * 0.48 + float(ci2) * sz * 0.32
+				draw_rect(Rect2(cx2 - sz * 0.075, base_y - sz * 0.88, sz * 0.15, sz * 0.74), stone)
+			draw_rect(Rect2(p.x - sz * 0.68, base_y - sz * 0.98, sz * 1.36, sz * 0.14), stone.darkened(0.05))
+			draw_colored_polygon(PackedVector2Array([Vector2(p.x - sz * 0.72, base_y - sz * 0.98), Vector2(p.x + sz * 0.72, base_y - sz * 0.98), Vector2(p.x, base_y - sz * 1.34)]), stone.lightened(0.04))
+			draw_circle(p + Vector2(0.0, base_y - sz * 1.04), sz * 0.11, gold)
+
+
+func _clip_text(t: String, limit: int) -> String:
+	if t.length() <= limit:
+		return t
+	return t.left(limit - 1).strip_edges() + "…"
+
+
 func _civ_roof_palette(civ: CivilizationState) -> Array:
 	# Derived from culture architecture name so each culture looks distinct.
 	var cult_id: String = civ.culture_id if civ != null else ""
@@ -3018,8 +3267,19 @@ func _region_title(r: RegionState) -> String:
 
 func _draw_tooltip() -> void:
 	var lines: Array = []
+	# A hovered monument explains the Great Work that raised it.
+	if _hover_monument_sid >= 0 and _hover_monument_wid != "":
+		var mdef: Dictionary = GameData.great_works.get(_hover_monument_wid, {})
+		var ms: SettlementState = world.settlement(_hover_monument_sid)
+		var ms_name: String = ms.name if ms != null else "a lost city"
+		lines.append({"text": str(mdef.get("name", _hover_monument_wid.capitalize())), "size": 15, "display": true, "color": UITheme.accent().lightened(0.15)})
+		lines.append({"text": "Great Work monument · %s · stands in %s" % [str(mdef.get("category", "Wonder")), ms_name], "size": 11, "display": false, "color": UITheme.dim()})
+		var mdesc: String = _clip_text(str(mdef.get("description", "")), 92)
+		if mdesc != "":
+			lines.append({"text": mdesc, "size": 11, "display": false, "color": UITheme.text()})
+		lines.append({"text": "Click to inspect %s" % ms_name, "size": 11, "display": false, "color": UITheme.teal()})
 	# Armies and battles take priority over the district under them.
-	if _hover_army >= 0:
+	elif _hover_army >= 0:
 		var ta: ArmyState = world.army(_hover_army)
 		if ta != null and ta.active:
 			var tc: CivilizationState = world.civ(ta.civ_id)
@@ -3149,11 +3409,14 @@ func _draw_tooltip() -> void:
 		h += float(fsize) + 5.0
 	w += pad_x * 2.0
 	var box: Rect2 = Rect2(_mouse_pos + Vector2(18.0, 20.0), Vector2(w, h))
-	if box.position.x + box.size.x > size.x - 8.0:
+	# Keep tooltips over the map itself: the right chrome margin holds the HUD
+	# inspector and rail, so flip left and clamp before that edge.
+	var map_right: float = size.x - (chrome.size.x if chrome.size.x > 0.0 else 0.0) - 8.0
+	if box.position.x + box.size.x > map_right:
 		box.position.x = _mouse_pos.x - w - 14.0
 	if box.position.y + box.size.y > size.y - 8.0:
 		box.position.y = size.y - h - 8.0
-	box.position.x = clampf(box.position.x, 8.0, maxf(8.0, size.x - w - 8.0))
+	box.position.x = clampf(box.position.x, 8.0, maxf(8.0, map_right - w))
 	box.position.y = clampf(box.position.y, 8.0, maxf(8.0, size.y - h - 8.0))
 	draw_style_box(UIKit.sb(Color(0.04, 0.065, 0.08, 0.95), UITheme.border(), 8, 1), box)
 	draw_rect(Rect2(box.position + Vector2(0.0, 4.0), Vector2(3.0, maxf(0.0, h - 8.0))), UITheme.accent())

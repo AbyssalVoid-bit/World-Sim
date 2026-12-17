@@ -103,7 +103,13 @@ data/
   `to_dict`/`from_dict` and default cleanly in legacy saves; `AmbitionSim.monthly_step` adopts
   an ambition for a realm with no ambition or with a new ruler id, and
   `AmbitionSim.initialize_world` sets founding rulers' ambitions quietly during world
-  generation.
+  generation. Great Work monuments are stored per place on `SettlementState.monuments` (an
+  array of work ids) with a per-realm `CivilizationState.monuments_placed` flag; both serialize
+  with safe legacy defaults. `ProgressSim.ensure_monuments(world)` backfills monuments for
+  completed works once per realm into the capital and is called after `SocietySim.ensure_world`
+  in `SaveManager.load_slot` and after `AmbitionSim.initialize_world` in
+  `WorldGen._finish_foundation`; new realms created by God Mode or breakaway civil wars start
+  with the flag set.
 - **Derived modifiers** (`civ.modifiers`) are computed by `Effects.refresh(civ)` from government,
   laws, technologies, completed Great Works, ruler traits, faction pressure, and culture,
   society-type and faith modifiers (`_apply_culture_mods`, `_apply_society_mods`,
@@ -209,6 +215,14 @@ and steps manually via `step_months(n)`, which pauses automatic time.
   50 progress to an active work after mastery. Completion uses the saved start event for duration
   when it survives, omits that cause and says "After long effort" when compaction or a legacy save
   left no start event, and never invents a one-year build.
+  Completion (`ProgressSim._complete_work`) also places the work's id in the capital's
+  `monuments` list unless it is already there, marks the realm's `monuments_placed` flag and adds
+  a settlement-history line. `GodMode.raise_great_work(world, civ_id, wid)` (used by the God
+  Tools "Great Works and monuments" card) validates God Mode, a living realm, a known work and
+  an incomplete work, temporarily preserves any different active project, completes the work
+  with `god_raised = true`, and reports where the monument stands (or that no capital exists).
+  The God-raised event uses divine wording ("By divine command…") and never claims years of
+  labour; normal completions keep their ordinary wording.
 - **Conflict:** resolves battles for active wars, updates occupation and war score, checks for
   peace and elimination, and records linked events. Quarterly AI war decisions call
   `ai_can_seek_war` (at-war, 0.38 exhaustion, stability, treasury and cooldown gates),
@@ -315,8 +329,11 @@ directory via `configure_for_tests`).
   keeps loaded states bit-identical to the saved state and allows deterministic continuation
   from the restored RNG streams. Civilization Great Works fields (`mastery_event_id`,
   `great_works`, `active_great_work`, `great_work_progress`, `great_work_start_event`,
-  `last_great_work_event`) default safely when absent, so older saves load; a legacy full-tree
-  realm gets its mastery event on the next monthly step. Army, battle and revolt state fields
+  `  last_great_work_event`) default safely when absent, so older saves load; a legacy full-tree
+  realm gets its mastery event on the next monthly step. `SettlementState.monuments` and
+  `CivilizationState.monuments_placed` default safely; `SaveManager.load_slot` calls
+  `ProgressSim.ensure_monuments` so legacy saves backfill monuments for completed works once
+  without duplicates or stray monuments for capital-less realms. Army, battle and revolt state fields
   (`is_rebel`, `parent_civ_id`, `revolt_cause`, `autonomy_level`, `autonomy_regions`,
   `rebellion_cooldown_year`, `last_revolt_id`, region `occupied_from`/`occupied_year`, war
   `is_civil_war`/`revolt_id`, `WorldState.armies/battles/revolts/next_*_id`) default safely when
@@ -354,10 +371,11 @@ files, autosave, deletion, settings persistence, and legacy saves without Great 
   the menu and rebuilt on theme changes.
 - **`InspectorPanel`** renders live panels per selection type (world, region, settlement, civ,
   notable, war, route) from real state. It includes charts, service bars, lists of buildings,
-  stores, laws, techs, Great Works, decisions, relations, and role-gated action controls wired to
+  stores, laws, techs,   Great Works, decisions, relations, and role-gated action controls wired to
   simulation functions (`ConstructionSim`, `PoliticsSim`, `TechnologySim`, `ProgressSim`,
-  `DiplomacySim`, `ConflictSim`).
-  Action results are shown as toasts and trigger a UI refresh.
+  `DiplomacySim`, `ConflictSim`). Settlement panels also show a **Great Works** section listing
+  standing monuments with their category and description. Action results are shown as toasts and
+  trigger a UI refresh.
 - **`OverlayLayer`** owns the title screen and all modal dialogs. Shared `_modal_shell` provides
   dimming, centering, header, Close button, and Escape/close handling. Helpers `_scroll_body`
   wrap scrollable content in an expanding margin so dialogs use the full panel width. Modals:
@@ -373,7 +391,14 @@ files, autosave, deletion, settings persistence, and legacy saves without Great 
   layer: animated army banners/figure columns in realm or rebel colours with strength bars,
   commander/status labels, march trails, siege rings, battle clashes with side arrows and
   health bars, occupied-district hatching, rebel borders and distinct breakaway realm tints;
-  hit-tests armies, battle clashes, revolts and rebel realms and shows tooltips for them. Supports
+  hit-tests armies, battle clashes, revolts and rebel realms and shows tooltips for them.
+  Completed Great Works are drawn after the military layer as monuments above their settlements
+  (`_monument_positions`, `_draw_monuments`, `_draw_monument`, `_draw_monument_marker`):
+  category-specific marble-and-gold structures at detail zoom or category-coloured diamond
+  markers at far zoom, fanned along an arc (capped at 13, with spread and size adapting to the
+  count). `_monument_at` hit-tests them; hover and click check monuments after battle core
+  clashes but before armies, revolts, buildings and settlements, the tooltip names the work,
+  its category and settlement, and clicking emits `settlement_clicked`. Supports
   camera pan (drag), wheel zoom around pointer, smooth focus, double-click focus, follow target
   (including army follow), hover tooltips, selection highlights for
   region/settlement/citizen/building/religion/army/battle/revolt, twelve layers, and chrome
@@ -388,7 +413,9 @@ files, autosave, deletion, settings persistence, and legacy saves without Great 
   The military card offers spawn army (owner + soldiers in the selected district), strengthen,
   march, besiege, hold, disband, trigger rebellion/civil war (cause + optional rebel name), resolve
   an active revolt as independence, autonomy, reforms or suppression, and join rebels or parent.
-  God actions require `world.settings.mode == "god"`.
+  The **Great Works and monuments** card calls `GodMode.raise_great_work` for the selected realm
+  and lists every Great Work sorted by name, defaulting to the first unfinished work. God
+  actions require `world.settings.mode == "god"`.
 - **`UIKit` / `UITheme`** centralize visual tokens and building blocks. `UITheme.fs(size)` applies
   a 1.08 reading-size boost times the user font scale (clamped to a minimum of 9). Realm colours
   come from `UITheme.civ_color` (normal or colorblind-safe palette). All cards/panels created by
@@ -436,9 +463,10 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
 
 ## 9. Testing and CI
 
-- `tests/run_tests.gd` (SceneTree script, Godot headless): 730 fast checks plus 38 soak checks
-  (768 total), including a 116-check `_test_military_and_revolts` group for on-map warfare and
-  civil wars and a 75-check `_test_crown_ambitions` group for ruler ambitions.
+- `tests/run_tests.gd` (SceneTree script, Godot headless): 776 fast checks plus 38 soak checks
+  (814 total), including a 116-check `_test_military_and_revolts` group for on-map warfare and
+  civil wars, a 75-check `_test_crown_ambitions` group for ruler ambitions and a 46-check
+  `_test_monuments` group for Great Work monuments and God raising.
   Tests use `SaveManager.configure_for_tests("user://test_saves")` and clean
   up files before and after. World-state hashing canonicalises ints/floats and sorts keys so exact
   JSON comparisons ignore numeric type representation.
@@ -450,7 +478,9 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
 - `tests/ui_god_smoke.gd`: boots `Main.tscn`, checks the God role in New World, starts a God Mode
   world, opens God Tools, presses every card's core buttons against the live world (technology,
   law, resources, population, faith, culture, government, ruler, treaties, war/peace, golden age,
-  realm creation, terraforming), opens citizen/building/religion/realm inspector panels, tests
+  Great Work monuments via Raise Great Work → map `_monument_at`/hover/click → settlement inspector
+  **Great Works** section, realm creation, terraforming), opens
+  citizen/building/religion/realm inspector panels, tests
   follow, layers, settings and + Years, and asserts 0 errors.
 - `tests/soak_core.gd`, `tests/soak_worker.gd`, and `tests/soak_test.gd`: the deterministic
   historical soak. Three profiles (Small harsh seed 4242 land 0.36 volatility 1.4; Small gentle

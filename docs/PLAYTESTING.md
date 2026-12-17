@@ -1,9 +1,10 @@
 # WORLDSEED — Playtesting and Verification Notes
 
 This document records what was actually run and observed during development of 0.9.0 through
-0.11.0, the bugs those checks found, and what still needs human playtesting. The current
-0.11.0 warfare and civil-war verification is in section 8; earlier sections are kept as the
-record of previous passes.
+0.12.0, the bugs those checks found, and what still needs human playtesting. The 0.11.0
+warfare and civil-war verification is in section 8, the 0.12 crown-ambitions pass in section 9
+and the 0.12 Great Work monuments pass in section 10; earlier sections are kept as the record
+of previous passes.
 
 ## 1. Environment
 
@@ -17,7 +18,7 @@ record of previous passes.
   it verified the UI through headless UI smoke and rebuilt the Web export. No native desktop
   window and no mobile/touch devices were tested.
 
-## 2. Automated results (0.10.0 final run; 0.11.0 in section 8; 0.12 in section 9)
+## 2. Automated results (0.10.0 final run; 0.11.0 in section 8; 0.12 in sections 9–10)
 
 Commands:
 
@@ -1242,3 +1243,108 @@ saved at `out/crown_ambition_inspector.png`. A first browser check before the au
 the Crown ambition card on the Zahuzahora realm panel but not the goal line; that led to the
 inspector goal fix. Not checked in the browser: a fulfilled ambition, a change of ruler, and
 the ruler panel's "Crown ambition" row.
+
+## 10. 0.12 Great Work monuments verification
+
+**Scope.** Completing a Great Work raises a monument in the realm's capital
+(`SettlementState.monuments`, `CivilizationState.monuments_placed`). Monuments belong to the
+settlement and outlast conquest; older saves backfill once per realm through
+`ProgressSim.ensure_monuments`. The map draws monuments above capitals (category-shaped
+marble-and-gold structures at detail zoom, category-coloured diamond markers at far zoom) with
+hover tooltips and click-to-open-settlement; the settlement inspector has a **Great Works**
+section; God Tools has a **Great Works and monuments** card (`GodMode.raise_great_work`) that
+raises any incomplete work by divine will with its own event and history wording. The feature
+does not change AI utilities, realm stats or the soak seeds' simulation, so the calibrated soak
+profiles were expected to keep their histories; the full run confirmed identical populations,
+cities, wars, works, treaties and events in all three profiles.
+
+**Automated results (Godot 4.8 Stable, Linux).**
+
+- `tests/run_tests.gd -- --no-soak`: **776 passed, 0 failed** in 6.8 s (730 earlier checks
+  plus the new 46-check `Great Work monuments` group).
+- `tests/run_tests.gd` (full, re-run on the final code after the audit fixes): **814 passed,
+  0 failed** in 425.8 s; soak 38 checks, 0 failed, wall 418.6 s.
+- Soak workers: small_harsh seed 4242 203.4 s, pop 43,264, 5 cities, 22/37 techs by year 100,
+  21/21 wars (max pair 12), 19/19 works, 34 treaties, 5,757 events; small_gentle seed 777
+  273.0 s, pop 32,567, 2 cities, 23/37 techs, 33/33 wars (max pair 8), 24/24 works, 82
+  treaties, 5,266 events; large_harsh seed 2027 416.8 s, pop 29,306, 1 city, 24/37 techs,
+  33/33 wars (max pair 9), 24/24 works, 56 treaties, 6,411 events. All three reach the Age of
+  Great Works; these counts match the section 9 run exactly.
+- `tests/ui_smoke.gd`: `UI SMOKE DONE errors=0` (9 Manage actions checked).
+- `tests/ui_god_smoke.gd`: `UI GOD SMOKE DONE errors=0 year=3 civs=6`; the smoke picks the first
+  unfinished Great Work, presses Raise Great Work, checks the capital's monument list, closes
+  the modal, computes the map monument position, asserts `_monument_at` hit-testing, musters a
+  real army in the capital district, calls `_update_hover` and checks
+  `_hover_monument_wid`/`_hover_monument_sid`, clicks the monument
+  and checks the settlement opens, and checks the settlement inspector contains "GREAT WORKS"
+  and the work's name.
+
+**Browser check (rebuilt Web export).** After the dev-server child was killed, the supervisor
+rebuilt the stale export in 5–8 s (`/healthz` 200; `/index.pck` served the new size with
+`Cache-Control: no-store`). In the Cloud preview browser (1028×659 CSS px):
+
+- New World → God Mode → Create World started a world with no monuments. God Tools → **Great
+  Works and monuments** (new card above the modal's end) listed every Great Work sorted by name,
+  defaulted to the first unfinished one, and **Raise Great Work** produced the toast "Zana
+  raises the Agricultural College by divine will. Its monument now stands in Ashoun." and the
+  chronicle line "Year 1 — Zana raises the first Agricultural College in the world by divine
+  will." In a later rebuild the same flow showed "Ngiuma raises the Agricultural College by
+  divine will. Its monument now stands in Bwezi."
+- On the map a light-green (Agriculture category) diamond marker with a dark outline and pale
+  centre stood above Ashoun among two armies, drawn on top of their banners. Hovering the marker
+  showed the tooltip "Agricultural College / Great Work monument · Agriculture · stands in
+  Ashoun / Demo farms and a college that teach drainage, seed selection, … / Click to inspect
+  Ashoun"; hovering an adjacent army plate showed the army tooltip instead (monument hit areas
+  are tight around the marker). Clicking the marker kept/opened the Ashoun settlement inspector,
+  whose new **GREAT WORKS** card read "Agricultural College — Agriculture monument. Demo farms
+  and a college that teach drainage, seed selection, and careful rotation."; Local history also
+  showed "Year 1 — The Agricultural College was raised as a monument by divine will." and the
+  chronicle entry. Screenshots: `out/monuments_map.png`, `out/monuments_tooltip.png`,
+  `out/monuments_inspector.png`. Browser console logs were empty (no app errors).
+- Tooltip placement: the first tooltip render put the box under the right inspector and cut the
+  description mid-word. `_draw_tooltip` now flips and clamps boxes to the map area left of the
+  right chrome margin; the rechecked tooltip showed the full name, category, "stands in Yssri",
+  full description and "Click to inspect Yssri" beside the inspector
+  (`out/monuments_tooltip.png`).
+- Detail zoom: the map was zoomed past the detail threshold (hexes and labels clearly larger
+  than fit view) in the same session; browser console logs stayed empty (no app errors),
+  confirming the detail-zoom draw loop ran without errors, but the Agricultural College glyph
+  itself was not clearly isolated in the crowded capital cluster in the screenshot, so
+  detail-zoom structure shapes were not visually confirmed in the browser.
+- Not checked in the browser: a clearly identified detail-zoom monument structure (see above), a
+  conquered capital keeping its monument, a multi-monument arc, and save/load through the
+  browser UI.
+
+**Presentation finding during browser verification.** The first in-browser checks showed the
+toast and data but the monument was hard to find at fit zoom: its minimum size (6 logical px)
+and orbit placed it right under adjacent army banners, where it read as a few stray pixels. The
+monument layer was moved after `_draw_military`, sizes raised (minimum 10.5 logical px for
+glyphs and markers, `sr * 0.72` scaling, capped at 24), orbit lifted, multi-monument spread
+widened with count, a soft ink disc added under each marker, and hover/click hit radius raised
+to `max(6.5, size * 1.02)`. Hover and click check monuments after battle clash cores and before
+armies, so an army standing on the capital no longer steals the monument's pointer target. A
+debug-build ring check confirmed the marker's position and hit target before the debug drawing
+was removed.
+
+**Design and edge-case review.** God raising validates role, living realm, known work and
+incomplete work; it preserves a different active project (progress and start event) even if the
+completion path fails; raising the active work completes it normally; a capital-less realm
+completes the work and reports "No capital stands to hold its monument" with an honest
+realm-located event; legacy backfill marks a capital-less realm without stray monuments;
+repeated backfill is idempotent; monuments serialize with the settlement, dedupe on load and
+survive a change of owner; the God raise event says "By divine command, … raised the … in …"
+with the cause "A divine command raised the … without years of labour." and no "After long
+effort"/"invested years" wording.
+
+**Audit follow-ups.** An independent audit of the pass scored spec 8/10, design 6/10,
+correctness 6/10 and quality 7/10. Fixed: contradictory doc lines that said God Mode raises
+"completed" works (it raises unfinished works and refuses completed ones) and the
+multi-monument size wording; the monument tooltip was clamped left of the inspector; the God
+Tools card now states "Every Great Work already stands in this realm." instead of offering a
+Raise button when a realm has completed all works; the God UI smoke now musters a real army in
+the monument's district before the hover/click priority check and removes it afterwards (so the
+comment about armies no longer overclaims). Kept as designed: monuments belong to the settlement
+and are not duplicated into a later capital when a realm completes or raises a work without a
+capital (the event and toast say no capital stands to hold its monument); the God raise helper
+stays in `GodMode` on top of `ProgressSim._complete_work`; the map's monument helpers stay in
+`world_map.gd`. The pass was not re-audited after these fixes.
