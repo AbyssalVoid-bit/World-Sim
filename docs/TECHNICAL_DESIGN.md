@@ -96,7 +96,14 @@ data/
   `SettlementState.culture_mix`, `faith_mix`, `citizens`; `NotablePerson` persona fields
   (aspiration, personality, values, fears, loyalties, faith, culture, family). `WorldState.from_dict`
   tolerates absent fields; `CultureSim.ensure_world`, `ReligionSim.ensure_world` and
-  `SocietySim.ensure_world` backfill old saves on load.
+  `SocietySim.ensure_world` backfill old saves on load. Crown-ambition fields on
+  `CivilizationState` (`ambition_id`, `ambition_ruler_id`, `ambition_start_year`,
+  `ambition_start_value`, `ambition_target_value`, `ambition_progress`, `ambition_done`,
+  `ambition_done_year`, `ambition_event_id`, `ambition_done_event_id`) round-trip through
+  `to_dict`/`from_dict` and default cleanly in legacy saves; `AmbitionSim.monthly_step` adopts
+  an ambition for a realm with no ambition or with a new ruler id, and
+  `AmbitionSim.initialize_world` sets founding rulers' ambitions quietly during world
+  generation.
 - **Derived modifiers** (`civ.modifiers`) are computed by `Effects.refresh(civ)` from government,
   laws, technologies, completed Great Works, ruler traits, faction pressure, and culture,
   society-type and faith modifiers (`_apply_culture_mods`, `_apply_society_mods`,
@@ -126,16 +133,20 @@ data/
 
 1. Advance calendar (`month`, `year` rollover, `tick_count`).
 2. **Monthly:** `EnvironmentSim.monthly_step` → `EconomySim.simulate_month` →
-   `PopulationSim.simulate_month` → `SocietySim.monthly_step` → `TechnologySim.simulate_month` →
+   `PopulationSim.simulate_month` → `TechnologySim.simulate_month` →
    `ProgressSim.simulate_month` → `ConflictSim.monthly_step` (which runs `ArmySim.monthly_step` and
    `CivilWarSim.monthly_step`) → `PoliticsSim.administer_month` → `DiplomacySim.simulate_month` →
-   food crisis response → abandoned-settlement checks.
+   `SocietySim.monthly_step` → `AmbitionSim.monthly_step` (adopts a fresh ambition when a new
+   ruler takes power or a legacy save has none) → food crisis response → abandoned-settlement
+   checks.
 3. **Quarterly (every 3rd tick):** `CivilizationAI.quarterly_step` for each living realm;
    `DiplomacySim.quarterly_ai`; `ConflictSim.ai_quarterly`; then `CultureSim.spread_step` and
    `ReligionSim.spread_step`. Player-controlled realms in Manage mode are skipped by these AI
    loops (`Simulation.is_player_controlled`); in God Mode no realm is player-controlled and God
    actions are separate guarded calls.
 4. **Annually (year rollover):** clear reach cache; `PopulationSim.annual_step`;
+   `AmbitionSim.annual_step` (updates progress from the adoption baseline and fulfills the
+   ambition once its metric reaches the target);
    `CivilizationAI.annual_step` (including slow frontier absorption `_claim_frontier`: one adjacent
    unoccupied land district every second year for an AI realm with two or more settlements, a
    working treasury and calm unrest); `PoliticsSim.annual_step`; `GovernmentSim.annual_step`;
@@ -425,9 +436,9 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
 
 ## 9. Testing and CI
 
-- `tests/run_tests.gd` (SceneTree script, Godot headless): 650 fast checks plus 38 soak checks
-  (688 total), including a 116-check `_test_military_and_revolts` group for on-map warfare and
-  civil wars.
+- `tests/run_tests.gd` (SceneTree script, Godot headless): 730 fast checks plus 38 soak checks
+  (768 total), including a 116-check `_test_military_and_revolts` group for on-map warfare and
+  civil wars and a 75-check `_test_crown_ambitions` group for ruler ambitions.
   Tests use `SaveManager.configure_for_tests("user://test_saves")` and clean
   up files before and after. World-state hashing canonicalises ints/floats and sorts keys so exact
   JSON comparisons ignore numeric type representation.
@@ -458,8 +469,8 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
   the test-only `tests/war_checks.gd` helper (`WarChecks.penalty_cause_fragments`) to prove no
   weariness penalty text appears in a cause. The save probe runs at year 240 so it covers active and
   completed works. Save round-trip and 20-year continuation comparisons use the same canonical
-  int/float and sorted-key digest as the main suite. Run `-- --no-soak` to skip the soak during
-  quick development.
+  int/float and sorted-key digest as the main suite. The coordinator waits up to 600 s for the
+  three workers on slower VMs. Run `-- --no-soak` to skip the soak during quick development.
 - `tests/ui_smoke.gd`: instantiates `res://scenes/main/Main.tscn` using an isolated save
   directory (`user://test_ui_saves`, configured with `SaveManager.configure_for_tests` and cleaned
   up afterwards, so player saves are never touched), opens every menu modal, starts Steward and

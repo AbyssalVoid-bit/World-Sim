@@ -742,11 +742,28 @@ func _build_civ(world: WorldState, cid: int) -> void:
 		var rid: int = civ.ruler.id
 		var rc: VBoxContainer = _card_vbox(12, 8)
 		_list_button(rc, "%s, %s" % [civ.ruler.name, civ.ruler_title()], "Age %d · %s" % [civ.ruler.age, civ.ruler.trait_names()], func() -> void: app.set_selection({"type": "notable", "civ_id": civ.id, "id": rid}), "Ruler")
-	# Goals and decisions.
-	if not civ.goals.is_empty():
+	# Crown ambition of the current ruler.
+	if civ.ambition_id != "" and AmbitionSim.AMBITIONS.has(civ.ambition_id):
+		var amb: Dictionary = AmbitionSim.AMBITIONS[civ.ambition_id]
+		var amb_prog: float = AmbitionSim.progress_fraction(world, civ)
+		_section("Crown ambition")
+		var amb_card: VBoxContainer = _card_vbox(12, 8)
+		_bar_stat(amb_card, str(amb.get("name", "Legacy")), amb_prog, "%d%%" % int(round(amb_prog * 100.0)), UITheme.accent())
+		amb_card.add_child(UIKit.wrapped(str(amb.get("summary", "")), 12, UITheme.dim()))
+		_kv(amb_card, "Progress", AmbitionSim.progress_label(world, civ), UITheme.accent())
+		var amb_ruler: String = civ.ruler.name if civ.ruler != null else "the ruler"
+		_kv(amb_card, "Adopted", "Year %d by %s" % [civ.ambition_start_year, amb_ruler])
+		if civ.ambition_done:
+			_kv(amb_card, "Fulfilled", "Year %d" % civ.ambition_done_year, UITheme.good())
+	# Goals and decisions (the ambition goal is always shown, including for player realms).
+	var shown_goals: Array[String] = civ.goals.duplicate()
+	var ambition_goal: String = AmbitionSim.goal_text(civ)
+	if ambition_goal != "" and not shown_goals.has(ambition_goal):
+		shown_goals.append(ambition_goal)
+	if not shown_goals.is_empty():
 		_section("Current goals")
 		var gcard: VBoxContainer = _card_vbox(12, 8)
-		for g: String in civ.goals:
+		for g: String in shown_goals:
 			gcard.add_child(UIKit.label("• " + g, 12, UITheme.text(), false, true))
 	var dcard: VBoxContainer = _card_vbox(12, 8)
 	if civ.last_decision != "":
@@ -1156,6 +1173,12 @@ func _build_notable(world: WorldState, sel: Dictionary) -> void:
 		_kv(card, "Faith", ReligionSim.religion_name(world, n.religion_id))
 	if n.aspiration != "":
 		_kv(card, "Aspiration", SocietySim.aspiration_name(n.aspiration), UITheme.accent())
+	if n.role == "ruler" and civ != null and civ.ruler != null and civ.ruler.id == n.id and civ.ambition_id != "" and AmbitionSim.AMBITIONS.has(civ.ambition_id):
+		var camb: Dictionary = AmbitionSim.AMBITIONS[civ.ambition_id]
+		var amb_text: String = str(camb.get("name", "Legacy"))
+		if civ.ambition_done:
+			amb_text += " (fulfilled Year %d)" % civ.ambition_done_year
+		_kv(card, "Crown ambition", amb_text, UITheme.accent())
 	if not n.personality.is_empty():
 		var pchips: Array = []
 		for pk: Variant in n.personality:

@@ -211,6 +211,18 @@ goods, workers, terrain requirements where relevant, optional technology require
   history; rulers, governors and notables carry persona fields too. Aspirations cover wealth,
   leadership, family, scholarship, faith, exploration, land, military distinction, community and
   political influence.
+- **Crown ambitions (`AmbitionSim`):** each ruler adopts a defining aim for the realm from
+  their persona and the realm's needs — a land of plenty, a full treasury, a wider realm, a lamp
+  of learning, a monument for the ages, or a name for the age. The aim is shown in the realm and
+  ruler inspectors with a progress bar and a concrete count (people, gold, districts,
+  technologies, Great Works or prestige), appears among the realm inspector's goals while
+  unfulfilled, and (for each new ruler) records its adoption in the chronicle and the ruler's
+  history; founding rulers adopt quietly. Fulfilling it records a high-importance chronicle
+  entry linked to the adoption entry, notes it in the ruler's history and the realm's decisions,
+  and clears the goal. A new ruler (succession, election, coup or decree) takes up a fresh
+  ambition; aims the realm cannot reach (learning after full mastery, or a wonder with no
+  accessible work) are not chosen. Ambitions are narrative arcs: they leave realm stats and AI
+  choices unchanged.
 - **Government evolution (`GovernmentSim`):** annual conditions drive successions, elections,
   coups, revolutions, reforms and constitutional change, with legacies inherited by secessions.
   Dawn worldgen still picks among the six founding-era constitutions; the newer forms (feudal

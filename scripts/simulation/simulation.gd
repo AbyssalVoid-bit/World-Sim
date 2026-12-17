@@ -41,6 +41,7 @@ static func advance_month(world: WorldState) -> void:
 	PoliticsSim.administer_month(world)
 	DiplomacySim.simulate_month(world)
 	SocietySim.monthly_step(world)
+	AmbitionSim.monthly_step(world)
 	if world.tick_count % 3 == 0:
 		CultureSim.spread_step(world)
 		ReligionSim.spread_step(world)
@@ -66,6 +67,9 @@ static func advance_month(world: WorldState) -> void:
 
 static func _annual_step(world: WorldState) -> void:
 	PopulationSim.annual_step(world)
+	for civ: CivilizationState in world.alive_civs():
+		if civ.alive:
+			AmbitionSim.annual_step(world, civ)
 	for civ: CivilizationState in world.alive_civs():
 		if civ.alive:
 			CivilizationAI.annual_step(world, civ)

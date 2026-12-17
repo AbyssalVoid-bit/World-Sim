@@ -65,8 +65,21 @@ Delivered in this pass:
   outcomes; deterministic seeded battles; old-save backfill and post-load continuation tests; new
   fast-suite group and expanded God UI smoke; 400-year soak profiles kept green.
 
-## 0.12 — Deeper simulation and emergent story (next)
+## 0.12 — Deeper simulation and emergent story (in progress)
 
+Delivered in the crown-ambitions pass:
+
+- **Crown ambitions (part of Better AI narratives):** every ruler adopts a defining aim for the
+  realm from their persona and the realm's needs (a land of plenty, a full treasury, a wider
+  realm, a lamp of learning, a monument for the ages, or a name for the age). Realm and ruler
+  inspectors show the aim with a progress bar and concrete count; the aim appears among the
+  realm inspector's goals while unfulfilled and each new ruler's adoption is recorded in the
+  chronicle and the ruler's history (founding rulers adopt quietly); fulfillment records a
+  linked chronicle entry, notes it in the realm's decisions and clears the goal; a new ruler
+  brings a new aim. Ambitions are narrative arcs and leave realm stats and AI choices
+  unchanged.
+
+Remaining for 0.12:
 
 - **Economy and infrastructure depth:** guilds, credit, tolls, more visible trade goods and
   disruption events; Great Works and wonders shown on the map as monuments.
@@ -77,8 +90,9 @@ Delivered in this pass:
   festival crowds, and visible cultural architecture variants per settlement.
 - **Dynamic ecology:** longer climate cycles, deforestation and reforestation feedback,
   overfishing, soil exhaustion, conservation laws, and environment-driven migration.
-- **Better AI narratives:** ruler aspirations shown in the inspector and pursued by AI decisions
-  (unify a region, build a wonder, avenge a defeat, spread the faith).
+- **Better AI narratives (partly delivered with crown ambitions):** still open are an explicit
+  avenge-a-defeat aim, spreading the faith as a crown ambition, and ambitions that directly
+  steer AI priorities rather than only display goals.
 - **Map readability:** settlement label decluttering at low zoom, optional icon toggles, search
   for realm/settlement, clickable trade routes and war arrows.
 

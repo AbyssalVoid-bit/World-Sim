@@ -1335,7 +1335,7 @@ static func _max_treasury(world: WorldState) -> float:
 # ---------------------------- PARALLEL RUNNER ------------------------------
 
 
-static func run_all_parallel(timeout_sec: float = 420.0) -> Dictionary:
+static func run_all_parallel(timeout_sec: float = 600.0) -> Dictionary:
 	var t0: int = Time.get_ticks_msec()
 	var results_dir: String = ProjectSettings.globalize_path("user://test_soak_results")
 	DirAccess.make_dir_recursive_absolute(results_dir)

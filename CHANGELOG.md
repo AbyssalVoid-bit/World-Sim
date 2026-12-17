@@ -88,6 +88,24 @@ All notable changes to WORLDSEED are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Crown ambitions (`AmbitionSim`):** every ruler adopts a defining aim for the realm from
+  their persona and the realm's situation: a land of plenty (population), a full treasury
+  (treasury), a wider realm (districts), a lamp of learning (technologies), a monument for
+  the ages (Great Works) or a name for the age (prestige). The choice is a weighted roll
+  shaped by aspiration, traits, food security, realm size, mastery and war; a new ruler
+  (succession, election, coup or decree) picks a fresh aim. Founding rulers adopt quietly; each
+  later adoption records a chronicle entry and a line in the ruler's history. The realm
+  inspector and ruler inspector show the aim, a progress bar and a concrete count (people,
+  gold, districts, technologies, Great Works or prestige), and the realm inspector lists the
+  aim among its goals while unfulfilled. Fulfillment
+  records a high-importance chronicle entry linked to the adoption entry, notes it in the
+  ruler's history and the realm's decisions, and clears the goal. Ambitions are narrative
+  arcs: they leave realm stats and AI choices unchanged. Ten ambition fields on
+  `CivilizationState` save and load with legacy backfill; old saves adopt an ambition on
+  their next month.
+
 ### Fixed
 
 - **God Mode army orders persist:** armies spawned with Spawn Army now carry a manual hold order, so automatic surplus disbanding and automatic war orders no longer remove or redirect them on the next month. Hold Position now keeps an army in quarters even in an enemy district and clears its target. The God military card pins the last selected army while a district, settlement, building or citizen is selected for a destination, adds a **March / siege destination** picker and a **Clear Pinned Army** control, and resets the picked destination when a different army is selected so orders never go to the previous army's target.

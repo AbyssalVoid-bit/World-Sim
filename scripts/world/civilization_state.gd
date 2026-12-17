@@ -58,6 +58,17 @@ var history: Array[Dictionary] = []
 var decision_log: Array[String] = []
 var last_decision: String = ""
 var goals: Array[String] = []
+# Crown ambition of the ruling monarch (added with backward-compatible defaults).
+var ambition_id: String = ""
+var ambition_ruler_id: int = -1
+var ambition_start_year: int = 0
+var ambition_start_value: float = 0.0
+var ambition_target_value: float = 0.0
+var ambition_progress: float = 0.0
+var ambition_done: bool = false
+var ambition_done_year: int = 0
+var ambition_event_id: int = 0
+var ambition_done_event_id: int = 0
 var last_tax_income: float = 0.0
 var last_expenses: float = 0.0
 var food_security: float = 1.0
@@ -178,6 +189,11 @@ func to_dict() -> Dictionary:
 		"crisis_months": crisis_months, "personality": personality.duplicate(true),
 		"history": history.duplicate(true), "decision_log": decision_log.duplicate(),
 		"last_decision": last_decision, "goals": goals.duplicate(),
+		"ambition_id": ambition_id, "ambition_ruler_id": ambition_ruler_id,
+		"ambition_start_year": ambition_start_year, "ambition_start_value": ambition_start_value,
+		"ambition_target_value": ambition_target_value, "ambition_progress": ambition_progress,
+		"ambition_done": ambition_done, "ambition_done_year": ambition_done_year,
+		"ambition_event_id": ambition_event_id, "ambition_done_event_id": ambition_done_event_id,
 		"last_tax_income": last_tax_income, "last_expenses": last_expenses,
 		"food_security": food_security, "last_building_year": last_building_year,
 		"last_found_year": last_found_year,
@@ -321,6 +337,16 @@ static func from_dict(d: Dictionary, notable_lookup: Dictionary = {}) -> Civiliz
 	for s: Variant in d.get("decision_log", []):
 		c.decision_log.append(str(s))
 	c.last_decision = str(d.get("last_decision", ""))
+	c.ambition_id = str(d.get("ambition_id", ""))
+	c.ambition_ruler_id = int(d.get("ambition_ruler_id", -1))
+	c.ambition_start_year = int(d.get("ambition_start_year", 0))
+	c.ambition_start_value = float(d.get("ambition_start_value", 0.0))
+	c.ambition_target_value = float(d.get("ambition_target_value", 0.0))
+	c.ambition_progress = float(d.get("ambition_progress", 0.0))
+	c.ambition_done = bool(d.get("ambition_done", false))
+	c.ambition_done_year = int(d.get("ambition_done_year", 0))
+	c.ambition_event_id = int(d.get("ambition_event_id", 0))
+	c.ambition_done_event_id = int(d.get("ambition_done_event_id", 0))
 	c.goals.clear()
 	for g: Variant in d.get("goals", []):
 		c.goals.append(str(g))

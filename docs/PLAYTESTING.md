@@ -17,7 +17,7 @@ record of previous passes.
   it verified the UI through headless UI smoke and rebuilt the Web export. No native desktop
   window and no mobile/touch devices were tested.
 
-## 2. Automated results (0.10.0 final run; 0.11.0 in section 8)
+## 2. Automated results (0.10.0 final run; 0.11.0 in section 8; 0.12 in section 9)
 
 Commands:
 
@@ -1163,5 +1163,82 @@ Age of Great Works with Great Works still active at year 400 and a completion af
   after months passed; 8 living realms), with no reset.
 - **Not rechecked in this pass:** touch/mobile input, a native desktop window, and a fresh human
   playthrough; the staged states came from God Mode edits on a seeded world. Clicking the red
-  standard exactly when a battle marker covers it was not isolated in the browser (covered by the
-  headless marker hit test and the rebel-land click rule).
+  standard exactly when a battle marker covers it was not isolated in the browser (covered by   the headless marker hit test and the rebel-land click rule).
+
+## 9. 0.12 crown-ambitions verification
+
+**What was built.** `AmbitionSim` gives every ruler a crown ambition chosen by a weighted roll
+from ruler aspiration, traits and the realm's food security, size, mastery and war status: a
+land of plenty (population), a full treasury (treasury), a wider realm (districts), a lamp of
+learning (technologies), a monument for the ages (Great Works) or a name for the age (prestige).
+Adoption is silent for founding rulers and records a politics chronicle entry plus a
+ruler-history line for every later ruler; a new ruler (succession, election, coup or decree)
+adopts a fresh aim. Progress is measured from the adoption baseline each year; fulfillment
+marks the ambition done with a linked importance-3 chronicle entry, a ruler-history line and a
+realm decision entry, and clears the goal. The realm inspector shows a Crown ambition card
+(bar, summary, concrete count, adopted year and ruler, fulfilled year) and the current ruler's
+inspector shows "Crown ambition". Ten ambition fields on `CivilizationState` serialize and
+load; legacy saves backfill on the next month.
+
+**Balance finding and design change.** The first version added small AI utility bonuses
+(building, expansion, law, research) and fulfillment stat rewards (+6 prestige, +4 legitimacy
+points, +3 stability points). Soak runs with those values moved the three fixed seeds into
+failing histories:
+
+- strong bonuses (0.35–0.6): Small gentle reached 0 cities, and Large harsh reached 0 cities and
+  missed the Age of Great Works;
+- medium bonuses (0.12–0.25): Small harsh had no war or treaty in the last century, and Large
+  harsh ran to 422 s (over the 420 s worker timeout);
+- tiny bonuses (0.03–0.1): Small harsh failed the Great Works traditions/late-completion check
+  and the last-century war check, and Small gentle reached 0 cities;
+- with the bonus hooks removed but stat rewards kept, Small harsh failed Great Works traditions
+  and last-century wars, and Small gentle missed the final Age of Great Works.
+
+Ambitions were therefore made narrative-only: the four bonus helpers and the fulfillment stat
+changes were removed, so realm stats and AI choices are unchanged. The soak worker timeout in
+`SoakCore.run_all_parallel` was raised from 420 s to 600 s because the large world now runs
+near 400 s on the shared VM.
+
+**Audit follow-ups.** An independent audit of the pass found late-game edge cases; all were
+fixed and rechecked: wonder progress now counts completed works only, with the active build
+filling the bar smoothly and named in the label (target = one more completed work); learning
+targets cap at the technologies still unlearned; a fully learned ruler never picks learning,
+and never picks a wonder when no accessible unfinished work remains (zero-weight aims are
+skipped in the roll); legacy backfill adopts with a truthful announcement instead of claiming
+a new ruler; the adoption event no longer says court priorities shift; the realm inspector
+always lists the ambition goal itself (including for player-controlled realms and when four
+other goals exist), so `CivilizationAI.update_goals` no longer carries the ambition; dead
+`metric` keys, `definition()` and an unused personality read were removed.
+`_test_crown_ambitions` gained nine checks for wonder progress, the learning target cap,
+impossible-aim avoidance and legacy wording.
+
+**Final automated results (Godot 4.8 Stable, Linux, final code after the audit fixes).**
+
+- `tests/run_tests.gd -- --no-soak`: 730 passed, 0 failed in 6.8 s; the `crown ambitions` group
+  has 75 checks.
+- `tests/run_tests.gd` (full): **768 passed, 0 failed** in 421.1 s; soak 38 checks, 0 failed,
+  wall 414.2 s.
+- Soak workers: small_harsh seed 4242 199.8 s, pop 43,264, 5 cities, 21/21 wars, 19/19 works,
+  34 treaties, 5,757 events; small_gentle seed 777 270.0 s, pop 32,567, 2 cities, 33/33 wars,
+  24/24 works, 82 treaties, 5,266 events; large_harsh seed 2027 412.6 s, pop 29,306, 1 city,
+  33/33 wars, 24/24 works, 56 treaties, 6,411 events. All three reach the Age of Great Works.
+- These end states differ from the section 8 calibration numbers (for example small_harsh had
+  54,462 people, 9 cities and 7 wars there). The extra adoption and fulfillment chronicle
+  entries change later history, but every soak check passes. The pre-audit run gave identical
+  population, city, war, works and treaty counts; only chronicle event totals moved slightly
+  (5,750→5,757, 5,254→5,266, 6,405→6,411) because different aims were fulfilled.
+- `tests/ui_smoke.gd`: `UI SMOKE DONE errors=0` (9 Manage actions checked).
+- `tests/ui_god_smoke.gd`: `UI GOD SMOKE DONE errors=0 year=3 civs=6`.
+- `tests/deep_sim_tests.gd`: `DEEP SIM TESTS: 233 passed, 0 failed`.
+
+**Browser check (rebuilt Web export).** After the dev-server child was killed, the supervisor
+restarted it and rebuilt the stale export in about 5 s (`/healthz` 200). In the Cloud browser at
+the preview URL the title screen loaded; New World → Steward → Create World started Mareth, and
+the Qeziturest settlement inspector's Realm button opened Bwetabwetu. The realm inspector
+showed the crown ambition ("A name for the age", 0%, "Win renown in war and beyond.", Progress
+"5 of 17 prestige", Adopted "Year 1 by Ysoide Lomzi the Iron-willed"), and the CURRENT GOALS
+list included "Crown ambition: A name for the age" beside the founding goals. The screenshot is
+saved at `out/crown_ambition_inspector.png`. A first browser check before the audit fix showed
+the Crown ambition card on the Zahuzahora realm panel but not the goal line; that led to the
+inspector goal fix. Not checked in the browser: a fulfilled ambition, a change of ruler, and
+the ruler panel's "Crown ambition" row.

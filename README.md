@@ -32,6 +32,12 @@ culture, governments and history directly in **God Mode**.
   and industrial — shape class wealth, mobility, stability, taxation and development.
 - **Politics that reacts.** 13 governments, 13 laws, legitimacy, stability, factions, reforms,
   elections, coups, revolutions, successions, secessions, taxes, and administration capacity.
+- **Rulers with ambitions.** Every ruler adopts a crown ambition from persona and realm needs —
+  a land of plenty, a full treasury, a wider realm, a lamp of learning, a monument for the ages,
+  or a name for the age. Realm and ruler inspectors show the aim with a progress bar and count,
+  and the realm inspector lists it among the goals while unfulfilled. Founding rulers choose
+  quietly; each new ruler brings a fresh aim recorded in the chronicle and ruler history, and
+  fulfillment records a linked chronicle entry.
 - **Living warfare on the map.** Real armies are raised from actual population, march along
   weighted land routes, eat, desert and draw upkeep from the treasury, and are led by named
   commanders with personalities and ambitions. Hostile armies fight animated battles decided by
@@ -184,9 +190,9 @@ window.
 The repository ships four headless Godot test entry points:
 
 ```bash
-# 688 data, simulation, causality, economy, diplomacy, war, armies, civil wars, Great Works,
-# save/load and 400-year soak checks
-# (the soak runs three seeded 400-year worlds in parallel and takes about 5 minutes)
+# 768 data, simulation, causality, economy, diplomacy, war, armies, civil wars, Great Works,
+# crown ambitions, save/load and 400-year soak checks
+# (the soak runs three seeded 400-year worlds in parallel and took about 7 minutes on the shared VM)
 godot --headless --path . --script res://tests/run_tests.gd
 
 # Quick run without the soak during development (about 5 seconds)
@@ -205,8 +211,8 @@ godot --headless --path . --script res://tests/deep_sim_tests.gd
 godot --headless --path . --script res://tests/ui_god_smoke.gd
 ```
 
-Current result on Godot 4.8 Stable (Linux): **688 passed, 0 failed** (650 fast checks plus 38
-soak checks, about 5–6 minutes on the shared VM), deep-system tests pass (**233 checks**), UI smoke
+Current result on Godot 4.8 Stable (Linux): **768 passed, 0 failed** (730 fast checks plus 38
+soak checks, about 7 minutes on the shared VM), deep-system tests pass (**233 checks**), UI smoke
 and God UI smoke exit with **0 errors**. The suite covers:
 
 - data pack integrity and cross-references;
@@ -235,6 +241,10 @@ and God UI smoke exit with **0 errors**. The suite covers:
   (independence, autonomy, reform, crushed and negotiated), God Mode spawn/command/join/resolve
   actions and guards, save/load continuation and legacy-save backfill, snapshots and chronicle
   entries;
+- crown ambitions: aim definitions and labels, adoption, ruler-change replacement, wonder and
+  learning progress edge cases, impossible-aim avoidance after full mastery, fulfillment with
+  linked chronicle entries, goal text, unchanged realm stats on fulfillment, save round-trips
+  and legacy-save backfill;
 - building, infrastructure upgrade, and founding a new settlement;
 - save/load round-trip equality, backup recovery, corruption/newer-version/truncated rejection,
   settings persistence, and deterministic continuation after loading;

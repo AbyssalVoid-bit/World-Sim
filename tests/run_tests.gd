@@ -34,6 +34,7 @@ func _init() -> void:
 		["late-game Great Works", Callable(self, "_test_great_works")],
 		["Great Work tradition rules", Callable(self, "_test_great_work_traditions")],
 		["politics, laws, and reform", Callable(self, "_test_politics")],
+		["crown ambitions", Callable(self, "_test_crown_ambitions")],
 		["diplomacy", Callable(self, "_test_diplomacy")],
 		["war and peace", Callable(self, "_test_war")],
 		["armies, battles and civil wars", Callable(self, "_test_military_and_revolts")],
@@ -1292,6 +1293,142 @@ func _test_politics() -> void:
 		_ok(not bool(chk2.get("ok", true)), "second reform is blocked by cooldown")
 		var last: Dictionary = w.events[w.events.size() - 1]
 		_ok(last.has("causes") and not (last.get("causes", []) as Array).is_empty(), "reform event records its cause")
+
+
+func _test_crown_ambitions() -> void:
+	var w: WorldState = WorldGen.generate(97531, {"size": "small", "mode": "steward"})
+	var w2: WorldState = WorldGen.generate(97531, {"size": "small", "mode": "steward"})
+	var alive: Array[CivilizationState] = w.alive_civs()
+	var alive2: Array[CivilizationState] = w2.alive_civs()
+	_ok(alive.size() >= 2, "world has realms for crown ambitions")
+	for i: int in range(alive.size()):
+		var civ: CivilizationState = alive[i]
+		_ok(AmbitionSim.AMBITIONS.has(civ.ambition_id), "%s starts with a valid crown ambition (%s)" % [civ.name, civ.ambition_id])
+		_ok(civ.ruler != null and civ.ambition_ruler_id == civ.ruler.id, "%s ambition belongs to the ruling ruler" % civ.name)
+		_ok(civ.ambition_target_value > civ.ambition_start_value, "%s ambition has a reachable target" % civ.name)
+		_ok(not civ.ambition_done and civ.ambition_progress == 0.0, "%s starts with no fulfilled ambition" % civ.name)
+		var frac: float = AmbitionSim.progress_fraction(w, civ)
+		_ok(frac >= 0.0 and frac <= 1.0, "%s progress is a fraction" % civ.name)
+		_ok(i >= alive2.size() or civ.ambition_id == alive2[i].ambition_id, "same seed chooses the same ambition for %s" % civ.name)
+	var adoption_events: int = 0
+	for e: Dictionary in w.events:
+		if str(e.get("title", "")).find("sets a crown ambition") >= 0:
+			adoption_events += 1
+	_ok(adoption_events == 0, "founding rulers adopt ambitions quietly")
+	# Every ambition offers a label and a target.
+	var probe: CivilizationState = alive[0]
+	for aid: String in AmbitionSim.ORDER:
+		AmbitionSim.begin(w, probe, aid, false)
+		_ok(AmbitionSim.progress_label(w, probe) != "", "%s has a progress label" % aid)
+		_ok(probe.ambition_target_value > probe.ambition_start_value, "%s target lies above its starting value" % aid)
+		_ok(AmbitionSim.goal_text(probe).find("Crown ambition:") == 0, "%s gives the realm an ambition goal" % aid)
+	# Adoption, partial progress and fulfillment.
+	var civ: CivilizationState = alive[0]
+	var events_before: int = w.events.size()
+	var prestige_before: float = civ.prestige
+	var legit_before: float = civ.legitimacy
+	var stab_before: float = civ.stability
+	AmbitionSim.begin(w, civ, "riches", true)
+	_ok(w.events.size() == events_before + 1, "adopting an ambition records one chronicle event")
+	var adopt_ev: Dictionary = w.events[w.events.size() - 1]
+	_ok(civ.ambition_event_id == int(adopt_ev.get("id", -1)) and civ.ambition_event_id > 0, "adoption event id is stored on the realm")
+	_ok((adopt_ev.get("causes", []) as Array).size() >= 1 and str(adopt_ev.get("immediate", "")) != "", "adoption event states causes and immediate effects")
+	_ok(civ.ruler.history[civ.ruler.history.size() - 1].find("crown ambition") >= 0, "the ruler's history notes the ambition")
+	_ok(AmbitionSim.goal_text(civ).find("A full treasury") >= 0, "the aim appears in the realm's goal text")
+	var span: float = civ.ambition_target_value - civ.ambition_start_value
+	civ.treasury = civ.ambition_start_value + span * 0.5
+	_ok(absf(AmbitionSim.progress_fraction(w, civ) - 0.5) < 0.001, "halfway to the target reads as 50%")
+	civ.treasury = 0.0
+	_ok(AmbitionSim.progress_fraction(w, civ) == 0.0, "progress clamps at zero")
+	civ.treasury = civ.ambition_target_value + 25.0
+	AmbitionSim.annual_step(w, civ)
+	_ok(civ.ambition_done and civ.ambition_progress >= 1.0, "reaching the treasury target fulfills the ambition")
+	_ok(absf(civ.prestige - prestige_before) < 0.001 and civ.legitimacy == legit_before and civ.stability == stab_before, "fulfillment is narrative and leaves realm stats unchanged")
+	var done_ev: Dictionary = w.events[w.events.size() - 1]
+	_ok(civ.ambition_done_event_id == int(done_ev.get("id", -1)), "fulfillment event id is stored on the realm")
+	_ok((done_ev.get("cause_ids", []) as Array).has(civ.ambition_event_id), "fulfillment event links back to the adoption event")
+	_ok(int(done_ev.get("importance", 0)) == 3 and str(done_ev.get("title", "")).find("Crown ambition fulfilled") >= 0, "fulfillment is a high-importance chronicle entry")
+	_ok(civ.ruler.history[civ.ruler.history.size() - 1].find("Fulfilled the crown ambition") >= 0, "the ruler's history records the fulfillment")
+	_ok(AmbitionSim.goal_text(civ) == "", "a fulfilled ambition leaves the active goal text")
+	var events_after: int = w.events.size()
+	civ.treasury = civ.ambition_target_value + 500.0
+	AmbitionSim.annual_step(w, civ)
+	_ok(w.events.size() == events_after and civ.ambition_done_event_id == int(done_ev.get("id", -1)), "a fulfilled ambition does not fire again")
+	# A new ruler brings a new ambition and a chronicle entry.
+	var civ2: CivilizationState = alive[1]
+	AmbitionSim.begin(w, civ2, "borders", true)
+	var old_ruler_id: int = civ2.ambition_ruler_id
+	var heir: NotablePerson = NotableFactory.ruler(w, civ2, w.rng("politics"), false, null, "ruler")
+	civ2.ruler = heir
+	var before_new: int = w.events.size()
+	AmbitionSim.monthly_step(w)
+	_ok(civ2.ambition_ruler_id == heir.id and civ2.ambition_ruler_id != old_ruler_id, "a new ruler takes up a new crown ambition")
+	_ok(civ2.ambition_ruler_id == civ2.ruler.id and AmbitionSim.AMBITIONS.has(civ2.ambition_id), "the new ambition is valid for the new ruler")
+	_ok(not civ2.ambition_done and civ2.ambition_progress == 0.0, "the new ambition starts fresh")
+	_ok(w.events.size() >= before_new + 1 and str(w.events[w.events.size() - 1].get("title", "")).find("sets a crown ambition") >= 0, "the new ambition is announced in the chronicle")
+	# Ambition fields survive a world dict round trip; legacy saves gain one later.
+	var restored: WorldState = WorldState.from_dict(w.to_dict())
+	var rc: CivilizationState = restored.civ(civ.id)
+	_ok(rc != null and rc.ambition_id == civ.ambition_id and rc.ambition_done == civ.ambition_done and rc.ambition_done_year == civ.ambition_done_year and absf(rc.ambition_target_value - civ.ambition_target_value) < 0.001 and rc.ambition_done_event_id == civ.ambition_done_event_id, "ambition state survives a save round trip")
+	var legacy_dict: Dictionary = w.to_dict()
+	var legacy_keys: Array[String] = ["ambition_id", "ambition_ruler_id", "ambition_start_year", "ambition_start_value", "ambition_target_value", "ambition_progress", "ambition_done", "ambition_done_year", "ambition_event_id", "ambition_done_event_id"]
+	for cdict: Variant in legacy_dict.get("civs", []):
+		if typeof(cdict) == TYPE_DICTIONARY:
+			for lk: String in legacy_keys:
+				(cdict as Dictionary).erase(lk)
+	var legacy: WorldState = WorldState.from_dict(legacy_dict)
+	var legacy_civs: Array[CivilizationState] = legacy.alive_civs()
+	_ok(legacy_civs.size() == alive.size() and legacy_civs[0].ambition_id == "" and not legacy_civs[0].ambition_done, "legacy saves load without ambition fields")
+	AmbitionSim.monthly_step(legacy)
+	var legacy_ok: bool = true
+	for lc: CivilizationState in legacy_civs:
+		if not AmbitionSim.AMBITIONS.has(lc.ambition_id) or lc.ruler == null or lc.ambition_ruler_id != lc.ruler.id:
+			legacy_ok = false
+	var legacy_last: Dictionary = legacy.events[legacy.events.size() - 1]
+	_ok(str(legacy_last.get("title", "")).find("sets a crown ambition") >= 0 and str(legacy_last.get("text", "")).find("takes power") < 0, "legacy backfill announces the aim without claiming a new ruler")
+	_ok(legacy_ok, "realm from a legacy save gains a valid ambition on the next step")
+	# Wonder progress uses completed works; the active build fills the bar smoothly.
+	var edge: WorldState = WorldGen.generate(13579, {"size": "small", "mode": "steward"})
+	var ew: CivilizationState = edge.alive_civs()[0]
+	var work_ids: Array = GameData.great_works.keys()
+	_ok(work_ids.size() >= 2, "Great Works data is available for ambition progress")
+	var wid_done: String = str(work_ids[0])
+	var wid_next: String = str(work_ids[1])
+	ew.great_works[wid_done] = true
+	ew.active_great_work = wid_next
+	ew.great_work_progress = 0.0
+	AmbitionSim.begin(edge, ew, "wonder", false)
+	_ok(absf(ew.ambition_target_value - ew.ambition_start_value - 1.0) < 0.001, "wonder target is one more completed Great Work")
+	var eff_w: float = maxf(1.0, float(GameData.great_works[wid_next].get("effort", 500.0)))
+	ew.great_work_progress = eff_w * 0.5
+	_ok(absf(AmbitionSim.progress_fraction(edge, ew) - 0.5) < 0.001, "a half-built Great Work fills half the wonder bar")
+	var wlabel: String = AmbitionSim.progress_label(edge, ew)
+	_ok(wlabel.find("1 of 2 Great Works") >= 0 and wlabel.find("50%") >= 0, "wonder label shows completed works and the active build")
+	ew.great_works[wid_next] = true
+	ew.active_great_work = ""
+	ew.great_work_progress = 0.0
+	_ok(AmbitionSim.progress_fraction(edge, ew) >= 1.0, "the next completed Great Work fills the wonder ambition")
+	AmbitionSim.annual_step(edge, ew)
+	_ok(ew.ambition_done and AmbitionSim.progress_label(edge, ew).find("2 of 2 Great Works") >= 0, "wonder ambition fulfills on the next completed work")
+	# Learning targets never exceed the technologies still unlearned.
+	for tid: String in GameData.technologies:
+		ew.techs[tid] = true
+	var last_tid: String = str(GameData.technologies.keys()[0])
+	ew.techs[last_tid] = false
+	AmbitionSim.begin(edge, ew, "learning", false)
+	_ok(absf(ew.ambition_target_value - ew.ambition_start_value - 1.0) < 0.001, "learning target caps at the last technology")
+	ew.techs[last_tid] = true
+	for wid2: String in GameData.great_works:
+		ew.great_works[wid2] = false
+	ew.active_great_work = ""
+	var impossible_pick: bool = false
+	for pick_i: int in range(240):
+		var picked: String = AmbitionSim.choose_id(edge, ew)
+		if picked == "learning":
+			impossible_pick = true
+		if picked == "wonder" and not ProgressSim.has_unfinished_accessible_work(ew):
+			impossible_pick = true
+	_ok(not impossible_pick, "a fully learned realm never picks an impossible ambition")
 
 
 func _test_diplomacy() -> void:
