@@ -62,6 +62,10 @@ All notable changes to WORLDSEED are recorded here. The format follows
 
 ### Fixed
 
+- **Preview startup on a fresh checkout:** `start_preview.sh` now gives a newly launched
+  supervisor five seconds to take its lock before treating a missing lock as a failed start.
+  Without this, a clean checkout could print "did not become healthy in time" immediately
+  while the supervisor was still starting, and the preview came up a moment later.
 - **Damaged saves are refused instead of half-loaded:** `SaveManager` calls
   `WorldState.validate_dict` before building state, so the schema sits beside
   `to_dict`/`from_dict`. It requires whole world dimensions, calendar and seed; complete region

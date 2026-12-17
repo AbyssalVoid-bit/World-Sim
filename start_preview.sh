@@ -47,9 +47,11 @@ else
   fi
 fi
 
+# The detached supervisor needs a moment to take its lock on a busy machine;
+# do not treat a not-yet-alive supervisor as failure during the first seconds.
 deadline=$((SECONDS + ${WORLDSEED_PREVIEW_TIMEOUT:-240}))
 until healthy; do
-  if [ "$SECONDS" -ge "$deadline" ] || { ! supervisor_alive && ! healthy; }; then
+  if [ "$SECONDS" -ge "$deadline" ] || { [ "$SECONDS" -ge 5 ] && ! supervisor_alive && ! healthy; }; then
     echo "WORLDSEED preview did not become healthy in time; last log lines:" >&2
     tail -n 20 "$LOG_FILE" >&2 || true
     exit 1
