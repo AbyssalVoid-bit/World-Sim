@@ -69,6 +69,14 @@ Delivered in this pass:
 
 Delivered in the 0.12 passes:
 
+- **Realism dossier and verified persistence (part of making the simulation trustworthy):**
+  `docs/REALISM.md` follows the Common Ground `REALISM.md` pattern: named sources, the exact
+  numbers the code uses now, honest deviations, measured 400-year soak targets, and a "what
+  comes later" list. A 46-row machine-checked table, README content counts and version claims
+  across the project, title screen, user guide and changelog are checked by the test suite.
+  `WorldState.validate_dict` and `SaveManager` now refuse structurally damaged worlds instead
+  of half-loading them, and determinism, save/resume-chain and corrupt-save tests were
+  strengthened and proven to fail when their guarded behaviour is broken.
 - **Great Work monuments (part of Economy and infrastructure depth):** completing a Great Work
   raises its monument in the realm's capital, stored on the settlement so it remains after
   conquest or the fall of the realm. Capitals show monuments on the map above the town —

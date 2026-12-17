@@ -94,6 +94,10 @@ culture, governments and history directly in **God Mode**.
 - **Performance and accessibility:** graphics quality presets, adjustable simulation population
   limits, animated-citizen and weather toggles, level-of-detail rendering, background work kept
   off the draw path, high contrast, colorblind-safe realm palette, reduced motion and text scaling.
+- **Grounded and honest about limits.** [Realism](docs/REALISM.md) names the sources behind the
+  model, lists the exact numbers the code uses now, reports where the simulation deliberately
+  departs from the evidence, and sets out what comes later. Automated checks compare its
+  46-row number table, the README content counts and the version claims with the live code.
 - **Data-driven content:** resources, buildings, technologies, governments, laws, cultures,
   leader traits, disasters, and epidemic settings live in readable JSON under `data/`.
 
@@ -196,12 +200,13 @@ window.
 The repository ships four headless Godot test entry points:
 
 ```bash
-# 814 data, simulation, causality, economy, diplomacy, war, armies, civil wars, Great Works,
-# monuments, crown ambitions, save/load and 400-year soak checks
-# (the soak runs three seeded 400-year worlds in parallel and took about 7 minutes on the shared VM)
+# 882 data, simulation, causality, economy, diplomacy, war, armies, civil wars, Great Works,
+# monuments, crown ambitions, determinism, save integrity, realism-doc, save/load and 400-year
+# soak checks (the soak runs three seeded 400-year worlds in parallel and took about 7–8 minutes
+# on the shared VM)
 godot --headless --path . --script res://tests/run_tests.gd
 
-# Quick run without the soak during development (about 5 seconds)
+# Quick run without the soak during development (about 10 seconds)
 godot --headless --path . --script res://tests/run_tests.gd -- --no-soak
 
 # Boots the real Main scene in an isolated test save folder, opens every dialog, switches roles,
@@ -217,13 +222,15 @@ godot --headless --path . --script res://tests/deep_sim_tests.gd
 godot --headless --path . --script res://tests/ui_god_smoke.gd
 ```
 
-Current result on Godot 4.8 Stable (Linux): **814 passed, 0 failed** (776 fast checks plus 38
-soak checks, about 7 minutes on the shared VM), deep-system tests pass (**233 checks**), UI smoke
+Current result on Godot 4.8 Stable (Linux): **882 passed, 0 failed** (844 fast checks plus 38
+soak checks, about 7–8 minutes on the shared VM), deep-system tests pass (**233 checks**), UI smoke
 and God UI smoke exit with **0 errors**. The suite covers:
 
 - data pack integrity and cross-references;
 - world generation validity (4 seeds: sizes, neighbours, biomes, deposits, capitals, rulers);
-- determinism of generation and of simulation over 5 years;
+- determinism of generation and of simulation over 5 years, fresh-world equality from the same
+  seed, repeatable and separate named random streams, and identical twin worlds given the same
+  Steward power;
 - multi-seed long-run invariants and the event causal contract;
 - production, real inventories, and supply/demand price response;
 - drought → empty granaries → lower food coverage and satisfaction → migration;
@@ -242,6 +249,15 @@ and God UI smoke exit with **0 errors**. The suite covers:
   project preservation, ordering, save round-trips and ownership transfer, capital-less and
   legacy backfill without duplicates, and the God UI smoke's raise → map hover/click →
   inspector GREAT WORKS flow;
+- save integrity: a two-stage save/load/resume chain, 17 damaged world shapes refused instead
+  of half-loaded (truncated regions, wrong region coordinates, sparse or malformed region,
+  settlement and realm records, missing settlements, bad dimensions, calendar or month,
+  out-of-map or unknown-realm settlements, bad populations, malformed event entries, damaged
+  random-stream state, damaged metadata, tampered binary copy), recovery from a valid backup
+  when the primary save is structurally damaged, an intact binary copy rescuing a badly
+  damaged readable world, binary-copy precedence and readable-JSON fallback;
+- the 46-row number table in `docs/REALISM.md`, README content counts and version claims across
+  `project.godot`, the title screen, help credit, user guide and changelog;
 - laws, cooldowns, tax clamping, reforms, costs, and cooldowns;
 - gifts, cooldowns, treaties, refusals, embargoes, and invalid kinds;
 - war declaration, battles, invariants during war, negotiated peace and truces;
@@ -320,6 +336,8 @@ export_presets.cfg     Web (no-threads) export preset
 
 - [User Guide](docs/USER_GUIDE.md) — how to play, read, and govern a world.
 - [Game Design](docs/GAME_DESIGN.md) — pillars, roles, systems, content, balance, UI, limits.
+- [Realism](docs/REALISM.md) — named sources, the numbers the code uses now, the 400-year soak
+  targets it is calibrated against, and what comes later.
 - [Technical Design](docs/TECHNICAL_DESIGN.md) — architecture, tick order, determinism, saves,
   event model, rendering, testing, and builds.
 - [Game Inspiration](docs/GAME_INSPIRATION.md) — WorldBox and the eleven reference repositories,
@@ -328,7 +346,7 @@ export_presets.cfg     Web (no-threads) export preset
 - [Playtesting](docs/PLAYTESTING.md) — automated results, browser verification notes, findings,
   balance probes, and a manual checklist.
 - [Roadmap](docs/ROADMAP.md) — near- and long-term plans.
-- [Changelog](CHANGELOG.md) — what is new in 0.12.0, 0.11.0, 0.10.0 and 0.9.0 and what was fixed along the way.
+- [Changelog](CHANGELOG.md) — what is new in the unreleased 0.12 additions, 0.11.0, 0.10.0 and 0.9.0 and what was fixed along the way.
 
 ## Design principles
 

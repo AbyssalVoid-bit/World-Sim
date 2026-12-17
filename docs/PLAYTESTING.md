@@ -2,9 +2,10 @@
 
 This document records what was actually run and observed during development of 0.9.0 through
 0.12.0, the bugs those checks found, and what still needs human playtesting. The 0.11.0
-warfare and civil-war verification is in section 8, the 0.12 crown-ambitions pass in section 9
-and the 0.12 Great Work monuments pass in section 10; earlier sections are kept as the record
-of previous passes.
+warfare and civil-war verification is in section 8, the 0.12 crown-ambitions pass in section 9,
+the 0.12 Great Work monuments pass in section 10 and the 0.12 realism-document,
+determinism-check and save-integrity pass in section 11; earlier sections are kept as the
+record of previous passes.
 
 ## 1. Environment
 
@@ -18,7 +19,7 @@ of previous passes.
   it verified the UI through headless UI smoke and rebuilt the Web export. No native desktop
   window and no mobile/touch devices were tested.
 
-## 2. Automated results (0.10.0 final run; 0.11.0 in section 8; 0.12 in sections 9–10)
+## 2. Automated results (0.10.0 final run; 0.11.0 in section 8; 0.12 in sections 9–11)
 
 Commands:
 
@@ -1348,3 +1349,102 @@ and are not duplicated into a later capital when a realm completes or raises a w
 capital (the event and toast say no capital stands to hold its monument); the God raise helper
 stays in `GodMode` on top of `ProgressSim._complete_work`; the map's monument helpers stay in
 `world_map.gd`. The pass was not re-audited after these fixes.
+
+
+## 11. 0.12 realism document, determinism and save-integrity verification
+
+**Scope.** Bring the best practices from the Common Ground reference into WORLDSEED without
+copying its code: a `REALISM.md`-style document with named sources, the exact numbers the code
+uses, honest deviations, measured validation targets and a "what comes later" split; tests
+that prove same-seed determinism, exact save/resume equality and corrupt-save refusal; a clean
+400-year soak; and doc fixes wherever a number or version claim contradicted the code.
+
+**What changed.**
+
+- New `docs/REALISM.md`: 19 named sources; implemented formulas and constants for demography,
+  economy, climate and disasters, knowledge, Great Works, war and state capacity; honest
+  deviations; a "What comes later" list; a 46-row machine-checked table; and the 400-year soak
+  targets with the measured end state of three profiles.
+- `WorldState.validate_dict` (beside `to_dict`/`from_dict`) now validates a save's world before
+  any state is built. It checks world dimensions, calendar, seed, complete region records
+  (matching ids, coordinates, biome, land flag, neighbours, owner/settlement ids), settlement
+  records (name, ids, region, realm, population, satisfaction/wealth, age cohorts, numeric
+  class/building/inventory/service dictionaries), realm records (name, data-pack government,
+  alive flag, capital, settlement list, core stats, dictionary sections), resolved region
+  links, event/history/military/religion list entries, settings/prices/market/cooldowns and
+  numeric random-stream states. Optional deep sections added after the first save format stay
+  optional for legacy saves.
+- `SaveManager` now uses one resolver for primary and backup files. A hash-verified binary copy
+  loads even when the readable `world` is missing or not an object; a structurally damaged
+  primary falls back to a validated `.bak` backup; `slot_info` reports such a slot as corrupt
+  with a valid backup; refused loads return a readable message and no world, with no `.tmp`
+  files left behind.
+- Tests: determinism grew to 13 checks (fresh-world equality, repeatable named streams, streams
+  seeded apart after equal draws, same Steward power on twin worlds, exact saved continuation);
+  save/load grew to 77 checks with a two-stage resume chain, 17 damaged world shapes, tampered
+  binary copy with damaged readable world, damaged metadata, backup recovery, binary-copy
+  precedence, blob rescue of a badly damaged readable world, readable-JSON fallback and legacy
+  saves; a new 24-check realism/doc group parses the 46-row table against live data and
+  constants, checks README content counts, and checks version claims across `project.godot`
+  (0.11.0), the title screen, help credit, user guide and changelog.
+- Doc corrections: README no longer calls 0.12.0 a released version and now links
+  `docs/REALISM.md`; `CHANGELOG.md` lists `[Unreleased]` above 0.11.0; `GAME_DESIGN.md` says
+  twelve ways of looking at the map instead of ten; `TECHNICAL_DESIGN.md` has the current test
+  totals and save-validation description; `USER_GUIDE.md` describes structurally damaged saves
+  and backup recovery; `docs/PLAYTESTING.md` intro covers section 11.
+
+**Automated results (final code).**
+
+- `tests/run_tests.gd -- --no-soak`: **844 passed, 0 failed** in 10.7 s.
+- `tests/run_tests.gd` full (re-run on the final code after the audit fixes): **882 passed,
+  0 failed** in 453.8 s; the 38 soak checks passed in 442.1 s wall. Profiles: small harsh
+  235.8 s (43,264 people, 5 cities, 22/37 techs at year 100, 21/21 wars, 19/19 works, 34
+  treaties, 5,757 events); small gentle 300.3 s (32,567; 2; 23/37; 33/33; 24/24; 82; 5,266);
+  large harsh 440.1 s (29,306; 1; 24/37; 33/33; 24/24; 56; 6,411). The end-state numbers match
+  the measured table in `docs/REALISM.md`.
+- `tests/deep_sim_tests.gd`: **233 passed, 0 failed**. `tests/ui_smoke.gd`: **0 errors**.
+  `tests/ui_god_smoke.gd`: **0 errors** (year 3, 6 realms).
+- The new realism/doc checks confirm the 46 table rows match the live data packs and constants,
+  all README content-count phrases match, and the released version reported by `project.godot`,
+  overlays, user guide and changelog agrees at 0.11.0 with no released 0.12.0 claim in README.
+
+**Break-test proofs (all observed on the final code, then restored).** After each temporary break
+the file was restored, `grep` confirmed no `TEMP-BREAK` marker remained, and a fast run returned
+844 passed, 0 failed.
+
+- **Determinism broken:** adding `Time.get_ticks_usec()` into `RngStreams.seed_for` produced
+  `TOTAL: 824 passed, 14 failed in 10.9 s`. Failures included "same seed generates the same
+  starting world", "a named random stream repeats for the same seed", "same seed and same
+  commands give an identical world after three years", "seeded wars and battles reproduce the
+  same world state" and "continued simulation after load matches the uninterrupted run".
+- **Save/resume equality broken:** writing an empty `rng_states` in `WorldState.to_dict()`
+  produced `TOTAL: 838 passed, 6 failed in 10.4 s`: "first resume follows the same year as the
+  continuous world", "a loaded save continues deterministically to the same future", "second
+  resume restores the exact intermediate state", "a second save and resume stays identical two
+  years later", "resumed world keeps armies and every random stream" and "continued simulation
+  after load matches the uninterrupted run".
+- **Corrupt-save rejection broken:** making `WorldState.validate_dict` return `""` produced
+  `TOTAL: 825 passed, 19 failed in 10.4 s` with 0 script errors: 16 damaged world shapes were
+  accepted (truncated regions, bad region entry, bad coordinates, sparse region, bad settlement
+  entry, sparse settlement, out-of-map settlement, unknown realm, negative population, bad
+  realm entry, sparse realm, bad dimensions, bad calendar, bad month, bad event entry, bad
+  random-stream state), plus the tampered binary copy, the structurally damaged primary backup
+  recovery and its slot-info check. The missing-settlements case stayed refused by
+  `load_slot`'s living-settlement guard, so it did not appear in the failure list.
+
+**Audit follow-ups.** An independent audit scored the first pass spec 6/10, design 5/10,
+correctness 5/10 and quality 5/10. Fixed: five REALISM prose formulas that had drifted from
+code (Great Work admin term, epidemic chance, population-limit floor, forest/soil recovery and
+June rain cut); sparse region/settlement/realm records that previously half-loaded; a parse
+check that blocked an intact blob from rescuing badly damaged readable JSON; duplicated
+primary/backup parsing (now one `_inspect_file` resolver); and a vacuous stream-state check
+(streams now draw the same number of values before states are compared). Tests for those gaps
+were added (17 damaged shapes and the blob rescue). The pass was not re-audited after these
+fixes. Left as known design limits: doc checks still live in `tests/run_tests.gd` rather than a
+separate module; the checked table covers constants and counts, not every prose formula; and
+validation is one central function rather than per-state-class validators.
+
+**Still open.** Constants remain calibrated rather than empirically fitted; REALISM's "What
+comes later" lists the larger modelling gaps (individual demography, evidence-fitted rates,
+wages and credit, knowledge loss, climate-driven hazards, war-weariness depth). No human
+playtest was done for this pass, and no new roadmap feature was started.

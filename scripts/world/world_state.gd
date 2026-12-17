@@ -394,6 +394,165 @@ func to_dict() -> Dictionary:
 	}
 
 
+static func _is_num(v: Variant) -> bool:
+	return typeof(v) == TYPE_INT or typeof(v) == TYPE_FLOAT
+
+
+static func _is_whole(v: Variant) -> bool:
+	if not _is_num(v):
+		return false
+	var f: float = float(v)
+	return is_finite(f) and f == floorf(f)
+
+
+static func _is_finite_num(v: Variant) -> bool:
+	return _is_num(v) and is_finite(float(v))
+
+
+static func validate_dict(wd: Dictionary) -> String:
+	# Refuse a structurally damaged world instead of letting from_dict fill gaps
+	# with defaults and hand back a partially loaded world. Optional deep fields
+	# added after the first save format are still allowed to be absent.
+	for key: String in ["width", "height", "year", "month", "tick_count", "seed_value"]:
+		if not _is_whole(wd.get(key)):
+			return "the world's %s is missing or damaged" % key
+	var w: int = int(wd["width"])
+	var h: int = int(wd["height"])
+	if w < 8 or h < 8 or w > 512 or h > 512:
+		return "the world dimensions are out of range"
+	if int(wd["year"]) < 0 or int(wd["month"]) < 0 or int(wd["month"]) > 11 or int(wd["tick_count"]) < 0:
+		return "the calendar is damaged"
+	for key: String in ["regions", "settlements", "civs"]:
+		if typeof(wd.get(key)) != TYPE_ARRAY:
+			return "the %s list is missing" % key
+	var regions: Array = wd["regions"]
+	var settlements: Array = wd["settlements"]
+	var civs: Array = wd["civs"]
+	if regions.size() != w * h:
+		return "the regions do not cover the whole map"
+	for i: int in range(regions.size()):
+		if typeof(regions[i]) != TYPE_DICTIONARY:
+			return "region %d is damaged" % i
+		var rd: Dictionary = regions[i]
+		if not _is_whole(rd.get("id")) or int(rd.get("id", -1)) != i:
+			return "region %d is damaged" % i
+		if typeof(rd.get("biome")) != TYPE_STRING or str(rd.get("biome", "")) == "":
+			return "region %d is damaged" % i
+		if not _is_whole(rd.get("x")) or not _is_whole(rd.get("y")):
+			return "region %d is missing its coordinates" % i
+		var rx: int = int(rd.get("x", -1))
+		var ry: int = int(rd.get("y", -1))
+		if rx < 0 or ry < 0 or rx >= w or ry >= h or ry * w + rx != i:
+			return "region %d has invalid coordinates" % i
+		if typeof(rd.get("land")) != TYPE_BOOL or typeof(rd.get("neighbors")) != TYPE_ARRAY:
+			return "region %d is damaged" % i
+		if not _is_whole(rd.get("owner")) or not _is_whole(rd.get("settlement_id")):
+			return "region %d is damaged" % i
+	if settlements.is_empty():
+		return "the save has no settlements"
+	var seen_sids: Dictionary = {}
+	for sv: Variant in settlements:
+		if typeof(sv) != TYPE_DICTIONARY:
+			return "a settlement record is damaged"
+		var sd: Dictionary = sv
+		for key: String in ["id", "region_id", "civ_id", "founded_year"]:
+			if not _is_whole(sd.get(key)):
+				return "a settlement record is incomplete"
+		var sid: int = int(sd.get("id", -1))
+		if sid < 0 or seen_sids.has(sid):
+			return "a settlement id is invalid"
+		seen_sids[sid] = true
+		if typeof(sd.get("name")) != TYPE_STRING or str(sd.get("name", "")).strip_edges() == "":
+			return "a settlement is missing its name"
+		var rid: int = int(sd.get("region_id", -1))
+		if rid < 0 or rid >= regions.size():
+			return "a settlement lies outside the map"
+		var cid: int = int(sd.get("civ_id", -1))
+		if cid < -1 or cid >= civs.size():
+			return "a settlement belongs to an unknown realm"
+		var pop_v: Variant = sd.get("population")
+		if not _is_num(pop_v) or not is_finite(float(pop_v)) or float(pop_v) < 0.0:
+			return "a settlement has an invalid population"
+		for key: String in ["satisfaction", "wealth"]:
+			if not _is_finite_num(sd.get(key)):
+				return "a settlement's %s is damaged" % key
+		for key: String in ["cohorts", "classes", "buildings", "inventory", "services"]:
+			if typeof(sd.get(key)) != TYPE_DICTIONARY:
+				return "a settlement's %s are damaged" % key
+		var cohorts: Dictionary = sd["cohorts"]
+		for ck: String in ["children", "adults", "elders"]:
+			if not _is_finite_num(cohorts.get(ck)) or float(cohorts.get(ck, -1.0)) < 0.0:
+				return "a settlement's age cohorts are damaged"
+		for dict_key: String in ["classes", "buildings", "inventory", "services"]:
+			var sub: Dictionary = sd[dict_key]
+			for entry_key: Variant in sub:
+				if not _is_finite_num(sub[entry_key]):
+					return "a settlement's %s are damaged" % dict_key
+				if dict_key != "services" and float(sub[entry_key]) < 0.0:
+					return "a settlement's %s are damaged" % dict_key
+	if civs.is_empty():
+		return "the save has no realms"
+	for i: int in range(civs.size()):
+		if typeof(civs[i]) != TYPE_DICTIONARY:
+			return "realm %d is damaged" % i
+		var cd: Dictionary = civs[i]
+		if not _is_whole(cd.get("id")) or int(cd.get("id", -1)) != i:
+			return "realm %d is damaged" % i
+		if typeof(cd.get("name")) != TYPE_STRING or str(cd.get("name", "")).strip_edges() == "":
+			return "realm %d is missing its name" % i
+		var gov: Variant = cd.get("government")
+		if typeof(gov) != TYPE_STRING or not GameData.governments.has(str(gov)):
+			return "realm %d has an invalid government" % i
+		if typeof(cd.get("alive")) != TYPE_BOOL or not _is_whole(cd.get("capital_id")):
+			return "realm %d is damaged" % i
+		if typeof(cd.get("settlement_ids")) != TYPE_ARRAY:
+			return "realm %d is missing its settlement list" % i
+		for sid_v: Variant in (cd["settlement_ids"] as Array):
+			if not _is_whole(sid_v):
+				return "realm %d has a damaged settlement list" % i
+		for key: String in ["treasury", "tax_rate", "stability", "legitimacy", "admin_capacity", "military", "war_exhaustion", "prestige", "avg_satisfaction"]:
+			if not _is_finite_num(cd.get(key)):
+				return "realm %d is missing its %s" % [i, key]
+		for key: String in ["techs", "research", "laws", "relations", "classes", "factions"]:
+			if typeof(cd.get(key)) != TYPE_DICTIONARY:
+				return "realm %d is missing its %s" % [i, key]
+	for rd_v: Variant in regions:
+		var rd2: Dictionary = rd_v
+		var owner: int = int(rd2.get("owner", -1))
+		if owner < -1 or owner >= civs.size():
+			return "a region belongs to an unknown realm"
+		var rsid: int = int(rd2.get("settlement_id", -1))
+		if rsid >= 0 and not seen_sids.has(rsid):
+			return "a region belongs to an unknown settlement"
+	for key: String in ["events", "world_history", "trade_routes", "wars", "armies", "battles", "revolts", "religions"]:
+		if not wd.has(key):
+			continue
+		if typeof(wd[key]) != TYPE_ARRAY:
+			return "the %s list is damaged" % key
+		for entry: Variant in (wd[key] as Array):
+			if typeof(entry) != TYPE_DICTIONARY:
+				return "the %s list is damaged" % key
+	for key: String in ["prices", "market_supply", "market_demand", "power_cooldowns", "first_buildings", "rng_states", "settings"]:
+		if wd.has(key) and typeof(wd[key]) != TYPE_DICTIONARY:
+			return "the %s data is damaged" % key
+	if wd.has("rng_states"):
+		var rng_data: Dictionary = wd["rng_states"]
+		for stream_name: Variant in rng_data:
+			var state: Variant = rng_data[stream_name]
+			if typeof(state) == TYPE_STRING:
+				var text: String = str(state)
+				var start: int = 1 if text.begins_with("-") else 0
+				if text.length() <= start:
+					return "a saved random stream is damaged"
+				for ch_idx: int in range(start, text.length()):
+					var ch: String = text[ch_idx]
+					if ch < "0" or ch > "9":
+						return "a saved random stream is damaged"
+			elif not _is_whole(state) or float(state) < 0.0:
+				return "a saved random stream is damaged"
+	return ""
+
+
 static func from_dict(d: Dictionary) -> WorldState:
 	var w: WorldState = WorldState.new()
 	w.save_version = int(d.get("save_version", SAVE_VERSION))

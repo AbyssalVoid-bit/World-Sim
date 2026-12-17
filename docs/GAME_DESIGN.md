@@ -22,7 +22,7 @@ Design pillars:
    what next*. Causes are stored as text and as links to earlier entries. Later entries link back
    through `followed_by`. Nothing is left as an unexplained number.
 5. **A calm, legible strategy surface.** A hand-drawn-feeling dark interface, serif display type,
-   one map with ten ways of looking at it, and inspectors that reveal depth on demand.
+   one map with twelve ways of looking at it, and inspectors that reveal depth on demand.
 
 ## 2. Player roles
 

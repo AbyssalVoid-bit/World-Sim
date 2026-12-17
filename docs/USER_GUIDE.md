@@ -331,11 +331,11 @@ bottom.
 - The game **autosaves once per year**, when you use **Menu → Autosave and Return to Main Menu**, and when you save manually from the game menu.
 - **Save** opens six numbered slots plus the autosave. **Save Here** writes the current world into
   a slot. Overwriting a slot keeps the previous save as a backup.
-- **Load** opens the same list. A slot whose main file is damaged is shown in amber and loads its
-  backup automatically ("Restore Backup").
+- **Load** opens the same list. A slot whose main file is damaged or structurally incomplete is
+  shown in amber and loads its backup automatically ("Restore Backup").
 - Writes are atomic: the game writes a temporary file, verifies it, then replaces the slot.
-- Saves from a newer version, unknown formats, truncated files, and doubly damaged slots are
-  refused with a readable message instead of being misread.
+- Saves from a newer version, unknown formats, truncated files, structurally damaged worlds,
+  and doubly damaged slots are refused with a readable message instead of being half-loaded.
 - Display settings are saved separately and never affect worlds.
 
 On the web, saves live in the browser's local storage for this site. Clearing site data removes

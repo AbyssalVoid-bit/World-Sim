@@ -41,6 +41,7 @@ func _init() -> void:
 		["armies, battles and civil wars", Callable(self, "_test_military_and_revolts")],
 		["construction and founding", Callable(self, "_test_construction")],
 		["save, load, recovery, rejection", Callable(self, "_test_save_load")],
+		["realism doc and version claims", Callable(self, "_test_realism_docs")],
 	]
 	# The 400-year historical soak is part of the normal suite; developers can
 	# pass `-- --no-soak` after a script path for a quick inner-loop check.
@@ -461,6 +462,39 @@ func _test_determinism() -> void:
 	_ok(large.width == 40 and large.height == 25, "standard size overrides default width/height")
 	var opts_world: WorldState = WorldGen.generate(9090, {"size": "small", "mode": "manage", "player_civ_id": 1})
 	_ok(int(opts_world.settings.get("player_civ_id", -1)) == 1 and str(opts_world.settings.get("mode", "")) == "manage", "settings overrides stored in world")
+	# A fresh world is fixed by its seed before any simulation runs.
+	var fresh_a: WorldState = WorldGen.generate(424242, {"size": "small"})
+	var fresh_b: WorldState = WorldGen.generate(424242, {"size": "small"})
+	var fresh_c: WorldState = WorldGen.generate(424243, {"size": "small"})
+	_ok(_world_hash(fresh_a) == _world_hash(fresh_b), "same seed generates the same starting world")
+	_ok(_world_hash(fresh_a) != _world_hash(fresh_c), "a different seed generates a different starting world")
+	# Named random streams repeat for the same seed and stay separate from each other.
+	var stream_a: RandomNumberGenerator = RngStreams.make(424242, "battle")
+	var stream_b: RandomNumberGenerator = RngStreams.make(424242, "battle")
+	var stream_c: RandomNumberGenerator = RngStreams.make(424242, "politics")
+	var draw_a: int = stream_a.randi()
+	var draw_b: int = stream_b.randi()
+	stream_c.randi()
+	_ok(draw_a == draw_b, "a named random stream repeats for the same seed")
+	_ok(RngStreams.seed_for(424242, "battle") != RngStreams.seed_for(424242, "politics") and stream_a.state != stream_c.state, "named random streams are seeded apart after the same number of draws")
+	# Same seed plus the same player commands produces the same history.
+	var cmd_a: WorldState = WorldGen.generate(9090, {"size": "small", "mode": "steward"})
+	var cmd_b: WorldState = WorldGen.generate(9090, {"size": "small", "mode": "steward"})
+	var cmd_r: RegionState = null
+	for cand: RegionState in cmd_a.regions:
+		if cand.land and cand.settlement_id >= 0:
+			cmd_r = cand
+			break
+	_ok(cmd_r != null, "steward command world has a land district for a power")
+	if cmd_r != null:
+		Simulation.simulate_years(cmd_a, 2)
+		Simulation.simulate_years(cmd_b, 2)
+		var pow_a: Dictionary = Simulation.apply_power(cmd_a, "rain", {"type": "region", "id": cmd_r.id})
+		var pow_b: Dictionary = Simulation.apply_power(cmd_b, "rain", {"type": "region", "id": cmd_r.id})
+		_ok(bool(pow_a.get("ok", false)) and bool(pow_b.get("ok", false)), "the same steward power succeeds in both twin worlds")
+		Simulation.simulate_years(cmd_a, 1)
+		Simulation.simulate_years(cmd_b, 1)
+		_ok(_world_hash(cmd_a) == _world_hash(cmd_b), "same seed and same commands give an identical world after three years")
 
 
 func _test_long_run() -> void:
@@ -2039,6 +2073,151 @@ func _test_save_load() -> void:
 			if cl2.alive and cl2.modifiers.is_empty():
 				rebuilt = false
 		_ok(rebuilt and llw.settlements.size() == mw.settlements.size(), "legacy save rebuilds modifiers and restores settlements")
+	# Repeated save and resume stays identical to one continuous world.
+	var rr: WorldState = WorldGen.generate(27182, {"size": "small", "mode": "god"})
+	Simulation.simulate_years(rr, 2)
+	var rr_save: Dictionary = SaveManager.save_game(rr, "2")
+	_ok(bool(rr_save.get("ok", false)), "first save of the resume chain succeeds")
+	var rr_load: Dictionary = SaveManager.load_slot("2", false)
+	_ok(bool(rr_load.get("ok", false)), "first load of the resume chain succeeds")
+	if bool(rr_load.get("ok", false)):
+		var rr_world: WorldState = rr_load["world"]
+		_ok(_world_hash(rr_world) == _world_hash(rr), "first resume restores the exact saved state")
+		Simulation.simulate_years(rr, 1)
+		Simulation.simulate_years(rr_world, 1)
+		_ok(_world_hash(rr_world) == _world_hash(rr), "first resume follows the same year as the continuous world")
+		var rr_save2: Dictionary = SaveManager.save_game(rr_world, "2")
+		_ok(bool(rr_save2.get("ok", false)), "second save of the resume chain succeeds")
+		var rr_load2: Dictionary = SaveManager.load_slot("2", false)
+		_ok(bool(rr_load2.get("ok", false)), "second load of the resume chain succeeds")
+		if bool(rr_load2.get("ok", false)):
+			var rr_world2: WorldState = rr_load2["world"]
+			_ok(_world_hash(rr_world2) == _world_hash(rr), "second resume restores the exact intermediate state")
+			Simulation.simulate_years(rr, 2)
+			Simulation.simulate_years(rr_world2, 2)
+			_ok(_world_hash(rr_world2) == _world_hash(rr), "a second save and resume stays identical two years later")
+			_ok(rr_world2.armies.size() == rr.armies.size() and rr_world2.rng_states.size() == rr.rng_states.size(), "resumed world keeps armies and every random stream")
+	# A damaged world inside a valid save file is refused, never half-loaded.
+	SaveManager.delete_slot("2")
+	var clean_world: Dictionary = mw.to_dict()
+	var refused_kinds: Array[String] = [
+		"regions_truncated", "region_entry", "region_coords", "sparse_region",
+		"settlement_entry", "sparse_settlement", "settlement_region", "settlement_civ",
+		"settlement_population", "realm_entry", "sparse_realm", "missing_settlements",
+		"bad_dimensions", "bad_calendar", "bad_month", "events_entry", "rng_state"
+	]
+	for kind: String in refused_kinds:
+		var bad_payload: Dictionary = {"format": SaveManager.FORMAT_NAME, "save_version": 1, "meta": {"year": 1},
+			"world": _damaged_world_copy(clean_world, kind)}
+		_write_save_file("save_2.json", JSON.stringify(bad_payload))
+		var refused: Dictionary = SaveManager.load_slot("2", false)
+		_ok(not bool(refused.get("ok", true)) and refused.get("world") == null and str(refused.get("message", "")) != "",
+			"damaged save is refused instead of half-loaded: %s (%s)" % [kind, str(refused.get("message", ""))])
+	# A damaged binary copy with a damaged readable world is refused too.
+	var tampered_payload: Dictionary = {"format": SaveManager.FORMAT_NAME, "save_version": 1, "meta": {"year": 1},
+		"world": _damaged_world_copy(clean_world, "regions_truncated"),
+		"world_blob": "AAAA", "world_blob_hash": "not-the-hash"}
+	_write_save_file("save_2.json", JSON.stringify(tampered_payload))
+	var tampered_res: Dictionary = SaveManager.load_slot("2", false)
+	_ok(not bool(tampered_res.get("ok", true)) and tampered_res.get("world") == null, "tampered binary copy plus damaged readable world is refused")
+	# A save whose metadata is not an object is refused at parse time.
+	_write_save_file("save_2.json", JSON.stringify({"format": SaveManager.FORMAT_NAME, "save_version": 1, "meta": ["bad"], "world": clean_world}))
+	_ok(not bool(SaveManager.load_slot("2", false).get("ok", true)), "save with damaged metadata is refused")
+	_ok(not bool(SaveManager.save_game(null, "1").get("ok", true)), "saving a missing world is refused")
+	_ok(not bool(SaveManager.load_slot("nope").get("ok", true)), "loading an unknown slot name is refused")
+	# A structurally damaged primary save falls back to a valid backup and is reported as corrupt.
+	SaveManager.delete_slot("2")
+	SaveManager.save_game(mw, "2")
+	SaveManager.save_game(mw, "2")
+	var bad_primary: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(dir_g.path_join("save_2.json")))
+	bad_primary["world_blob"] = ""
+	bad_primary["world"] = _damaged_world_copy(clean_world, "regions_truncated")
+	_write_save_file("save_2.json", JSON.stringify(bad_primary))
+	var recovered_res: Dictionary = SaveManager.load_slot("2")
+	_ok(bool(recovered_res.get("ok", false)) and bool(recovered_res.get("recovered", false)) and _world_hash(recovered_res["world"]) == mhash, "structurally damaged primary save falls back to the exact backup")
+	var rec_info: Dictionary = SaveManager.slot_info("2")
+	_ok(bool(rec_info.get("corrupt", false)) and bool(rec_info.get("valid", false)) and bool(rec_info.get("backup_ok", false)), "slot info reports a structurally damaged primary as corrupt with a valid backup")
+	# An intact binary copy rescues a save whose readable world is badly damaged.
+	SaveManager.delete_slot("2")
+	SaveManager.save_game(mw, "2")
+	var rescue_root: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(dir_g.path_join("save_2.json")))
+	rescue_root["world"] = "not a readable world"
+	_write_save_file("save_2.json", JSON.stringify(rescue_root))
+	var rescue_res: Dictionary = SaveManager.load_slot("2", false)
+	_ok(bool(rescue_res.get("ok", false)) and _world_hash(rescue_res["world"]) == mhash, "intact binary copy rescues a save whose readable world is badly damaged")
+	# The exact binary copy still wins when the readable JSON copy is damaged.
+	SaveManager.delete_slot("2")
+	SaveManager.save_game(mw, "2")
+	var blob_path_text: String = FileAccess.get_file_as_string(dir_g.path_join("save_2.json"))
+	var blob_root: Dictionary = JSON.parse_string(blob_path_text)
+	blob_root["world"] = _damaged_world_copy(clean_world, "regions_truncated")
+	_write_save_file("save_2.json", JSON.stringify(blob_root))
+	var blob_res: Dictionary = SaveManager.load_slot("2", false)
+	_ok(bool(blob_res.get("ok", false)) and _world_hash(blob_res["world"]) == mhash, "intact binary copy loads the exact world even when the readable copy is damaged")
+	# When the binary copy is damaged, the intact readable world is the fallback and still loads.
+	var fallback_root: Dictionary = JSON.parse_string(blob_path_text)
+	fallback_root["world_blob"] = "not-a-valid-blob"
+	fallback_root["world_blob_hash"] = "broken"
+	_write_save_file("save_2.json", JSON.stringify(fallback_root))
+	var fallback_res: Dictionary = SaveManager.load_slot("2", false)
+	_ok(bool(fallback_res.get("ok", false)), "damaged binary copy falls back to the intact readable save")
+	if bool(fallback_res.get("ok", false)):
+		var fbw: WorldState = fallback_res["world"]
+		_ok(fbw.settlements.size() == mw.settlements.size() and fbw.year == mw.year, "readable fallback keeps settlements and calendar")
+	var tmp_left: Array[String] = []
+	for fn2: String in DirAccess.get_files_at(dir_g):
+		if fn2.ends_with(".tmp"):
+			tmp_left.append(fn2)
+	_ok(tmp_left.is_empty(), "refused saves leave no temporary files behind: %s" % ", ".join(tmp_left))
+	SaveManager.delete_slot("2")
+	SaveManager.delete_slot("6")
+
+
+func _write_save_file(file_name: String, text: String) -> void:
+	var fp: FileAccess = FileAccess.open(ProjectSettings.globalize_path(_test_dir).path_join(file_name), FileAccess.WRITE)
+	fp.store_string(text)
+	fp.close()
+
+
+func _damaged_world_copy(base: Dictionary, kind: String) -> Dictionary:
+	var d: Dictionary = base.duplicate(true)
+	match kind:
+		"regions_truncated":
+			(d["regions"] as Array).pop_back()
+		"region_entry":
+			d["regions"][5] = "oops"
+		"region_coords":
+			(d["regions"][5] as Dictionary)["x"] = 999
+		"sparse_region":
+			d["regions"][5] = {"id": 5, "biome": "grass"}
+		"settlement_entry":
+			(d["settlements"] as Array).append("oops")
+		"sparse_settlement":
+			var s0: Dictionary = (d["settlements"][0] as Dictionary)
+			d["settlements"][0] = {"id": int(s0.get("id", 0)), "region_id": int(s0.get("region_id", 0)), "civ_id": int(s0.get("civ_id", 0)), "population": 10.0}
+		"settlement_region":
+			(d["settlements"][0] as Dictionary)["region_id"] = 999999
+		"settlement_civ":
+			(d["settlements"][0] as Dictionary)["civ_id"] = 999999
+		"settlement_population":
+			(d["settlements"][0] as Dictionary)["population"] = -5.0
+		"realm_entry":
+			d["civs"][0] = "oops"
+		"sparse_realm":
+			d["civs"][0] = {"id": 0}
+		"missing_settlements":
+			d.erase("settlements")
+		"bad_dimensions":
+			d["width"] = "wide"
+		"bad_calendar":
+			d["year"] = "soon"
+		"bad_month":
+			d["month"] = 99
+		"events_entry":
+			d["events"] = ["oops"]
+		"rng_state":
+			(d["rng_states"] as Dictionary)["war"] = "not-a-state"
+	return d
 
 
 
@@ -2614,6 +2793,163 @@ func _test_military_and_revolts() -> void:
 			histogram_events[str(ev3.get("title", ""))] = true
 	_ok(histogram_events.size() >= 1, "military chronicle entries are readable from the event log")
 	SaveManager.delete_slot("1")
+
+
+func _test_realism_docs() -> void:
+	# docs/REALISM.md carries a machine-checked table; every row must match the
+	# live data packs and constants, and version claims must agree everywhere.
+	var doc: String = FileAccess.get_file_as_string("res://docs/REALISM.md")
+	var readme: String = FileAccess.get_file_as_string("res://README.md")
+	_ok(doc.length() > 2000, "docs/REALISM.md exists and has content")
+	_ok(readme.contains("docs/REALISM.md"), "README links docs/REALISM.md")
+	for phrase: String in ["Checked against the code", "Validation targets", "What comes later", "Sources"]:
+		_ok(doc.contains(phrase), "REALISM.md has section: %s" % phrase)
+	var missing_sources: Array[String] = []
+	for author: String in ["Gurven", "Riley", "Poorter", "Boserup", "Malthus", "IPCC", "Rogers", "Tilly"]:
+		if not doc.contains(author):
+			missing_sources.append(author)
+	_ok(missing_sources.is_empty(), "REALISM.md names its main sources: %s" % ", ".join(missing_sources))
+	var start_tag: String = "<!-- realism-check:start -->"
+	var end_tag: String = "<!-- realism-check:end -->"
+	var s_idx: int = doc.find(start_tag)
+	var e_idx: int = doc.find(end_tag, s_idx + 1)
+	_ok(s_idx >= 0 and e_idx > s_idx, "REALISM.md has a machine-checked number block")
+	var doc_values: Dictionary = {}
+	if s_idx >= 0 and e_idx > s_idx:
+		var block: String = doc.substr(s_idx + start_tag.length(), e_idx - s_idx - start_tag.length())
+		for raw_line: String in block.split("\n"):
+			var line: String = raw_line.strip_edges()
+			if not line.begins_with("|") or line.begins_with("| ---") or line.begins_with("| key"):
+				continue
+			var parts: PackedStringArray = line.split("|")
+			if parts.size() < 4:
+				continue
+			doc_values[parts[1].strip_edges().trim_prefix("`").trim_suffix("`")] = parts[2].strip_edges()
+	var branch_names: Dictionary = {}
+	var common_works: int = 0
+	var capstones: int = 0
+	for wid: String in GameData.great_works:
+		var wd: Dictionary = GameData.great_works[wid]
+		var wb: String = str(wd.get("branch", ""))
+		if wb == "":
+			common_works += 1
+		else:
+			branch_names[wb] = true
+		if float(wd.get("effort", 0.0)) >= 6000.0:
+			capstones += 1
+	var need_sum: float = 0.0
+	for nk: Variant in PopulationSim.NEED_WEIGHTS:
+		need_sum += float(PopulationSim.NEED_WEIGHTS[nk])
+	var class_sum: float = 0.0
+	for ck: Variant in PopulationSim.CLASS_BASE_SHARES:
+		class_sum += float(PopulationSim.CLASS_BASE_SHARES[ck])
+	var basket_sum: float = 0.0
+	for bk: Variant in EconomySim.FOOD_BASKET:
+		basket_sum += float(EconomySim.FOOD_BASKET[bk])
+	var price_min: float = 9999.0
+	var price_max: float = 0.0
+	for rid: String in GameData.resources:
+		var bp: float = float(GameData.resources[rid].get("base_price", 1.0))
+		price_min = minf(price_min, bp)
+		price_max = maxf(price_max, bp)
+	var fresh_civ: CivilizationState = CivilizationState.new()
+	var actual: Dictionary = {
+		"ticks_per_year": float(Simulation.TICKS_PER_YEAR),
+		"save_version": float(SaveManager.SAVE_VERSION),
+		"sim_version": float(WorldState.SIM_VERSION),
+		"save_format": SaveManager.FORMAT_NAME,
+		"rng_streams": float(RngStreams.STREAM_NAMES.size()),
+		"world_sizes": float(WorldGen.SIZE_PRESETS.size()),
+		"biomes": float(WorldGen.BIOME_FERTILITY.size()),
+		"resources": float(GameData.resources.size()),
+		"resource_categories": float(GameData.resource_categories.size()),
+		"buildings": float(GameData.buildings.size()),
+		"building_categories": float(GameData.building_categories.size()),
+		"technologies": float(GameData.technologies.size()),
+		"tech_eras": float(GameData.tech_eras.size()),
+		"world_ages": float(TechnologySim.AGE_NAMES.size()),
+		"great_works": float(GameData.great_works.size()),
+		"great_work_common": float(common_works),
+		"great_work_branches": float(branch_names.size()),
+		"great_work_capstones": float(capstones),
+		"governments": float(GameData.governments.size()),
+		"laws": float(GameData.laws.size()),
+		"classes": float(GameData.CLASS_IDS.size()),
+		"society_types": float(SocietySim.SOCIETY_NAMES.size()),
+		"map_layers": float(UITheme.LAYER_NAMES.size()),
+		"cultures": float(GameData.cultures.size()),
+		"disaster_types": float(GameData.disasters.size()),
+		"leader_traits": float(GameData.leader_traits.size()),
+		"needs_weight_sum": need_sum,
+		"class_base_share_sum": class_sum,
+		"food_basket_sum": basket_sum,
+		"food_need_per_person": EconomySim.FOOD_NEED_PER_PERSON,
+		"clothing_need_per_person": EconomySim.CLOTHING_NEED_PER_PERSON,
+		"pottery_need_per_person": EconomySim.POTTERY_NEED_PER_PERSON,
+		"furniture_need_per_person": EconomySim.FURNITURE_NEED_PER_PERSON,
+		"default_tax_rate": fresh_civ.tax_rate,
+		"base_price_min": price_min,
+		"base_price_max": price_max,
+		"epidemic_base_chance": float(GameData.epidemic_config.get("base_chance", -1.0)),
+		"epidemic_crowding_threshold": float(GameData.epidemic_config.get("crowding_threshold", -1.0)),
+		"soak_years": float(SoakCore.PROFILES[0].get("years", 0)),
+		"soak_save_year": float(SoakCore.SAVE_CHECKPOINT_YEAR),
+		"soak_continue_years": float(SoakCore.SAVE_CONTINUE_YEARS),
+	}
+	for dkind: String in ["drought", "flood", "storm", "wildfire", "earthquake"]:
+		actual["%s_base_chance" % dkind] = float(GameData.disasters.get(dkind, {}).get("base_chance", -1.0))
+	var bad_rows: Array[String] = []
+	for key: String in actual:
+		if not doc_values.has(key):
+			bad_rows.append("%s missing" % key)
+			continue
+		var expect: Variant = actual[key]
+		var got: String = str(doc_values[key])
+		if typeof(expect) == TYPE_STRING:
+			if got != str(expect):
+				bad_rows.append("%s=%s expected %s" % [key, got, str(expect)])
+		elif absf(float(got) - float(expect)) > 0.0000001:
+			bad_rows.append("%s=%s expected %s" % [key, got, str(expect)])
+	for key2: String in doc_values:
+		if not actual.has(key2):
+			bad_rows.append("unknown row %s" % key2)
+	_ok(bad_rows.is_empty(), "every checked number in REALISM.md matches the code (%d rows): %s" % [actual.size(), ", ".join(bad_rows.slice(0, 6))])
+	# README counts match the live data.
+	for phrase: String in [
+		"%d resources" % GameData.resources.size(),
+		"%d buildings" % GameData.buildings.size(),
+		"%d technologies across %d eras" % [GameData.technologies.size(), GameData.tech_eras.size()],
+		"%d **Great Works**" % GameData.great_works.size(),
+		"%d governments" % GameData.governments.size(),
+		"%d laws" % GameData.laws.size(),
+	]:
+		_ok(readme.contains(phrase), "README count matches the code: %s" % phrase)
+	_ok(readme.contains("Twelve society types") and SocietySim.SOCIETY_NAMES.size() == 12, "README society count matches the code (12)")
+	_ok(readme.contains("Twelve map layers") and UITheme.LAYER_NAMES.size() == 12, "README map-layer count matches the code (12)")
+	_ok(readme.contains("six slots plus autosave") and SaveManager.SLOT_KEYS.size() == 6, "README save-slot count matches the code (6)")
+	# Version claims agree across the project, title screen, guide and changelog.
+	var project_text: String = FileAccess.get_file_as_string("res://project.godot")
+	var version: String = ""
+	for pline: String in project_text.split("\n"):
+		if pline.begins_with("config/version=\""):
+			version = pline.get_slice("\"", 1)
+			break
+	_ok(version != "", "project.godot declares a version (%s)" % version)
+	var overlays: String = FileAccess.get_file_as_string("res://scripts/ui/overlays.gd")
+	_ok(overlays.contains("Version %s" % version), "title screen shows the project version (%s)" % version)
+	_ok(overlays.contains("Worldseed %s" % version), "help credit shows the project version (%s)" % version)
+	var guide_text: String = FileAccess.get_file_as_string("res://docs/USER_GUIDE.md")
+	var guide_norm: String = guide_text.replace("\n", " ").replace("  ", " ")
+	_ok(guide_norm.contains("matches version %s" % version), "user guide states the project version (%s)" % version)
+	var changelog: String = FileAccess.get_file_as_string("res://CHANGELOG.md")
+	var unreleased_pos: int = changelog.find("## [Unreleased]")
+	var release_ver: String = ""
+	for cline: String in changelog.split("\n"):
+		if cline.begins_with("## [") and not cline.begins_with("## [Unreleased]"):
+			release_ver = cline.trim_prefix("## [").split("]")[0]
+			break
+	_ok(unreleased_pos >= 0 and release_ver == version and changelog.find("## [%s]" % version) > unreleased_pos, "CHANGELOG lists unreleased work above the released version (%s)" % version)
+	_ok(not readme.contains("0.12.0"), "README does not label the unreleased 0.12 work as a released version")
 
 
 func _test_soak() -> void:

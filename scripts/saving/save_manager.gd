@@ -123,12 +123,33 @@ static func _parse_file(path: String) -> Dictionary:
 		return {"ok": false, "message": "This save was made by a newer version of Worldseed."}
 	if ver < 1:
 		return {"ok": false, "message": "This save is too old to read."}
-	if typeof(root.get("world")) != TYPE_DICTIONARY:
-		return {"ok": false, "message": "the save has no world data"}
-	var wd: Dictionary = root["world"]
-	if typeof(wd.get("regions")) != TYPE_ARRAY or typeof(wd.get("civs")) != TYPE_ARRAY:
+	if root.has("meta") and typeof(root["meta"]) != TYPE_DICTIONARY:
+		return {"ok": false, "message": "damaged file"}
+	if root.has("world_blob") and typeof(root["world_blob"]) != TYPE_STRING:
+		return {"ok": false, "message": "the save has damaged world data"}
+	if root.has("world_blob_hash") and typeof(root["world_blob_hash"]) != TYPE_STRING:
+		return {"ok": false, "message": "the save has damaged world data"}
+	var has_world: bool = false
+	if typeof(root.get("world")) == TYPE_DICTIONARY:
+		var wd: Dictionary = root["world"]
+		has_world = typeof(wd.get("regions")) == TYPE_ARRAY and typeof(wd.get("civs")) == TYPE_ARRAY
+	# An intact, hash-verified binary copy can rescue a badly damaged readable world.
+	var has_blob: bool = typeof(root.get("world_blob")) == TYPE_STRING and str(root.get("world_blob", "")) != ""
+	if not has_world and not has_blob:
 		return {"ok": false, "message": "the save is incomplete"}
 	return {"ok": true, "root": root}
+
+
+static func _inspect_file(path: String) -> Dictionary:
+	var parsed: Dictionary = _parse_file(path)
+	if not bool(parsed["ok"]):
+		return {"ok": false, "message": str(parsed.get("message", "unknown error")), "root": {}, "world_dict": {}}
+	var root: Dictionary = parsed["root"] as Dictionary
+	var world_dict: Dictionary = _read_world_dict(root)
+	var problem: String = WorldState.validate_dict(world_dict)
+	if problem != "":
+		return {"ok": false, "message": problem, "root": root, "world_dict": {}}
+	return {"ok": true, "message": "", "root": root, "world_dict": world_dict}
 
 
 static func _read_world_dict(root: Dictionary) -> Dictionary:
@@ -163,19 +184,21 @@ static func load_slot(key: String, allow_backup: bool = true) -> Dictionary:
 		return {"ok": false, "message": "Unknown save slot.", "world": null}
 	var dir_g: String = _dir_global()
 	var fname: String = _file_name(key)
-	var primary: Dictionary = _parse_file(dir_g.path_join(fname))
+	var primary: Dictionary = _inspect_file(dir_g.path_join(fname))
+	var chosen: Dictionary = primary
 	var used_backup: bool = false
-	var parsed: Dictionary = primary
-	if not bool(primary["ok"]):
-		if allow_backup:
-			var backup: Dictionary = _parse_file(dir_g.path_join(fname + ".bak"))
-			if bool(backup["ok"]):
-				parsed = backup
-				used_backup = true
-		if not bool(parsed["ok"]):
-			return {"ok": false, "message": "Save could not be loaded: %s." % str(primary.get("message", "unknown error")), "world": null}
-	var world_dict: Dictionary = _read_world_dict(parsed["root"] as Dictionary)
-	var world: WorldState = WorldState.from_dict(world_dict)
+	if not bool(primary["ok"]) and allow_backup:
+		var backup: Dictionary = _inspect_file(dir_g.path_join(fname + ".bak"))
+		if bool(backup["ok"]):
+			chosen = backup
+			used_backup = true
+		elif not (primary["root"] as Dictionary).is_empty() or (backup["root"] as Dictionary).is_empty():
+			chosen = primary
+		else:
+			chosen = backup
+	if not bool(chosen["ok"]):
+		return {"ok": false, "message": "Save could not be loaded: %s." % str(chosen.get("message", "unknown error")), "world": null}
+	var world: WorldState = WorldState.from_dict(chosen["world_dict"] as Dictionary)
 	if world == null or world.regions.is_empty() or world.civs.is_empty():
 		return {"ok": false, "message": "The save data is incomplete.", "world": null}
 	if world.settlements.is_empty():
@@ -203,14 +226,15 @@ static func slot_info(key: String) -> Dictionary:
 	var dir_g: String = _dir_global()
 	var fname: String = _file_name(key)
 	var info: Dictionary = {"key": key, "exists": false, "valid": false, "corrupt": false, "backup_ok": false, "meta": {}}
-	var primary: Dictionary = _parse_file(dir_g.path_join(fname))
-	var backup: Dictionary = _parse_file(dir_g.path_join(fname + ".bak"))
-	info["backup_ok"] = bool(backup["ok"])
+	var primary: Dictionary = _inspect_file(dir_g.path_join(fname))
+	var backup: Dictionary = _inspect_file(dir_g.path_join(fname + ".bak"))
+	var backup_good: bool = bool(backup["ok"])
+	info["backup_ok"] = backup_good
 	if bool(primary["ok"]):
 		info["exists"] = true
 		info["valid"] = true
 		info["meta"] = (primary["root"] as Dictionary).get("meta", {})
-	elif bool(backup["ok"]):
+	elif backup_good:
 		info["exists"] = true
 		info["corrupt"] = true
 		info["valid"] = true

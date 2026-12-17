@@ -4,92 +4,29 @@ All notable changes to WORLDSEED are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions use
 [Semantic Versioning](https://semver.org/).
 
-## [0.11.0] - 2026-12-16
-
-### Added
-
-- **On-map armies (`ArmyState`, `ArmySim`):** living realms raise armies by recruiting real
-  people from their settlements (0.05 gold per soldier, paid from the treasury as available;
-  unpaid levies arrive with lower spirits), maintain them with monthly treasury upkeep, and
-  return disbanded soldiers to the population. Army target strength scales with the realm's military, ruler traits and
-  population; war raises it to about 45% of military power and peace lowers it to about 18%.
-  Armies path across land with weighted A* routing (mountains, wetlands, forests and deserts
-  cost more), suffer terrain and distance attrition, recover or lose supply by pay, desert when
-  the treasury cannot pay, and have distinct strengths, morale, supply, status, home region and
-  a named notable commander with personality, traits and one of six personal ambitions (shown
-  in the court and inspector; commander martial skill, traits and the ambition trait shape
-  battle power). Armies reinforce from home, retreat after defeat, are cleaned up when a realm
-  falls, and are
-  serialized with old-save backfill and deterministic continuation.
-- **On-map battles (`BattleState`):** hostile armies in the same district intercept each other
-  and fight multi-round battles. Each round weighs strength, commander martial skill, technology,
-  morale, terrain defence, river crossings, walls and fortifications, with bounded damage and
-  civilian losses. Results update casualties (soldiers and civilians), population, morale, war
-  score, war exhaustion and realm military power; losing armies retreat or are destroyed; every
-  battle is a linked chronicle entry with place, terrain, generals, losses and outcome.
-- **Sieges and occupation:** armies march on enemy settlements, besiege them over months with
-  progress driven by strength, siege craft, fortifications and supply, and either breach the
-  walls or withdraw. Captured settlements and their districts transfer to the captor, record
-  `occupied_from`/`occupied_year` markers and a capture event, and remain with their holder at
-  peace; a decisive war score without occupied ground takes a frontier district as indemnity,
-  and indemnity districts are ceded outright rather than hatched as occupied. Occupation marks
-  clear when peace is signed, a realm is eliminated, or a war otherwise ends, and the capture
-  chronicle reports the true siege duration across year boundaries. Peace and truce outcomes,
-  cooldowns and exhaustion now reflect the map result, and regular peace goes through the
-  existing diplomacy/truce system. Eliminated realms have their armies removed cleanly.
-- **Civil wars and rebellions (`CivilWarSim`, `RevoltState`):** annual risk is computed from
-  class satisfaction and faction power/loyalty, religious minority share and toleration, culture
-  minority share, distance from the capital and government type, unrest and stability, plus
-  blocked personal aspirations among the settlement's citizens; existing crisis secession events
-  now delegate to the same cooldown-aware system. Above the threshold (0.72, with a 36-year
-  cooldown per realm) a breakaway `CivilizationState` forms with `is_rebel`, parent realm, cause,
-  government, ruler, capital, territory, population, army, colours and a real civil war
-  (`WarState.is_civil_war`, `revolt_id`). Causes are autonomy, class, religious and pretender
-  revolts; a one-settlement realm can also split when it holds a frontier district for the
-  rebel capital and the crisis is severe (risk 0.88+). Active revolts collapse when their last
-  district is lost; capturing the parent capital wins independence. A war resolution settles them as independence,
-  autonomy, reform or suppression, changing borders, government type, ruler, constitution, laws,
-  autonomy regions/level and realm statistics. A won independence leaves the breakaway state
-  alive with its own government, ruler and laws, under a mutual 18-year truce with its parent;
-  `parent_civ_id` keeps the kin link for scholarship sharing. The realm inspector and God Mode
-  treat an independent former breakaway as sovereign rather than an active rebel faction, while
-  its protected `is_rebel` marker keeps it outside AI war pools so 400-year successor
-  demographics stay stable. Negotiation picks autonomy or reform by war score. Successor states
-  inherit the parent's sciences at secession and share later discoveries while at peace, and the
-  Age of Great Works still opens when a tiny late-born successor trails by a single science
-  while the other living realms are fully learned and the works threshold is met, so late civil
-  wars cannot permanently strand the world outside its final age.
-- **Map presentation and interaction (`WorldMap`):** animated army banners and moving figures in
-  realm or rebel colours with strength bars, commander/status labels and march/siege/retreat
-  states; animated battle clashes with side arrows, health bars and outcome flash; distinct
-  siege rings, occupied-district hatching and rebel realm borders/territory; a clickable red
-  rebel standard marks the capital of each active civil war, rebel-held districts open the
-  revolt panel, and army strength bars now show absolute manpower rather than a constant
-  fraction; tooltips and clickable selection for armies, battles, revolts and rebel realms;
-  camera follow for armies. The in-game How to Play now covers armies, battles, sieges, revolt
-  panels, rebel-standard clicks and the God military card, and the title screen/help credit
-  show 0.11.0.
-- **Inspectors and God Mode:** new army, battle and revolt/rebel panels (clickable links,
-  commanders, orders, casualty summaries, outcome causes) and extended realm, war and world
-  overview sections. `GodMode` and the God Tools panel gained a military card: spawn, strengthen,
-  march, besiege, hold and disband armies, and trigger, join (rebels or parent), name and resolve
-  civil wars as independence, autonomy, reform or suppression, all without resetting the world.
-- **History and statistics:** wars, battles, sieges, captures, revolts, civil wars and outcomes
-  record typed `war` chronicle entries with causes and consequences, readable in the existing
-  timeline/chronicle filters and detail view; world snapshots add war, battle and revolt counts.
-- **Tests and verification:** new `_test_military_and_revolts` group (116 checks) covers
-  determinism of army materialization and seeded battles, commanders/ambitions, population and
-  ruler effects, recruitment/disband/upkeep, pathing and attrition, battle outcomes and events,
-  sieges, capture and occupation (including occupation marks clearing at peace and elimination),
-  every civil-war cause/outcome, God actions, save/load continuation and legacy-save backfill,
-  snapshots and chronicle entries; UI God smoke now exercises army, battle and revolt
-  inspectors, army follow, God military/civil-war controls and the clickable rebel-standard map
-  marker. Web export rebuilt (688/688 checks passing, 0 script errors on load).
-
 ## [Unreleased]
 
 ### Added
 
+- **Realism dossier and checked documentation (`docs/REALISM.md`):** a reviewable realism guide
+  in the style of Common Ground's `REALISM.md`, with named sources, what the code does now and
+  the exact numbers it uses, honest deviations, 400-year soak targets with observed results,
+  and a "What comes later" list. A machine-checked table of 46 numbers is compared with the live
+  data packs and constants by a new `realism doc and version claims` test; the same test checks
+  README content counts and that version claims agree between `project.godot` (0.11.0), the
+  title screen, the help credit, the user guide and `CHANGELOG.md`. Fixed doc contradictions
+  found on the way: README called 0.12.0 a released version, `CHANGELOG.md` listed
+  `[Unreleased]` below 0.11.0, `GAME_DESIGN.md` said "ten ways of looking at" the twelve-layer
+  map, and `TECHNICAL_DESIGN.md` gave a stale military-check count. An independent audit then
+  found prose formulas that had drifted from the code (Great Work admin term, epidemic chance,
+  population-limit floor, forest and soil recovery, June rain cut), and those paragraphs now
+  match the implementation. The document is linked from README.
+- **Stronger determinism and save/resume checks:** determinism tests now also compare two
+  fresh worlds from the same seed before simulation, check that named random streams repeat
+  and are seeded apart, and confirm identical histories when the same Steward power is used
+  on twin worlds. Save tests add a two-stage save/load/resume chain with exact state, army and
+  random-stream equality, and check that a damaged binary copy falls back to an intact readable
+  save while an intact binary copy wins over damaged JSON.
 - **Great Work monuments on the map and in the settlement panel:** completing a Great Work now
   raises its monument in the realm's capital (`SettlementState.monuments`), and realms mark
   `CivilizationState.monuments_placed` so each realm is backfilled once. Monuments belong to the
@@ -125,6 +62,22 @@ All notable changes to WORLDSEED are recorded here. The format follows
 
 ### Fixed
 
+- **Damaged saves are refused instead of half-loaded:** `SaveManager` calls
+  `WorldState.validate_dict` before building state, so the schema sits beside
+  `to_dict`/`from_dict`. It requires whole world dimensions, calendar and seed; complete region
+  records with matching ids and coordinates; settlements with names, unique ids, in-map regions,
+  valid realms, non-negative populations, age cohorts and numeric stock/buildings/services
+  dictionaries; realms with names, data-pack governments, core stats and dictionary sections;
+  resolved region owner/settlement links; dictionary entries in event/history/trade/war/army/
+  battle/revolt/religion lists; and random-stream states as signed decimal strings or whole
+  numbers. Sparse
+  records that would otherwise be filled with defaults are refused. Saves with non-object
+  metadata or non-string binary-copy fields are rejected at parse time. An intact hash-verified
+  binary copy now loads even when the readable `world` is missing or not an object. A damaged
+  save returns a readable message and no world, never a partial world; refused loads leave no
+  temporary files. A structurally damaged primary save falls back to a validated `.bak`
+  backup, and slot info marks it corrupt with a usable backup. Legacy saves without newer deep
+  sections still load.
 - **God Mode army orders persist:** armies spawned with Spawn Army now carry a manual hold order, so automatic surplus disbanding and automatic war orders no longer remove or redirect them on the next month. Hold Position now keeps an army in quarters even in an enemy district and clears its target. The God military card pins the last selected army while a district, settlement, building or citizen is selected for a destination, adds a **March / siege destination** picker and a **Clear Pinned Army** control, and resets the picked destination when a different army is selected so orders never go to the previous army's target.
 - **Title screen, seed preview and camera follow:** closing a dialog from the title menu restores the title menu instead of leaving a bare map. Typing a New World seed waits 0.45 s before regenerating the preview, so typing no longer freezes the page. Zooming the map cancels follow mode with a toast. Camera follow and easing now snap correctly under Reduced motion and keep redrawing while the camera moves.
 - **Map legibility for warfare:** army strength numbers now sit inside the dark strength plate above the morale and strength bars, so they stay readable at every zoom. Army markers, flags, strength plates, rebel standards and hit areas are larger, and a click on an army's strength plate or flag now selects it. Click priority first tests the central clash icon of an active battle (`WorldMap._battle_core_at`) inside its tight core radius so a battle is clickable even when army plates overlap it; outside that core it prefers armies, then revolts and battles, then buildings, settlements, citizens and districts. Battle markers, clash animations and outcome feedback draw in every state, including wars with no active siege. Ended battles show their outcome pill for two months and then shrink to a quiet ring; older outcome markers are skipped unless selected. Occupied-district hatching is wider and bolder so it remains visible around settlement, army and battle markers. Military pills use rectangle collision avoidance: battle pills and their round/loss captions are reserved first, army flags and strength plates are reserved next, and siege and REVOLT pills shift down (or up if needed) so overlapping markers in one district stay readable.
@@ -355,6 +308,88 @@ All notable changes to WORLDSEED are recorded here. The format follows
   truces now evolve across the whole campaign.
 - **Market and food accounting:** flour is edible when no baker is present, and economy
   accounting no longer leaves negative stocks or permanent zero prices.
+
+## [0.11.0] - 2026-12-16
+
+### Added
+
+- **On-map armies (`ArmyState`, `ArmySim`):** living realms raise armies by recruiting real
+  people from their settlements (0.05 gold per soldier, paid from the treasury as available;
+  unpaid levies arrive with lower spirits), maintain them with monthly treasury upkeep, and
+  return disbanded soldiers to the population. Army target strength scales with the realm's military, ruler traits and
+  population; war raises it to about 45% of military power and peace lowers it to about 18%.
+  Armies path across land with weighted A* routing (mountains, wetlands, forests and deserts
+  cost more), suffer terrain and distance attrition, recover or lose supply by pay, desert when
+  the treasury cannot pay, and have distinct strengths, morale, supply, status, home region and
+  a named notable commander with personality, traits and one of six personal ambitions (shown
+  in the court and inspector; commander martial skill, traits and the ambition trait shape
+  battle power). Armies reinforce from home, retreat after defeat, are cleaned up when a realm
+  falls, and are
+  serialized with old-save backfill and deterministic continuation.
+- **On-map battles (`BattleState`):** hostile armies in the same district intercept each other
+  and fight multi-round battles. Each round weighs strength, commander martial skill, technology,
+  morale, terrain defence, river crossings, walls and fortifications, with bounded damage and
+  civilian losses. Results update casualties (soldiers and civilians), population, morale, war
+  score, war exhaustion and realm military power; losing armies retreat or are destroyed; every
+  battle is a linked chronicle entry with place, terrain, generals, losses and outcome.
+- **Sieges and occupation:** armies march on enemy settlements, besiege them over months with
+  progress driven by strength, siege craft, fortifications and supply, and either breach the
+  walls or withdraw. Captured settlements and their districts transfer to the captor, record
+  `occupied_from`/`occupied_year` markers and a capture event, and remain with their holder at
+  peace; a decisive war score without occupied ground takes a frontier district as indemnity,
+  and indemnity districts are ceded outright rather than hatched as occupied. Occupation marks
+  clear when peace is signed, a realm is eliminated, or a war otherwise ends, and the capture
+  chronicle reports the true siege duration across year boundaries. Peace and truce outcomes,
+  cooldowns and exhaustion now reflect the map result, and regular peace goes through the
+  existing diplomacy/truce system. Eliminated realms have their armies removed cleanly.
+- **Civil wars and rebellions (`CivilWarSim`, `RevoltState`):** annual risk is computed from
+  class satisfaction and faction power/loyalty, religious minority share and toleration, culture
+  minority share, distance from the capital and government type, unrest and stability, plus
+  blocked personal aspirations among the settlement's citizens; existing crisis secession events
+  now delegate to the same cooldown-aware system. Above the threshold (0.72, with a 36-year
+  cooldown per realm) a breakaway `CivilizationState` forms with `is_rebel`, parent realm, cause,
+  government, ruler, capital, territory, population, army, colours and a real civil war
+  (`WarState.is_civil_war`, `revolt_id`). Causes are autonomy, class, religious and pretender
+  revolts; a one-settlement realm can also split when it holds a frontier district for the
+  rebel capital and the crisis is severe (risk 0.88+). Active revolts collapse when their last
+  district is lost; capturing the parent capital wins independence. A war resolution settles them as independence,
+  autonomy, reform or suppression, changing borders, government type, ruler, constitution, laws,
+  autonomy regions/level and realm statistics. A won independence leaves the breakaway state
+  alive with its own government, ruler and laws, under a mutual 18-year truce with its parent;
+  `parent_civ_id` keeps the kin link for scholarship sharing. The realm inspector and God Mode
+  treat an independent former breakaway as sovereign rather than an active rebel faction, while
+  its protected `is_rebel` marker keeps it outside AI war pools so 400-year successor
+  demographics stay stable. Negotiation picks autonomy or reform by war score. Successor states
+  inherit the parent's sciences at secession and share later discoveries while at peace, and the
+  Age of Great Works still opens when a tiny late-born successor trails by a single science
+  while the other living realms are fully learned and the works threshold is met, so late civil
+  wars cannot permanently strand the world outside its final age.
+- **Map presentation and interaction (`WorldMap`):** animated army banners and moving figures in
+  realm or rebel colours with strength bars, commander/status labels and march/siege/retreat
+  states; animated battle clashes with side arrows, health bars and outcome flash; distinct
+  siege rings, occupied-district hatching and rebel realm borders/territory; a clickable red
+  rebel standard marks the capital of each active civil war, rebel-held districts open the
+  revolt panel, and army strength bars now show absolute manpower rather than a constant
+  fraction; tooltips and clickable selection for armies, battles, revolts and rebel realms;
+  camera follow for armies. The in-game How to Play now covers armies, battles, sieges, revolt
+  panels, rebel-standard clicks and the God military card, and the title screen/help credit
+  show 0.11.0.
+- **Inspectors and God Mode:** new army, battle and revolt/rebel panels (clickable links,
+  commanders, orders, casualty summaries, outcome causes) and extended realm, war and world
+  overview sections. `GodMode` and the God Tools panel gained a military card: spawn, strengthen,
+  march, besiege, hold and disband armies, and trigger, join (rebels or parent), name and resolve
+  civil wars as independence, autonomy, reform or suppression, all without resetting the world.
+- **History and statistics:** wars, battles, sieges, captures, revolts, civil wars and outcomes
+  record typed `war` chronicle entries with causes and consequences, readable in the existing
+  timeline/chronicle filters and detail view; world snapshots add war, battle and revolt counts.
+- **Tests and verification:** new `_test_military_and_revolts` group (116 checks) covers
+  determinism of army materialization and seeded battles, commanders/ambitions, population and
+  ruler effects, recruitment/disband/upkeep, pathing and attrition, battle outcomes and events,
+  sieges, capture and occupation (including occupation marks clearing at peace and elimination),
+  every civil-war cause/outcome, God actions, save/load continuation and legacy-save backfill,
+  snapshots and chronicle entries; UI God smoke now exercises army, battle and revolt
+  inspectors, army follow, God military/civil-war controls and the clickable rebel-standard map
+  marker. Web export rebuilt (688/688 checks passing, 0 script errors on load).
 
 ## [0.9.0] — 2026-12-15
 

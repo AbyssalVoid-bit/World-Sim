@@ -132,6 +132,12 @@ data/
 - Generation is a pure function of seed and options. `WorldGen.generate(seed, overrides)` begins
   from `WorldState.DEFAULT_SETTINGS`, applies the size preset for width/height/civ_count unless
   the caller overrides those keys explicitly, clamps options, and runs the generation pipeline.
+- `RngStreams.seed_for(base_seed, stream_name)` mixes the seed with an FNV-style hash of 15
+  named streams (`worldgen`, `names`, `climate`, `events`, `ai`, `diplomacy`, `war`,
+  `technology`, `culture`, `economy`, `population`, `politics`, `disasters`, `trade`, `misc`).
+  `_test_determinism` checks fresh-world equality before simulation, stream repeatability and
+  separation, equality of twin worlds given the same Steward power, and exact saved
+  continuation.
 
 ## 4. Tick pipeline
 
@@ -322,8 +328,13 @@ directory via `configure_for_tests`).
   back and verify format → if the real save exists, copy it to `.bak` → rename `.tmp` over the
   slot. No `.tmp` files are left behind.
 - **Load:** parse primary; on failure (missing, damaged, wrong format, newer version, incomplete
-  world) fall back to `.bak` and mark `recovered`; reject cleanly when both fail. After decode,
-  `WorldState.from_dict` rebuilds typed fields; faction entries preserve both numeric fields
+  world, damaged metadata or binary-copy fields) fall back to `.bak` and mark `recovered`; reject
+  cleanly when both fail. After decoding `world` (exact blob when its hash matches, readable JSON
+  otherwise), `WorldState.validate_dict` checks the structure before any state is built, so a
+  damaged save is refused with a readable message and `world: null` instead of half-loading.
+  A hash-verified binary copy loads even when the readable world is missing or not an object.
+  A structurally damaged primary also falls back to `.bak` when the backup world validates.
+  Then `WorldState.from_dict` rebuilds typed fields; faction entries preserve both numeric fields
   and the text `interest`; `rebuild_civ_settlement_lists()` and `Effects.refresh()` run for
   derived indexes/modifiers. Saved service values are trusted as-is (no recalculation), which
   keeps loaded states bit-identical to the saved state and allows deterministic continuation
@@ -341,21 +352,50 @@ directory via `configure_for_tests`).
   on the first monthly step, and `WorldState.from_dict` clears `_army_path_cache` and rebuilds
   indexes so post-load continuation follows the uninterrupted run.
 - **Validation:** format name, integer version (`> SAVE_VERSION` rejected as newer, `< 1`
-  rejected as too old), presence of world data, regions and civs arrays; `load_slot` additionally
-  checks for non-empty regions/civs/settlements.
+  rejected as too old), dictionary metadata, string binary-copy fields, and either a readable
+  world with regions/civs arrays or a non-empty binary copy. `WorldState.validate_dict` (in
+  `world_state.gd`, next to `to_dict`/`from_dict`) owns the world schema: whole-number width,
+  height, year, month, tick count and seed; dimensions 8–512; calendar ranges (month 0–11,
+  non-negative year and ticks); exactly `width × height` region records, each with matching id,
+  consistent `x`/`y` coordinates, non-empty biome string, `land` bool, `neighbors` array and
+  integer owner/settlement ids; at least one settlement with a unique id, non-empty name,
+  in-map region, valid realm, whole-number `founded_year`, finite non-negative population and
+  numeric satisfaction/wealth, dictionary cohorts (non-negative children/adults/elders) and
+  numeric dictionaries for classes, buildings, inventory and services; at least one realm with
+  id equal to its index, non-empty name, government present in the data pack, bool `alive`,
+  numeric `capital_id`, array `settlement_ids`, finite core stats (treasury, tax rate,
+  stability, legitimacy, capacity, military, exhaustion, prestige, satisfaction) and dictionaries
+  for techs, research, laws, relations, classes and factions; region owner and settlement links
+  must resolve; dictionary entries in any present events, world history, trade routes, wars,
+  armies, battles, revolts and religions lists; dictionary settings, prices, market data,
+  cooldowns, first buildings and RNG states, with stream states as signed or unsigned decimal
+  strings (or whole numbers). Deep sections added after the first save format remain optional
+  and are filled by `from_dict`. `load_slot` additionally checks for non-empty
+  regions/civs/settlements after conversion.
 - **Metadata:** world name, seed, year, month, population, settlements, living/total realms, era
   name, mode, player realm id, save timestamp, version, optional label.
-- **Slot info:** `slot_info(key)` reports `exists`, `valid`, `corrupt` (primary bad, backup
-  valid), `backup_ok`, and metadata. `list_slots()` returns six numbered slots; `latest_key()`
+- **Slot info:** `slot_info(key)` reports `exists`, `valid`, `corrupt` (primary unreadable or
+  structurally damaged, backup valid), `backup_ok` (backup parses and its world validates), and
+  metadata. `list_slots()` returns six numbered slots; `latest_key()`
   picks the newest valid save between autosave and slots; `delete_slot()` removes primary, backup,
   and temp files.
 - **Settings:** `user://settings.json` (separate from worlds) with defaults for `high_contrast`,
   `colorblind`, `reduced_motion`, `font_scale`, and `speed`; unknown keys and bad values are
   dropped/clamped on load.
 
-Tests cover round-trip equality, deterministic continuation, overwrite backups, primary
-corruption recovery, double corruption, newer version, wrong format, missing world, leftover temp
-files, autosave, deletion, settings persistence, and legacy saves without Great Works fields.
+Tests cover round-trip equality, deterministic continuation, a two-stage save/load/resume chain
+with exact state, armies and random streams, overwrite backups, primary corruption recovery,
+double corruption, newer version, wrong format, missing world, damaged metadata, damaged binary
+copy plus damaged readable world, a structurally damaged primary recovering from a valid backup
+and being reported as corrupt by slot info, intact binary copy winning over damaged readable JSON,
+an intact binary copy rescuing a badly damaged readable world, damaged binary copy falling back
+to intact readable JSON, 17 damaged world shapes (truncated regions, wrong region coordinates,
+sparse or malformed region, settlement and realm records, out-of-map or unknown-realm
+settlements, bad populations, missing settlements, bad dimensions, calendar or month, bad event
+entry, bad random-stream state), leftover temp files, autosave, deletion, settings
+persistence, and legacy saves without Great Works fields. A realism-doc group checks the 46-row
+number table in `docs/REALISM.md`, README counts, and version claims across `project.godot`,
+the title screen, help credit, user guide and `CHANGELOG.md`.
 
 ## 7. UI architecture
 
@@ -463,10 +503,12 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
 
 ## 9. Testing and CI
 
-- `tests/run_tests.gd` (SceneTree script, Godot headless): 776 fast checks plus 38 soak checks
-  (814 total), including a 116-check `_test_military_and_revolts` group for on-map warfare and
-  civil wars, a 75-check `_test_crown_ambitions` group for ruler ambitions and a 46-check
-  `_test_monuments` group for Great Work monuments and God raising.
+- `tests/run_tests.gd` (SceneTree script, Godot headless): 844 fast checks plus 38 soak checks
+  (882 total), including a 121-check `_test_military_and_revolts` group for on-map warfare and
+  civil wars, a 75-check `_test_crown_ambitions` group for ruler ambitions, a 46-check
+  `_test_monuments` group for Great Work monuments and God raising, a 77-check `_test_save_load`
+  group (round-trip, continuation chain, recovery and damaged-save refusal), a 13-check
+  `_test_determinism` group and a 24-check `_test_realism_docs` group.
   Tests use `SaveManager.configure_for_tests("user://test_saves")` and clean
   up files before and after. World-state hashing canonicalises ints/floats and sorts keys so exact
   JSON comparisons ignore numeric type representation.
