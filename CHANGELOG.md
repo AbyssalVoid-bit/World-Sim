@@ -8,6 +8,17 @@ All notable changes to WORLDSEED are recorded here. The format follows
 
 ### Added
 
+- **Download and play on Windows:** the repository root now holds
+  `Worldseed-Windows-x64.zip` (about 37 MiB), a complete single-file Windows 64-bit build of
+  0.11.0 with its embedded game data, `Play Worldseed.bat`, `README.txt`, `USER-GUIDE.md`,
+  the project and Godot/font license texts, and a SHA-256 checksum file. `export_presets.cfg`
+  gained a `Windows Desktop` preset (embedded PCK, `assets/icons/icon.ico`, product and
+  version metadata), and `tools/package_windows.py` rebuilds the ZIP and checksum from the
+  sources with Godot 4.8. Verified by extracting the PCK from the built `Worldseed.exe` and
+  running `ui_smoke.gd` and `ui_god_smoke.gd` against it with Godot 4.8 headless (0 errors
+  each); the ZIP was also unpacked into a fresh folder and checked. It was not launched on a
+  real Windows machine in this sandbox; `.github/workflows/windows-smoke.yml` verifies the
+  checksum, extracts the committed ZIP and launches the exe headless on `windows-latest`.
 - **Realism dossier and checked documentation (`docs/REALISM.md`):** a reviewable realism guide
   in the style of Common Ground's `REALISM.md`, with named sources, what the code does now and
   the exact numbers it uses, honest deviations, 400-year soak targets with observed results,

@@ -1,0 +1,35 @@
+name: Windows download smoke
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows-launch:
+    name: Launch packaged Worldseed.exe (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verify ZIP checksum and extract
+        shell: pwsh
+        run: |
+          $expected = ((Get-Content Worldseed-Windows-x64.zip.sha256) -split '\s+')[0].ToLower()
+          $actual = (Get-FileHash Worldseed-Windows-x64.zip -Algorithm SHA256).Hash.ToLower()
+          if ($actual -ne $expected) { throw "ZIP checksum mismatch: $actual" }
+          Expand-Archive -Path Worldseed-Windows-x64.zip -DestinationPath win_build -Force
+          foreach ($name in @("Worldseed.exe", "Play Worldseed.bat", "README.txt", "USER-GUIDE.md", "LICENSE.txt", "GODOT_LICENSE.txt")) {
+            if (!(Test-Path (Join-Path "win_build" $name))) { throw "Missing from ZIP: $name" }
+          }
+
+      - name: Launch the game headless and require a clean exit
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP "worldseed_run.log"
+          $p = Start-Process -FilePath ".\win_build\Worldseed.exe" -ArgumentList "--headless", "--quit-after", "120", "--log-file", $log -PassThru -Wait
+          if (Test-Path $log) { Get-Content $log }
+          if ($p.ExitCode -ne 0) { throw "Worldseed.exe exited with code $($p.ExitCode)" }

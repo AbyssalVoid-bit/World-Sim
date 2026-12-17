@@ -8,6 +8,23 @@ seeded simulation. Watch civilizations rise and fall as an **Observer**, nudge a
 as a **Steward**, govern a single realm as its ruler in **Manage** mode, or reshape land, faith,
 culture, governments and history directly in **God Mode**.
 
+## Download and play (Windows, no install)
+
+**[Download WORLDSEED for Windows (ZIP, about 37 MB)](https://github.com/AbyssalVoid-bit/World-Sim/raw/main/Worldseed-Windows-x64.zip)**
+([SHA-256 checksum](Worldseed-Windows-x64.zip.sha256)) — the file `Worldseed-Windows-x64.zip` is also in the
+repository root.
+
+1. Click the download link above and save `Worldseed-Windows-x64.zip` anywhere.
+2. Right-click the ZIP and choose **Extract All...**, then open the extracted folder.
+3. Double-click **`Worldseed.exe`** (or **`Play Worldseed.bat`**).
+4. If Windows shows the blue "Windows protected your PC" box, click **More info**, then
+   **Run anyway**. The build is not code-signed.
+5. Click **New World**, pick a seed and a role, then click **Create World**.
+
+The ZIP holds one complete game file for Windows 10/11 (64-bit), plus a launcher, a readme,
+the full user guide and the licenses. You do **not** need Python, Godot, WSL, a browser or
+an internet connection. Keep the files together in one folder.
+
 ![WORLDSEED main menu](docs/screenshots/main-menu.png)
 
 ## Highlights
@@ -175,6 +192,9 @@ godot --path . --editor   # then press F5
 ```
 
 The main scene is `res://scenes/main/Main.tscn`.
+
+Maintainers can rebuild the Windows ZIP and its checksum with `python3 tools/package_windows.py`
+(needs Godot 4.8 and its Windows export template; see the script's docstring).
 
 ### Controls
 
