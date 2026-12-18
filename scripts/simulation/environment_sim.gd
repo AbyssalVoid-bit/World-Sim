@@ -165,13 +165,26 @@ static func _quarterly_step(world: WorldState) -> void:
 
 
 static func _update_season(world: WorldState, season_idx: int, cycle_t: float, cycle_rain: float) -> void:
+	var c: Dictionary = CLIMATE
+	var amp_base: float = float(c["temp_amp_base"])
+	var amp_lat: float = float(c["temp_amp_lat"])
+	var season_t: float = float(c["season_temp"][season_idx])
+	var rain_base: float = float(c["season_rain"][season_idx])
+	var hot_thresh: float = float(c["hot_summer_threshold"])
+	var hot_cut: float = float(c["hot_summer_rain_cut"])
+	var h_float: float = float(world.height)
 	for r: RegionState in world.regions:
 		if not r.land:
 			continue
-		var lat: float = absf((float(r.y) + 0.5) / float(world.height) * 2.0 - 1.0)
-		var weather: Dictionary = season_weather_for(season_idx, lat, cycle_t, cycle_rain, r.temperature, r.rainfall)
-		r.temp_current = float(weather["temperature"])
-		r.rain_current = float(weather["rainfall"])
+		var lat: float = absf((float(r.y) + 0.5) / h_float * 2.0 - 1.0)
+		var amp: float = amp_base + amp_lat * lat
+		var seasonal: float = season_t * amp
+		var base_temp: float = r.temperature
+		var rain_mult: float = rain_base
+		if base_temp > hot_thresh and season_idx == 1:
+			rain_mult *= hot_cut
+		r.temp_current = base_temp + cycle_t + seasonal
+		r.rain_current = maxf(0.0, r.rainfall / 12.0 * rain_mult * cycle_rain)
 
 
 static func season_growth_factor(world: WorldState, region: RegionState) -> float:
@@ -195,18 +208,53 @@ static func season_growth_factor(world: WorldState, region: RegionState) -> floa
 
 
 static func _regenerate_environment(world: WorldState) -> void:
+	var n_civs: int = world.civs.size()
+	var forest_mods: PackedFloat64Array = PackedFloat64Array()
+	var soil_mods: PackedFloat64Array = PackedFloat64Array()
+	forest_mods.resize(n_civs)
+	soil_mods.resize(n_civs)
+	for c: CivilizationState in world.civs:
+		if c.id >= 0 and c.id < n_civs:
+			forest_mods[c.id] = c.modifier("forest_recovery")
+			soil_mods[c.id] = c.modifier("soil_recovery")
+	var g: Dictionary = REGROWTH
+	var f_base: float = float(g["forest_base"])
+	var f_mod: float = float(g["forest_mod"])
+	var f_seed: float = float(g["forest_seed"])
+	var f_seed_cap: float = float(g["forest_seed_cap"])
+	var f_floor: float = float(g["forest_floor"])
+	var f_ceil: float = float(g["forest_ceil"])
+	var s_base: float = float(g["soil_base"])
+	var s_mod: float = float(g["soil_mod"])
+	var s_seed: float = float(g["soil_seed"])
+	var s_floor: float = float(g["soil_floor"])
+	var s_ceil: float = float(g["soil_ceil"])
+	var s_flood_bonus: float = float(g["flood_soil_bonus"])
+	var s_flood_ceil: float = float(g["flood_soil_ceil"])
+	var p_base: float = float(g["pollution_decay"])
+	var p_bonus: float = float(g["rain_decay_bonus"])
+	var p_thresh: float = float(g["rain_decay_threshold"])
 	for r: RegionState in world.regions:
 		if not r.land:
 			continue
-		var owner: CivilizationState = world.civ(r.owner) if r.owner >= 0 else null
-		var forest_mod: float = owner.modifier("forest_recovery") if owner != null else 0.0
-		var soil_mod: float = owner.modifier("soil_recovery") if owner != null else 0.0
+		var forest_mod: float = 0.0
+		var soil_mod: float = 0.0
+		if r.owner >= 0 and r.owner < n_civs and r.owner < world.civs.size():
+			forest_mod = forest_mods[r.owner]
+			soil_mod = soil_mods[r.owner]
 		# Forest succession and stewardship.
-		r.forest = forest_step_for(r.forest, r.forest_climax, forest_mod)
+		var f_growth: float = f_base + clampf(forest_mod, 0.0, 1.0) * f_mod
+		var f_cur: float = r.forest
+		r.forest = clampf(f_cur + (r.forest_climax - f_cur) * f_growth + f_seed * minf(1.0, r.forest_climax * f_seed_cap), f_floor, f_ceil)
 		# Soil recovery is slow; floods deposit fresh silt.
-		r.soil_health = soil_step_for(r.soil_health, soil_mod, r.anomaly == "flood")
+		var s_growth: float = s_base + clampf(soil_mod, 0.0, 1.0) * s_mod
+		var s_cur: float = r.soil_health
+		var s_out: float = clampf(s_cur + (1.0 - s_cur) * s_growth + s_seed, s_floor, s_ceil)
+		if r.anomaly == "flood":
+			s_out = minf(s_flood_ceil, s_out + s_flood_bonus)
+		r.soil_health = s_out
 		# Pollution breaks down and washes away slowly.
-		var decay: float = pollution_decay_for(r.rainfall)
+		var decay: float = p_base + (p_bonus if r.rainfall > p_thresh else 0.0)
 		r.pollution = clampf(r.pollution * (1.0 - decay), 0.0, 1.0)
 
 

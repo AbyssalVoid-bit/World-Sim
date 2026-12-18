@@ -55,20 +55,26 @@ static func _lowest_class(civ: CivilizationState) -> Dictionary:
 	return {"class": worst_cls, "satisfaction": worst_sat, "power": power, "loyalty": loyalty}
 
 
-static func _seed_discontent(world: WorldState, civ: CivilizationState, s: SettlementState) -> float:
+static func _seed_discontent(world: WorldState, civ: CivilizationState, s: SettlementState, cap_row: PackedInt32Array = PackedInt32Array()) -> float:
 	var score: float = 0.0
 	score += s.unrest * 0.5 + (1.0 - s.satisfaction) * 0.35
 	score += _faith_minority_share(world, civ, s) * 0.3
 	score += _culture_minority_share(civ, s) * 0.2
 	var cap: SettlementState = world.settlement(civ.capital_id)
 	if cap != null:
-		var d: int = world.land_distance(s.region_id, cap.region_id, 40)
+		var d: int = -1
+		if cap_row.size() > 0:
+			d = cap_row[s.region_id]
+			if d < 0 or d > 40:
+				d = -1
+		else:
+			d = world.land_distance(s.region_id, cap.region_id, 40)
 		if d > 0:
 			score += minf(0.2, float(d) * 0.015)
 	return score
 
 
-static func _pick_seed(world: WorldState, civ: CivilizationState, preferred_sid: int = -1, preferred_rid: int = -1) -> SettlementState:
+static func _pick_seed(world: WorldState, civ: CivilizationState, preferred_sid: int = -1, preferred_rid: int = -1, cap_row: PackedInt32Array = PackedInt32Array()) -> SettlementState:
 	var settlements: Array[SettlementState] = []
 	for s: SettlementState in world.settlements:
 		if s.civ_id == civ.id and s.population > 0.0:
@@ -90,17 +96,22 @@ static func _pick_seed(world: WorldState, civ: CivilizationState, preferred_sid:
 				pool.append(s)
 	if pool.is_empty():
 		pool = settlements
+	var row: PackedInt32Array = cap_row
+	if row.is_empty():
+		var cap: SettlementState = world.settlement(civ.capital_id)
+		if cap != null:
+			row = world.land_distances_fast(cap.region_id, 40)
 	var best: SettlementState = pool[0]
 	var best_score: float = -999.0
 	for s: SettlementState in pool:
-		var sc: float = _seed_discontent(world, civ, s)
+		var sc: float = _seed_discontent(world, civ, s, row)
 		if sc > best_score:
 			best_score = sc
 			best = s
 	return best
 
 
-static func _analyze(world: WorldState, civ: CivilizationState, seed: SettlementState) -> Dictionary:
+static func _analyze(world: WorldState, civ: CivilizationState, seed: SettlementState, cap_row: PackedInt32Array = PackedInt32Array()) -> Dictionary:
 	var reasons: Array[String] = []
 	var lowest: Dictionary = _lowest_class(civ)
 	var cls_pen: float = maxf(0.0, 0.46 - float(lowest["satisfaction"])) * 1.5 + float(lowest["power"]) * (1.0 - float(lowest["loyalty"])) * 0.4
@@ -117,7 +128,14 @@ static func _analyze(world: WorldState, civ: CivilizationState, seed: Settlement
 	var auto_pen: float = 0.0
 	if seed != null:
 		var cap: SettlementState = world.settlement(civ.capital_id)
-		var dist: int = world.land_distance(seed.region_id, cap.region_id, 40) if cap != null else 0
+		var dist: int = 0
+		if cap != null:
+			if cap_row.size() > 0:
+				dist = cap_row[seed.region_id]
+				if dist < 0 or dist > 40:
+					dist = -1
+			else:
+				dist = world.land_distance(seed.region_id, cap.region_id, 40)
 		auto_pen = seed.unrest * 0.3 + _culture_minority_share(civ, seed) * 0.35 + maxf(0.0, float(dist) - 2) * 0.02
 		if ["centralized_empire", "monarchy", "feudal_monarchy", "dictatorship"].has(civ.government):
 			auto_pen += 0.06
@@ -197,8 +215,10 @@ static func _analyze(world: WorldState, civ: CivilizationState, seed: Settlement
 static func revolt_risk_breakdown(world: WorldState, civ: CivilizationState) -> Dictionary:
 	if civ == null or not civ.alive or civ.is_rebel:
 		return {"risk": 0.0, "cause": "", "cause_label": "", "reasons": [], "seed": null}
-	var seed: SettlementState = _pick_seed(world, civ)
-	return _analyze(world, civ, seed)
+	var cap: SettlementState = world.settlement(civ.capital_id)
+	var cap_row: PackedInt32Array = world.land_distances_fast(cap.region_id, 40) if cap != null else PackedInt32Array()
+	var seed: SettlementState = _pick_seed(world, civ, -1, -1, cap_row)
+	return _analyze(world, civ, seed, cap_row)
 
 
 static func revolt_risk(world: WorldState, civ: CivilizationState) -> float:
@@ -363,6 +383,7 @@ static func _copy_rebel_base(parent: CivilizationState, rebel: CivilizationState
 static func _pick_rebel_district(world: WorldState, parent: CivilizationState) -> RegionState:
 	var cap: SettlementState = world.settlement(parent.capital_id)
 	var cap_rid: int = cap.region_id if cap != null else -1
+	var cap_row: PackedInt32Array = world.land_distances_fast(cap_rid, 40) if cap != null else PackedInt32Array()
 	var best: RegionState = null
 	var best_sc: float = -999.0
 	for r: RegionState in world.regions:
@@ -372,7 +393,10 @@ static func _pick_rebel_district(world: WorldState, parent: CivilizationState) -
 			continue
 		var sc: float = 0.0
 		if cap != null:
-			sc += float(world.land_distance(r.id, cap_rid, 40)) * 0.04
+			var d: int = cap_row[r.id]
+			if d < 0 or d > 40:
+				d = -1
+			sc += float(d) * 0.04
 		var has_neighbor_owner: bool = false
 		for nb: int in world.land_neighbors(r.id):
 			var nr: RegionState = world.region(nb)

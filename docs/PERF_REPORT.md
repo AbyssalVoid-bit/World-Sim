@@ -219,3 +219,66 @@ and camera rotation work, and there are no script or page errors. That browser p
 before the 3D rivers were added. It also exposed three bugs that headless tests could not
 see, all fixed: black vertex colours on MultiMeshes in the Compatibility renderer, the civic
 well drawn at the world origin, and stair-stepped coastlines.
+
+## Late-game simulation pass (2026-12-18)
+
+A second profiling pass targeted large late-game worlds. Two saved 64 x 42 snapshots were
+measured with real monthly simulation on the same headless VM, single simulation thread
+(`--threads=1`), 24 months, fixed profile seed, and the full canonical world digest before
+and after the run. Year 200 has 16,870 people, year 320 has 43,914 people, 107 settlements,
+13 living realms, 85 wars and 122 armies. The baseline was the tree before this pass. Each
+month was profiled with `scripts/simulation/sim_profiler.gd` after one skipped warm-up month.
+
+| Snapshot | Baseline avg | New avg (two runs) | Baseline p50 | New p50 | Baseline worst | New worst |
+|---|---:|---:|---:|---:|---:|---:|
+| 64 x 42, year 200 | 43.39 ms | 23.83 - 26.80 ms | 37.71 ms | 21.40 - 24.73 ms | 89.20 ms | 48.21 - 58.09 ms |
+| 64 x 42, year 320 | 58.39 ms | 31.94 - 32.69 ms | 49.89 ms | 26.98 - 29.23 ms | 108.07 ms | 55.40 - 56.95 ms |
+
+Wall times vary on the shared VM; repeated y320 runs moved by about 1-2%. The y320 average
+month dropped by about 45% (1.8x), and the worst month by about 48% (1.9x). The y200 average
+month dropped by about 38-45%. The canonical digest matched the baseline exactly on both
+snapshots after the final changes, so population, events, routes, and saved world state are
+unchanged.
+
+### What was still slow at year 320
+
+Baseline profile rows (average per month): economy 24.44 ms (trade 13.24 ms, of which
+partner reach 7.24 ms and partner BFS recomputation 6.52 ms; production/services/desires
+4.62 ms), conflict/armies 8.75 ms (orders 5.26 ms, sync 1.68 ms), AI 4.41 ms (scan 3.86 ms),
+population 3.25 ms, diplomacy 2.99 ms, environment 2.76 ms, annual systems 2.65 ms, culture
+2.27 ms, religion 2.12 ms.
+
+After the pass, the same y320 profile rows are: economy 14.39 ms (trade 6.29 ms with partner
+compute 1.18 ms now amortised over 5 recomputations in 24 months, scan 1.24 ms, match
+0.89 ms, routes 0.89 ms; production/services/desires 3.99 ms), conflict 4.00 ms (orders
+1.81 ms, sync 1.06 ms), AI 2.24 ms (scan 1.91 ms), population 2.16 ms, diplomacy 1.64 ms,
+environment 1.47 ms, annual systems 1.54 ms. Culture and religion dropped below the top 30
+profile rows. All changes preserve arithmetic order, RNG draws, and output order.
+
+### Changes in this pass
+
+- **Trade and reach:** full land-component breadth-first tables are cached once per source
+  region until terrain changes, instead of being rebuilt for deeper horizons; trade partner
+  reach uses cached owned-region floods and cached partner sets; route indexing, trade
+  signature floors, and transport/desire calculations were made cheaper without changing
+  thresholds.
+- **Economy and population:** cached food nutrition, per-plan scaled inputs and job mixes,
+  settlement plan reuse, inlined spoilage arithmetic, cheaper order-preserving parallel
+  production replay, and flattened class-term lists for monthly needs with the same term
+  order.
+- **Armies and AI:** reusable A* workspace and integer path-cache keys, precomputed move-cost
+  lookups, cached settlement/AI context and building metadata, quiet law checks, cached
+  government-fit and claim-frontier inputs, and cheaper expansion scans.
+- **World, society, politics and diplomacy:** cached owned-region sets and owned reach,
+  annual/quarterly timers for society life, government AI, culture, religion, environment
+  and diplomacy, and lighter annual history trimming and civil-war capital searches.
+- **Effects refresh:** a validated per-realm cache now keeps the static government, tech,
+  law, great-work, ruler and notable modifier base; culture, society, faith and crisis
+  adjustments are still applied in the exact original order every month.
+
+### Checks for this pass
+
+- `tests/run_tests.gd -- --no-soak`: 914 passed, 0 failed (8.0 s).
+- `tests/run_tests.gd` (full, with 400-year soak): 952 passed, 0 failed (57.6 s).
+- Saved-world digests after 24 simulated months matched the pre-pass baseline exactly for
+  both the year-200 and year-320 snapshots.

@@ -241,18 +241,51 @@ static func _needs_civ_context(world: WorldState, civ: CivilizationState) -> Dic
 		if bool(civ.laws[lid]):
 			active_laws.append(lid)
 			law_classes.append(GameData.laws.get(lid, {}).get("classes", {}))
+	var lower_bonus: float = lower_gov + ruler_just - ruler_greed
+	var merchant_sat: float = float(gmods.get("merchant_satisfaction", 0.0))
+	var scholar_sat: float = float(gmods.get("scholar_satisfaction", 0.0))
+	var landowner_sat: float = float(gmods.get("landowner_satisfaction", 0.0))
+	var land_reform: bool = civ.has_law("land_reform")
+	var commerce_bonus: bool = civ.modifier("commerce") > 0.15
+	var research_bonus: bool = civ.modifier("research_rate") > 0.15
+	var stability_legit: float = (civ.stability - 0.5) * 0.16 + (civ.legitimacy - 0.5) * 0.1
+	var class_terms: Dictionary = {}
+	for class_id: String in GameData.CLASS_IDS:
+		var terms: PackedFloat64Array = PackedFloat64Array()
+		if class_id in ["farmers", "laborers", "artisans"]:
+			terms.append(lower_bonus)
+		elif class_id == "merchants":
+			terms.append(merchant_sat)
+		elif class_id == "scholars":
+			terms.append(scholar_sat)
+		elif class_id == "landowners":
+			terms.append(landowner_sat)
+		for cls: Variant in law_classes:
+			terms.append(float((cls as Dictionary).get(class_id, 0.0)))
+		var sensitivity: float = float(GameData.CLASS_SENSITIVITY.get(class_id, 0.8))
+		terms.append(-tax_pressure * sensitivity * 2.1)
+		terms.append(-civ.war_exhaustion * (0.22 if class_id in ["laborers", "farmers"] else 0.14))
+		terms.append(stability_legit)
+		if class_id == "landowners" and land_reform:
+			terms.append(-0.04)
+		if class_id == "merchants" and commerce_bonus:
+			terms.append(0.03)
+		if class_id == "scholars" and research_bonus:
+			terms.append(0.03)
+		class_terms[class_id] = terms
 	return {
 		"at_war": _civ_at_war(world, civ.id),
-		"lower_bonus": lower_gov + ruler_just - ruler_greed,
-		"merchant_sat": float(gmods.get("merchant_satisfaction", 0.0)),
-		"scholar_sat": float(gmods.get("scholar_satisfaction", 0.0)),
-		"landowner_sat": float(gmods.get("landowner_satisfaction", 0.0)),
+		"lower_bonus": lower_bonus,
+		"merchant_sat": merchant_sat,
+		"scholar_sat": scholar_sat,
+		"landowner_sat": landowner_sat,
 		"tax_pressure": tax_pressure,
 		"law_classes": law_classes,
 		"active_laws": active_laws,
-		"land_reform": civ.has_law("land_reform"),
-		"commerce_bonus": civ.modifier("commerce") > 0.15,
-		"research_bonus": civ.modifier("research_rate") > 0.15,
+		"land_reform": land_reform,
+		"commerce_bonus": commerce_bonus,
+		"research_bonus": research_bonus,
+		"class_terms": class_terms,
 	}
 
 
@@ -296,14 +329,9 @@ static func _update_needs(world: WorldState, civ: CivilizationState, s: Settleme
 	var base: float = 0.0
 	for key: String in NEED_WEIGHTS:
 		base += float(NEED_WEIGHTS[key]) * float(needs.get(key, 0.5))
-	# Class-specific political and economic feelings. Realm terms are cached;
-	# the additions stay in the original order so rounding is unchanged.
-	var low_bonus: float = float(civ_ctx["lower_bonus"])
-	var tax_pressure: float = float(civ_ctx["tax_pressure"])
-	var law_classes: Array = civ_ctx["law_classes"]
-	var land_reform: bool = bool(civ_ctx["land_reform"])
-	var commerce_bonus: bool = bool(civ_ctx["commerce_bonus"])
-	var research_bonus: bool = bool(civ_ctx["research_bonus"])
+	# Class-specific political and economic feelings. Realm terms are cached
+	# as ordered addition lists so every floating-point step stays identical.
+	var class_terms: Dictionary = civ_ctx["class_terms"]
 	var total_sat: float = 0.0
 	var total_share: float = 0.0
 	for class_id: String in GameData.CLASS_IDS:
@@ -311,26 +339,9 @@ static func _update_needs(world: WorldState, civ: CivilizationState, s: Settleme
 		if share <= 0.0001:
 			continue
 		var csat: float = base
-		if class_id in ["farmers", "laborers", "artisans"]:
-			csat += low_bonus
-		elif class_id == "merchants":
-			csat += float(civ_ctx["merchant_sat"])
-		elif class_id == "scholars":
-			csat += float(civ_ctx["scholar_sat"])
-		elif class_id == "landowners":
-			csat += float(civ_ctx["landowner_sat"])
-		for cls: Variant in law_classes:
-			csat += float((cls as Dictionary).get(class_id, 0.0))
-		var sensitivity: float = float(GameData.CLASS_SENSITIVITY.get(class_id, 0.8))
-		csat -= tax_pressure * sensitivity * 2.1
-		csat -= civ.war_exhaustion * (0.22 if class_id in ["laborers", "farmers"] else 0.14)
-		csat += (civ.stability - 0.5) * 0.16 + (civ.legitimacy - 0.5) * 0.1
-		if class_id == "landowners" and land_reform:
-			csat -= 0.04
-		if class_id == "merchants" and commerce_bonus:
-			csat += 0.03
-		if class_id == "scholars" and research_bonus:
-			csat += 0.03
+		var terms: PackedFloat64Array = class_terms[class_id]
+		for ti: int in range(terms.size()):
+			csat += terms[ti]
 		csat = clampf(csat, 0.0, 1.0)
 		s.class_satisfaction[class_id] = csat
 		total_sat += csat * share
@@ -390,14 +401,52 @@ static func _migration_step(world: WorldState) -> void:
 				active.append(s)
 	if active.size() < 2:
 		return
-	var attractiveness: Dictionary = {}
-	for s: SettlementState in active:
+	# Cache per-settlement and per-realm facts once; the nested destination
+	# scan otherwise repeats coastal checks, realm lookups and war scans.
+	var count: int = active.size()
+	var civs: Array = []
+	var coastal: PackedByteArray = PackedByteArray()
+	coastal.resize(count)
+	var open_borders: Dictionary = {}
+	var sea_range: Dictionary = {}
+	var rx: PackedFloat64Array = PackedFloat64Array()
+	var ry: PackedFloat64Array = PackedFloat64Array()
+	var rax: PackedFloat64Array = PackedFloat64Array()
+	var rvalid: PackedByteArray = PackedByteArray()
+	rx.resize(count)
+	ry.resize(count)
+	rax.resize(count)
+	rvalid.resize(count)
+	var attractiveness: PackedFloat64Array = PackedFloat64Array()
+	attractiveness.resize(count)
+	var war_pairs: Dictionary = {}
+	for w: WarState in world.wars:
+		if w.active:
+			war_pairs[w.attacker * 100000 + w.defender] = true
+			war_pairs[w.defender * 100000 + w.attacker] = true
+	for i: int in range(count):
+		var s: SettlementState = active[i]
 		var civ: CivilizationState = world.civ(s.civ_id)
+		civs.append(civ)
+		var cid: int = s.civ_id
+		if not open_borders.has(cid):
+			open_borders[cid] = civ.has_law("open_borders")
+		if not sea_range.has(cid):
+			sea_range[cid] = Effects.sea_trade_range(civ)
+		var reg: RegionState = world.region(s.region_id)
+		if reg != null:
+			rvalid[i] = 1
+			rx[i] = float(reg.x)
+			ry[i] = float(reg.y)
+			rax[i] = float(reg.x) + 0.5 * float(reg.y & 1)
+		var is_c: bool = world.is_coastal(s.region_id)
+		coastal[i] = 1 if is_c else 0
 		var food: float = float(s.needs.get("food", 1.0))
 		var employment: float = float(s.needs.get("employment", 0.7))
 		var prosperity: float = float(s.needs.get("prosperity", 0.4))
-		attractiveness[s.id] = migration_attractiveness_for(s.satisfaction, food, employment, prosperity, s.population / maxf(s.housing_cap, 1.0), s.epidemic_months > 0, world.is_coastal(world.settlement(s.id).region_id), civ.war_exhaustion)
-	for src: SettlementState in active:
+		attractiveness[i] = migration_attractiveness_for(s.satisfaction, food, employment, prosperity, s.population / maxf(s.housing_cap, 1.0), s.epidemic_months > 0, is_c, civ.war_exhaustion)
+	for i: int in range(count):
+		var src: SettlementState = active[i]
 		var food: float = float(src.needs.get("food", 1.0))
 		if src.satisfaction >= float(m["satisfaction_floor"]) and food >= float(m["food_floor"]):
 			src.migration_out = maxf(0.0, src.migration_out - src.population * float(m["recovery"]))
@@ -405,43 +454,52 @@ static func _migration_step(world: WorldState) -> void:
 		var push: float = migration_push_for(src.satisfaction, food)
 		if push <= float(m["push_min"]):
 			continue
-		var src_civ: CivilizationState = world.civ(src.civ_id)
+		var src_civ: CivilizationState = civs[i]
+		var src_open: bool = bool(open_borders.get(src.civ_id, false))
+		var src_sea_range: float = float(sea_range.get(src.civ_id, 0.0))
+		var src_attr: float = attractiveness[i]
 		# Choose best reachable destination.
-		var best_dest: SettlementState = null
+		var best_idx: int = -1
 		var best_score: float = -999.0
 		var best_foreign: bool = false
-		for dst: SettlementState in active:
-			if dst.id == src.id:
+		for j: int in range(count):
+			if j == i:
 				continue
-			var dst_civ: CivilizationState = world.civ(dst.civ_id)
+			var dst: SettlementState = active[j]
+			var dst_civ: CivilizationState = civs[j]
 			if dst_civ == null:
 				continue
 			var same_civ: bool = dst.civ_id == src.civ_id
-			var dist: float = world.hex_distance(src.region_id, dst.region_id)
+			var dist: float = 9999.0
+			if rvalid[i] != 0 and rvalid[j] != 0:
+				var dx: float = rax[i] - rax[j]
+				var dy: float = (ry[i] - ry[j]) * 0.8660254
+				dist = sqrt(dx * dx + dy * dy)
 			if same_civ:
 				# Internal migration can follow roads or coastal sea lanes.
 				var connected: bool = world.land_distance(src.region_id, dst.region_id, 12) >= 0
-				if not connected and world.is_coastal(src.region_id) and world.is_coastal(dst.region_id):
-					connected = Effects.sea_trade_range(src_civ) > 0.0 and dist <= Effects.sea_trade_range(src_civ)
+				if not connected and coastal[i] != 0 and coastal[j] != 0:
+					connected = src_sea_range > 0.0 and dist <= src_sea_range
 				if not connected:
 					continue
 			else:
-				if world.at_war(src.civ_id, dst.civ_id) or src_civ.embargoes.has(dst.civ_id) or dst_civ.embargoes.has(src.civ_id):
+				if war_pairs.has(src.civ_id * 100000 + dst.civ_id) or src_civ.embargoes.has(dst.civ_id) or dst_civ.embargoes.has(src.civ_id):
 					continue
-				if not (dst_civ.has_law("open_borders") or (src_civ.treaty_with(dst_civ.id, "trade") and src_civ.has_law("open_borders"))):
+				if not (bool(open_borders.get(dst.civ_id, false)) or (bool((src_civ.treaties.get(str(dst.civ_id), {}) as Dictionary).get("trade", false)) and src_open)):
 					continue
 				if dist > float(m["foreign_max_distance"]):
 					continue
-				if float(attractiveness[dst.id]) < float(attractiveness[src.id]) + float(m["foreign_gain"]):
+				if attractiveness[j] < src_attr + float(m["foreign_gain"]):
 					continue
-			var score: float = float(attractiveness[dst.id]) - dist * float(m["distance_penalty"])
+			var score: float = attractiveness[j] - dist * float(m["distance_penalty"])
 			if score > best_score:
 				best_score = score
-				best_dest = dst
+				best_idx = j
 				best_foreign = not same_civ
-		if best_dest == null:
+		if best_idx < 0:
 			continue
-		if float(attractiveness[best_dest.id]) <= float(attractiveness[src.id]) + float(m["same_gain"]):
+		var best_dest: SettlementState = active[best_idx]
+		if attractiveness[best_idx] <= src_attr + float(m["same_gain"]):
 			continue
 		var moving: float = src.population * push
 		if best_foreign:
@@ -472,25 +530,30 @@ static func annual_step(world: WorldState) -> void:
 			c.classes[k] = 0.0
 			c.class_satisfaction[k] = 0.0
 	var civ_pop: Dictionary = {}
+	var era_techs_by_civ: Dictionary = {}
 	for s: SettlementState in world.settlements:
 		if s.population < 1.0:
 			continue
 		var civ: CivilizationState = world.civ(s.civ_id)
 		if civ == null or not civ.alive:
 			continue
-		_update_class_structure(civ, s)
+		_update_class_structure(world, civ, s)
 		civ_pop[str(civ.id)] = float(civ_pop.get(str(civ.id), 0.0)) + s.population
 		for cid: String in GameData.CLASS_IDS:
 			civ.classes[cid] = float(civ.classes.get(cid, 0.0)) + float(s.classes.get(cid, 0.0)) * s.population
 			civ.class_satisfaction[cid] = float(civ.class_satisfaction.get(cid, 0.0)) + float(s.class_satisfaction.get(cid, 0.5)) * s.population * float(s.classes.get(cid, 0.0))
 		# Life expectancy lives in services for display.
+		var reg: RegionState = world.region(s.region_id)
 		var health: float = float(s.services.get("health", 0.5))
 		var food: float = s.last_food_ratio
-		var pollution: float = world.region(s.region_id).pollution if world.region(s.region_id) != null else 0.0
-		var era_techs: int = 0
-		for txt: String in LIFE_TECHS:
-			if civ.has_tech(txt):
-				era_techs += 1
+		var pollution: float = reg.pollution if reg != null else 0.0
+		var era_techs: int = int(era_techs_by_civ.get(civ.id, -1))
+		if era_techs < 0:
+			era_techs = 0
+			for txt: String in LIFE_TECHS:
+				if civ.has_tech(txt):
+					era_techs += 1
+			era_techs_by_civ[civ.id] = era_techs
 		s.services["life_expectancy"] = life_expectancy_for(health, food, float(s.services.get("education", 0.3)), pollution, era_techs)
 		# Migration waves get a causal chronicle entry once a year.
 		if s.population > 80.0 and s.migration_out / maxf(s.population, 1.0) > 0.035 and world.year - s.last_migration_event_year > 2:
@@ -503,8 +566,8 @@ static func annual_step(world: WorldState) -> void:
 				causes.append("Household satisfaction fell to %d%%." % int(round(s.satisfaction * 100.0)))
 			if s.last_food_ratio < 0.85:
 				causes.append("Food security dropped to %d%%." % int(round(s.last_food_ratio * 100.0)))
-			if world.region(s.region_id) != null and world.region(s.region_id).anomaly != "":
-				causes.append("%s worsened living conditions." % world.region(s.region_id).anomaly_display())
+			if reg != null and reg.anomaly != "":
+				causes.append("%s worsened living conditions." % reg.anomaly_display())
 			if causes.is_empty():
 				causes.append("Households sought better wages and prospects elsewhere.")
 			world.record_event("migration", "Families leave %s" % s.name, "Roughly %d people left %s this year in search of better prospects." % [int(round(s.migration_out)), s.name], 2, {
@@ -531,29 +594,14 @@ static func annual_step(world: WorldState) -> void:
 				c.classes[cid] = float(c.classes.get(cid, 0.0)) / total_share
 
 
-static func _update_class_structure(civ: CivilizationState, s: SettlementState) -> void:
-	var farm_jobs: float = 0.0
-	var extract_jobs: float = 0.0
-	var industry_jobs: float = 0.0
-	var trade_jobs: float = 0.0
-	var scholar_jobs: float = 0.0
-	var admin_jobs: float = 0.0
-	for bid: String in s.buildings:
-		var lvl: int = int(s.buildings[bid])
-		var jobs: float = DevelopmentSim.building_jobs(bid, lvl)
-		if bid in ["cropland", "market_garden", "orchard", "pasture"]:
-			farm_jobs += jobs
-		elif bid in ["lumber_camp", "quarry", "clay_pit", "iron_mine", "copper_mine", "coal_mine"]:
-			extract_jobs += jobs
-		elif bid == "market" or bid == "warehouse":
-			trade_jobs += jobs
-		elif bid in ["school", "library", "hospital"]:
-			scholar_jobs += jobs * 0.55
-			admin_jobs += jobs * 0.2
-		elif bid == "council_hall":
-			admin_jobs += jobs
-		else:
-			industry_jobs += jobs
+static func _update_class_structure(world: WorldState, civ: CivilizationState, s: SettlementState) -> void:
+	var mix: Array = world.settlement_plan(s)["job_mix"]
+	var farm_jobs: float = float(mix[0])
+	var extract_jobs: float = float(mix[1])
+	var industry_jobs: float = float(mix[2])
+	var trade_jobs: float = float(mix[3])
+	var scholar_jobs: float = float(mix[4])
+	var admin_jobs: float = float(mix[5])
 	var total_jobs: float = maxf(1.0, farm_jobs + extract_jobs + industry_jobs + trade_jobs + scholar_jobs + admin_jobs)
 	var unemployed_people: float = maxf(0.0, s.workforce - s.jobs_total)
 	var effective_total: float = total_jobs + unemployed_people

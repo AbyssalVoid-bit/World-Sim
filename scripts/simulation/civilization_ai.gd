@@ -10,6 +10,7 @@ static var _w_packs: Array = []
 static var _w_results: Array = []
 static var _w_cost_cache: Dictionary = {}
 static var _w_bids: Array = []
+static var _w_scan_meta: Array = []
 const EMPTY_COST: Dictionary = {"goods": {}, "gold": 0.0}
 const EMPTY_GOODS: Dictionary = {}
 ## Goal-priority civilization AI. Every decision is scored from visible needs,
@@ -29,10 +30,25 @@ static func _ai_scan_chunk(chunk: int, tasks: int) -> void:
 		var desires: Dictionary = pack[0]
 		var ctx: Dictionary = pack[1]
 		var cands: Array = []
-		for bid: String in _w_bids:
-			var check: Dictionary = ConstructionSim.can_build(w, civ, s, bid, _w_cost_cache, true)
-			if not bool(check["ok"]):
+		for meta_v: Variant in _w_scan_meta:
+			var meta: Array = meta_v
+			var bid: String = meta[0]
+			var current: int = int(s.buildings.get(bid, 0))
+			if current >= int(meta[1]):
 				continue
+			var need: String = meta[2]
+			if current == 0 and need != "" and r != null and not ConstructionSim._terrain_ok(w, r, need):
+				continue
+			var cost: Dictionary = (meta[3] as Dictionary)[current + 1]
+			var ok_goods: bool = true
+			var cgoods: Dictionary = cost.get("goods", {})
+			for gid: String in cgoods:
+				if float(s.inventory.get(gid, 0.0)) < float(cgoods[gid]):
+					ok_goods = false
+					break
+			if not ok_goods or civ.treasury < float(cost.get("gold", 0.0)):
+				continue
+			var check: Dictionary = {"ok": true, "reason": "", "cost": cost, "current": current, "next_level": current + 1, "is_upgrade": current > 0}
 			var raw: float = float(_building_utility(w, civ, s, r, bid, check, desires, ctx, false))
 			cands.append([bid, check, raw])
 		var icheck: Dictionary = {}
@@ -55,33 +71,50 @@ static func quarterly_step(world: WorldState, civ: CivilizationState) -> void:
 	if b_ids.is_empty():
 		GameData.ensure_meta()
 		b_ids = GameData.building_ids
+	if GameData.building_meta.size() != GameData.buildings.size():
+		GameData.ensure_meta()
 	var active: Array = []
 	for s: SettlementState in settlements:
 		var r0: RegionState = world.region(s.region_id)
 		if r0 == null or s.population < 10.0:
 			continue
 		active.append(s)
+	# Shared immutable scan metadata: tech-locked buildings can never be chosen,
+	# so drop them once instead of rechecking them in every settlement.
+	var _tcost: int = Time.get_ticks_usec() if Prof.enabled else 0
+	var scan_meta: Array = []
+	var cost_cache: Dictionary = {}
+	for bid: String in b_ids:
+		var m: Dictionary = GameData.building_meta.get(bid, {})
+		if m.is_empty():
+			continue
+		var bdef: Dictionary = GameData.buildings.get(bid, {})
+		if bdef.is_empty():
+			continue
+		var tech: String = str(bdef.get("requires_tech", ""))
+		if tech != "" and not civ.has_tech(tech):
+			continue
+		var max_lvl: int = int(m["max_level"])
+		var need: String = str((bdef.get("recipe", {}) as Dictionary).get("need", ""))
+		var by_level: Dictionary = {}
+		for lvl: int in range(1, max_lvl + 1):
+			by_level[lvl] = DevelopmentSim.building_cost(world, civ, bid, lvl)
+		cost_cache[bid] = by_level
+		scan_meta.append([bid, max_lvl, need, by_level])
+	if Prof.enabled: Prof.add("ai.q_costs", _tcost)
+	var bias_map: Dictionary = _ai_bias_map(civ)
+	var civ_over: float = PoliticsSim.overstretch(world, civ)
 	if use_threads and active.size() >= 4 and Pool.threads_available():
-		if GameData.building_meta.size() != GameData.buildings.size():
-			GameData.ensure_meta()
 		# Precompute shared read-only context and building costs on the main thread.
+		var _tpacks: int = Time.get_ticks_usec() if Prof.enabled else 0
 		var packs: Array = []
-		var civ_over: float = PoliticsSim.overstretch(world, civ)
 		for s: SettlementState in active:
 			var desires: Dictionary = EconomySim._monthly_desires(world, s)
-			var ctx: Dictionary = _settlement_context(s, civ)
+			var ctx: Dictionary = _settlement_context(s, civ, bias_map)
 			ctx["overstretch"] = civ_over
 			packs.append([desires, ctx])
-		var cost_cache: Dictionary = {}
-		for bid: String in b_ids:
-			var m: Dictionary = GameData.building_meta.get(bid, {})
-			if m.is_empty():
-				continue
-			var max_lvl: int = int(m["max_level"])
-			var by_level: Dictionary = {}
-			for lvl: int in range(1, max_lvl + 1):
-				by_level[lvl] = DevelopmentSim.building_cost(world, civ, bid, lvl)
-			cost_cache[bid] = by_level
+		if Prof.enabled: Prof.add("ai.q_packs", _tpacks)
+		var _tworkers: int = Time.get_ticks_usec() if Prof.enabled else 0
 		var results: Array = []
 		for _i: int in range(active.size()):
 			results.append({})
@@ -92,12 +125,16 @@ static func quarterly_step(world: WorldState, civ: CivilizationState) -> void:
 		_w_results = results
 		_w_cost_cache = cost_cache
 		_w_bids = b_ids
+		_w_scan_meta = scan_meta
 		Pool.run_chunks(Callable(CivilizationAI, "_ai_scan_chunk"), active.size())
+		if Prof.enabled: Prof.add("ai.workers", _tworkers)
 		_w_settlements = []
 		_w_packs = []
 		_w_results = []
 		_w_cost_cache = {}
 		_w_bids = []
+		_w_scan_meta = []
+		var _tbest: int = Time.get_ticks_usec() if Prof.enabled else 0
 		for idx: int in range(active.size()):
 			var s: SettlementState = active[idx]
 			var r: RegionState = world.region(s.region_id)
@@ -126,20 +163,37 @@ static func quarterly_step(world: WorldState, civ: CivilizationState) -> void:
 					if iscore > float(best["score"]):
 						best = {"type": "infrastructure", "score": iscore, "settlement_id": s.id,
 							"reason": "Better roads and bridges would lower trade costs and help the settlement grow."}
+		if Prof.enabled: Prof.add("ai.q_best", _tbest)
 	else:
-		var cost_cache: Dictionary = {}
 		for s: SettlementState in active:
 			var r: RegionState = world.region(s.region_id)
 			var desires: Dictionary = EconomySim._monthly_desires(world, s)
-			var ctx: Dictionary = _settlement_context(s, civ)
-			if not ctx.has("overstretch"):
-				ctx["overstretch"] = PoliticsSim.overstretch(world, civ)
-			for bid: String in b_ids:
+			var ctx: Dictionary = _settlement_context(s, civ, bias_map)
+			ctx["overstretch"] = civ_over
+			for meta_v: Variant in scan_meta:
+				var meta: Array = meta_v
+				var bid: String = meta[0]
 				var _tc: int = Time.get_ticks_usec() if Prof.enabled else 0
-				var check: Dictionary = ConstructionSim.can_build(world, civ, s, bid, cost_cache, true)
-				if Prof.enabled: Prof.add("ai.can_build", _tc)
-				if not bool(check["ok"]):
+				var current: int = int(s.buildings.get(bid, 0))
+				if current >= int(meta[1]):
+					if Prof.enabled: Prof.add("ai.can_build", _tc)
 					continue
+				var need: String = meta[2]
+				if current == 0 and need != "" and r != null and not ConstructionSim._terrain_ok(world, r, need):
+					if Prof.enabled: Prof.add("ai.can_build", _tc)
+					continue
+				var cost: Dictionary = (meta[3] as Dictionary)[current + 1]
+				var ok_goods: bool = true
+				var cgoods: Dictionary = cost.get("goods", {})
+				for gid: String in cgoods:
+					if float(s.inventory.get(gid, 0.0)) < float(cgoods[gid]):
+						ok_goods = false
+						break
+				if not ok_goods or civ.treasury < float(cost.get("gold", 0.0)):
+					if Prof.enabled: Prof.add("ai.can_build", _tc)
+					continue
+				var check: Dictionary = {"ok": true, "reason": "", "cost": cost, "current": current, "next_level": current + 1, "is_upgrade": current > 0}
+				if Prof.enabled: Prof.add("ai.can_build", _tc)
 				var _tu: int = Time.get_ticks_usec() if Prof.enabled else 0
 				var raw_score: float = float(_building_utility(world, civ, s, r, bid, check, desires, ctx, false))
 				if Prof.enabled: Prof.add("ai.utility", _tu)
@@ -280,7 +334,21 @@ static func update_goals(world: WorldState, civ: CivilizationState) -> void:
 	civ.goals = goals
 
 
-static func _settlement_context(s: SettlementState, civ: CivilizationState = null) -> Dictionary:
+static func _ai_bias_map(civ: CivilizationState) -> Dictionary:
+	return {
+		"research": Effects.ai_bias(civ, "research"),
+		"welfare": Effects.ai_bias(civ, "welfare"),
+		"wealth": Effects.ai_bias(civ, "wealth"),
+		"defense": Effects.ai_bias(civ, "defense"),
+		"military": Effects.ai_bias(civ, "military"),
+	}
+
+
+const BUILDING_FARMS: Dictionary = {"cropland": true, "market_garden": true, "orchard": true, "pasture": true}
+const BUILDING_MINES: Dictionary = {"quarry": true, "clay_pit": true, "iron_mine": true, "copper_mine": true, "coal_mine": true}
+
+
+static func _settlement_context(s: SettlementState, civ: CivilizationState = null, biases: Dictionary = {}) -> Dictionary:
 	# Precompute which goods this settlement produces and consumes in its current
 	# buildings, so scoring all thirty building types does not rescan them each time.
 	var produced: Dictionary = {}
@@ -296,13 +364,39 @@ static func _settlement_context(s: SettlementState, civ: CivilizationState = nul
 			produced[out_id] = true
 		for in_id: String in recipe.get("inputs", {}):
 			users[in_id] = true
-	var ctx: Dictionary = {"produced": produced, "users": users}
+	var inv: Dictionary = s.inventory
+	var total_units: float = 0.0
+	for res_id: String in inv:
+		total_units += maxf(0.0, float(inv[res_id]))
+	var serv: Dictionary = s.services
+	var tier: String = s.tier
+	var ctx: Dictionary = {
+		"produced": produced, "users": users,
+		"water": float(serv.get("water", 0.7)),
+		"waterworks_water": float(serv.get("water", 0.8)),
+		"health": float(serv.get("health", 0.5)),
+		"total_units": total_units,
+		"has_school": s.has_building("school"),
+		"tier_town": tier == "Town" or tier == "City" or tier == "Metropolis",
+	}
 	if civ != null:
-		ctx["bias_research"] = Effects.ai_bias(civ, "research")
-		ctx["bias_welfare"] = Effects.ai_bias(civ, "welfare")
-		ctx["bias_wealth"] = Effects.ai_bias(civ, "wealth")
-		ctx["bias_defense"] = Effects.ai_bias(civ, "defense")
-		ctx["bias_military"] = Effects.ai_bias(civ, "military")
+		if not biases.is_empty():
+			ctx["bias_research"] = float(biases["research"])
+			ctx["bias_welfare"] = float(biases["welfare"])
+			ctx["bias_wealth"] = float(biases["wealth"])
+			ctx["bias_defense"] = float(biases["defense"])
+			ctx["bias_military"] = float(biases["military"])
+		else:
+			ctx["bias_research"] = Effects.ai_bias(civ, "research")
+			ctx["bias_welfare"] = Effects.ai_bias(civ, "welfare")
+			ctx["bias_wealth"] = Effects.ai_bias(civ, "wealth")
+			ctx["bias_defense"] = Effects.ai_bias(civ, "defense")
+			ctx["bias_military"] = Effects.ai_bias(civ, "military")
+		ctx["industry_eff"] = float(civ.modifier("industry_efficiency"))
+		ctx["research_rate"] = float(civ.modifier("research_rate"))
+		ctx["tech_irrigation"] = civ.has_tech("irrigation")
+		ctx["tech_bronze"] = civ.has_tech("bronze_working")
+		ctx["tech_iron"] = civ.has_tech("iron_working")
 	return ctx
 
 
@@ -320,19 +414,20 @@ static func _ctx_uses(ctx: Dictionary, s: SettlementState, res_id: String) -> bo
 
 static func _building_utility(world: WorldState, civ: CivilizationState, s: SettlementState, r: RegionState, bid: String, check: Dictionary, desires: Dictionary, ctx: Dictionary = {}, want_reason: bool = true) -> Variant:
 	var bdef: Dictionary = GameData.buildings[bid]
+	var has_ctx: bool = not ctx.is_empty()
 	var lvl: int = int(s.buildings.get(bid, 0))
 	var next_level: int = int(check.get("next_level", lvl + 1))
 	var cost: Dictionary = check.get("cost", EMPTY_COST)
 	var pers: Dictionary = civ.personality
 	var scholarly: float = float(pers.get("scholarly", 0.5))
 	var industrious: float = float(pers.get("industrious", 0.5))
-	var martial: float = float(pers.get("martial", 0.5))
-	var ai_research: float = float(ctx.get("bias_research", Effects.ai_bias(civ, "research")))
-	var ai_welfare: float = float(ctx.get("bias_welfare", Effects.ai_bias(civ, "welfare")))
-	var ai_wealth: float = float(ctx.get("bias_wealth", Effects.ai_bias(civ, "wealth")))
-	var ai_defense: float = float(ctx.get("bias_defense", Effects.ai_bias(civ, "defense")))
-	var ai_military: float = float(ctx.get("bias_military", Effects.ai_bias(civ, "military")))
+	var ai_research: float = float(ctx["bias_research"]) if has_ctx else Effects.ai_bias(civ, "research")
+	var ai_welfare: float = float(ctx["bias_welfare"]) if has_ctx else Effects.ai_bias(civ, "welfare")
+	var ai_wealth: float = float(ctx["bias_wealth"]) if has_ctx else Effects.ai_bias(civ, "wealth")
 	var pop: float = s.population
+	var stier: String = s.tier
+	var inv: Dictionary = s.inventory
+	var last_prod: Dictionary = s.last_production
 	var score: float = 0.0
 	var reason: String = ""
 	var recipe: Dictionary = bdef.get("recipe", {})
@@ -349,13 +444,14 @@ static func _building_utility(world: WorldState, civ: CivilizationState, s: Sett
 		else:
 			score = 0.25
 			if want_reason: reason = "Housing is already ample."
-	elif bid in ["cropland", "market_garden", "orchard", "pasture"]:
+	elif BUILDING_FARMS.has(bid):
 		var months: float = s.food_months
 		var pressure: float = clampf(1.15 - months / 3.2, 0.0, 1.15)
 		var terrain: float = 1.0
 		if bid == "cropland":
 			terrain = clampf(r.base_fertility / 0.8, 0.3, 1.25)
-			if r.anomaly == "drought" and civ.has_tech("irrigation"):
+			var has_irrig: bool = bool(ctx["tech_irrigation"]) if has_ctx else civ.has_tech("irrigation")
+			if r.anomaly == "drought" and has_irrig:
 				terrain += 0.1
 		elif bid == "market_garden":
 			terrain = clampf(0.55 + 0.35 * r.base_fertility, 0.45, 1.15)
@@ -370,25 +466,29 @@ static func _building_utility(world: WorldState, civ: CivilizationState, s: Sett
 			score += 1.2
 		if want_reason: reason = ("Food stores cover only %.1f months." % months) if months < 3.0 else "More food output would support a larger population."
 	elif bid == "lumber_camp":
-		var timber_need: float = maxf(0.0, 30.0 - float(s.inventory.get("timber", 0.0))) / 30.0
+		var timber_need: float = maxf(0.0, 30.0 - float(inv.get("timber", 0.0))) / 30.0
 		var forest_ok: float = clampf(r.forest / 0.3, 0.35, 1.0)
 		score = 2.15 + timber_need * 3.1 * forest_ok + (0.9 if lvl == 0 else 0.0) + industrious * 0.4
 		if r.forest < 0.08:
 			score -= 2.0
 		if want_reason: reason = "Timber stocks are low and woodland covers %d%% of the district." % int(round(r.forest * 100.0))
-	elif bid in ["quarry", "clay_pit", "iron_mine", "copper_mine", "coal_mine"]:
+	elif BUILDING_MINES.has(bid):
 		var dep_key: String = need.replace("deposit:", "")
 		var good: String = str(recipe.get("output", dep_key))
 		var rich: float = float(r.deposits.get(dep_key, 0.0))
 		var chain_ok: bool = true
 		if bid == "copper_mine":
-			chain_ok = civ.has_tech("bronze_working") or s.has_building("copper_smelter")
+			var tb: bool = bool(ctx["tech_bronze"]) if has_ctx else civ.has_tech("bronze_working")
+			chain_ok = tb or s.has_building("copper_smelter")
 		elif bid == "iron_mine":
-			chain_ok = civ.has_tech("iron_working") or s.has_building("iron_smelter")
+			var ti: bool = bool(ctx["tech_iron"]) if has_ctx else civ.has_tech("iron_working")
+			chain_ok = ti or s.has_building("iron_smelter")
 		elif bid == "coal_mine":
-			chain_ok = civ.has_tech("bronze_working") or civ.has_tech("iron_working")
-		var stock: float = float(s.inventory.get(good, 0.0))
-		var local_user: bool = _ctx_uses(ctx, s, good)
+			var tb2: bool = bool(ctx["tech_bronze"]) if has_ctx else civ.has_tech("bronze_working")
+			var ti2: bool = bool(ctx["tech_iron"]) if has_ctx else civ.has_tech("iron_working")
+			chain_ok = tb2 or ti2
+		var stock: float = float(inv.get(good, 0.0))
+		var local_user: bool = (ctx["users"] as Dictionary).has(good) if has_ctx else _ctx_uses(ctx, s, good)
 		score = 1.8 + rich * 1.9 + (0.95 if lvl == 0 and chain_ok else 0.0) + (0.95 if stock < 10.0 else 0.0) - (1.1 if stock > 45.0 else 0.0)
 		score += industrious * 0.55
 		if local_user:
@@ -402,11 +502,13 @@ static func _building_utility(world: WorldState, civ: CivilizationState, s: Sett
 		# Processing and crafting workshops.
 		var out_id: String = str(recipe.get("output", ""))
 		var inputs: Dictionary = recipe.get("inputs", {})
+		var produced: Dictionary = ctx["produced"] if has_ctx else {}
 		var any_local: bool = false
 		var all_local: bool = true
 		for in_id: String in inputs:
 			var global_supply: bool = float(world.market_supply.get(in_id, 0.0)) > 0.4
-			var local: bool = float(s.inventory.get(in_id, 0.0)) >= float(inputs[in_id]) * 0.6 or _ctx_produces(ctx, s, in_id) or float(s.last_production.get(in_id, 0.0)) > 0.05 or global_supply
+			var produces_local: bool = produced.has(in_id) if has_ctx else _ctx_produces(ctx, s, in_id)
+			var local: bool = float(inv.get(in_id, 0.0)) >= float(inputs[in_id]) * 0.6 or produces_local or float(last_prod.get(in_id, 0.0)) > 0.05 or global_supply
 			if local:
 				any_local = true
 			else:
@@ -418,14 +520,15 @@ static func _building_utility(world: WorldState, civ: CivilizationState, s: Sett
 			if not want_reason:
 				return 0.3
 			return {"score": 0.3, "reason": "The settlement cannot yet supply the inputs for %s." % GameData.building_name(bid).to_lower()}
-		var out_stock: float = float(s.inventory.get(out_id, 0.0))
+		var out_stock: float = float(inv.get(out_id, 0.0))
 		var target: float = maxf(3.5, float(desires.get(out_id, 0.0)) * 2.6)
 		var pressure: float = clampf(1.0 - out_stock / target, 0.0, 1.25)
 		score = 2.35 + pressure * 2.1 + (0.8 if lvl == 0 else 0.0) + industrious * 0.75 + ai_wealth * 0.15
-		score += float(civ.modifier("industry_efficiency")) * 1.5
+		score += float(ctx["industry_eff"]) * 1.5 if has_ctx else float(civ.modifier("industry_efficiency")) * 1.5
 		if out_id == "tools":
 			score += 0.75
-			if not _ctx_produces(ctx, s, "tools"):
+			var produces_tools: bool = produced.has("tools") if has_ctx else _ctx_produces(ctx, s, "tools")
+			if not produces_tools:
 				score += 0.55
 		if out_id == "building_materials":
 			score += 0.4
@@ -433,22 +536,25 @@ static func _building_utility(world: WorldState, civ: CivilizationState, s: Sett
 			score -= 0.65
 		if out_stock > target * 2.2:
 			score -= 1.8
-		if _ctx_produces(ctx, s, out_id) and lvl == 0:
+		var produces_out: bool = produced.has(out_id) if has_ctx else _ctx_produces(ctx, s, out_id)
+		if produces_out and lvl == 0:
 			score -= 1.0
 		if want_reason: reason = "%s demand for %s and %s." % ["Strong" if pressure > 0.45 else "Steady", GameData.resource_name(out_id).to_lower(), "local inputs are ready" if all_local else "some inputs must be imported"]
 	elif bid == "market":
+		var is_town: bool = stier == "Town" or stier == "City" or stier == "Metropolis"
 		if lvl == 0:
 			score = 3.9 + minf(1.0, pop * 0.0007) + (ai_wealth * 0.25)
 			if want_reason: reason = "A marketplace would raise commerce and tax income."
-		elif lvl < 3 and s.tier in ["Town", "City", "Metropolis"]:
+		elif lvl < 3 and is_town:
 			score = 2.25 + industrious * 0.4
 			if want_reason: reason = "A larger market suits a growing town."
 		else:
 			score = 0.5
 	elif bid == "warehouse":
-		var total_units: float = 0.0
-		for res_id: String in s.inventory:
-			total_units += maxf(0.0, float(s.inventory[res_id]))
+		var total_units: float = float(ctx["total_units"]) if has_ctx else 0.0
+		if not has_ctx:
+			for res_id: String in inv:
+				total_units += maxf(0.0, float(inv[res_id]))
 		var ratio: float = total_units / maxf(s.storage_cap, 1.0)
 		if ratio > 0.68:
 			score = 4.0 + (ratio - 0.68) * 7.0
@@ -456,14 +562,14 @@ static func _building_utility(world: WorldState, civ: CivilizationState, s: Sett
 		else:
 			score = 0.35
 	elif bid == "well":
-		var water: float = float(s.services.get("water", 0.7))
+		var water: float = float(ctx["water"]) if has_ctx else float(s.services.get("water", 0.7))
 		if lvl < 2 and water < 0.88:
 			score = 3.4 + (0.9 - water) * 5.0 + (0.5 if lvl == 0 else 0.0) + ai_welfare * 0.15
 			if want_reason: reason = "Water access is only %d%%." % int(round(water * 100.0))
 		else:
 			score = 0.45
 	elif bid == "waterworks":
-		var water2: float = float(s.services.get("water", 0.8))
+		var water2: float = float(ctx["waterworks_water"]) if has_ctx else float(s.services.get("water", 0.8))
 		if lvl < 2 and water2 < 1.02:
 			score = 3.2 + (1.02 - water2) * 4.5 + (0.5 if lvl == 0 else 0.0) + (0.45 if pop > 650.0 else 0.0)
 			if want_reason: reason = "Clean water is stretched in a settlement of %d people." % int(pop)
@@ -480,8 +586,10 @@ static func _building_utility(world: WorldState, civ: CivilizationState, s: Sett
 			score = 0.4
 	elif bid == "library":
 		if lvl == 0:
-			score = 3.7 + scholarly * 1.6 + ai_research * 1.0 + minf(0.5, civ.modifier("research_rate") * 1.5)
-			if s.has_building("school"):
+			var rr: float = float(ctx["research_rate"]) if has_ctx else float(civ.modifier("research_rate"))
+			score = 3.7 + scholarly * 1.6 + ai_research * 1.0 + minf(0.5, rr * 1.5)
+			var has_school: bool = bool(ctx["has_school"]) if has_ctx else s.has_building("school")
+			if has_school:
 				score += 0.5
 			if want_reason: reason = "A library would turn learning into lasting research."
 		elif lvl < 3 and pop > 900.0:
@@ -490,7 +598,7 @@ static func _building_utility(world: WorldState, civ: CivilizationState, s: Sett
 		else:
 			score = 0.35
 	elif bid == "hospital":
-		var health: float = float(s.services.get("health", 0.5))
+		var health: float = float(ctx["health"]) if has_ctx else float(s.services.get("health", 0.5))
 		if lvl == 0:
 			score = 3.15 + maxf(0.0, 0.68 - health) * 5.0 + (0.65 if s.epidemic_months > 0 else 0.0) + (0.4 if pop > 500.0 else 0.0) + ai_welfare * 0.25
 			if want_reason: reason = "Public health is %d%% and healers are few." % int(round(health * 100.0))
@@ -500,11 +608,12 @@ static func _building_utility(world: WorldState, civ: CivilizationState, s: Sett
 		else:
 			score = 0.35
 	elif bid == "council_hall":
-		var over: float = float(ctx.get("overstretch", -1.0))
+		var over: float = float(ctx["overstretch"]) if has_ctx else -1.0
 		if over < 0.0:
 			over = PoliticsSim.overstretch(world, civ)
 		if lvl == 0:
-			score = 3.75 + over * 6.0 + (0.4 if s.tier in ["Town", "City"] else 0.0)
+			var is_town2: bool = stier == "Town" or stier == "City"
+			score = 3.75 + over * 6.0 + (0.4 if is_town2 else 0.0)
 			if want_reason: reason = "A council hall would strengthen local administration."
 		elif over > 0.06 and lvl < 3:
 			score = 2.85 + over * 6.0
@@ -598,12 +707,21 @@ static func annual_step(world: WorldState, civ: CivilizationState) -> void:
 	if not civ.alive or Simulation.is_player_controlled(world, civ):
 		return
 	var rng: RandomNumberGenerator = world.rng("ai")
+	var _pt: int = Time.get_ticks_usec() if Prof.enabled else 0
 	_consider_tax_rate(world, civ)
+	if Prof.enabled: Prof.add("ai.annual.tax", _pt)
+	_pt = Time.get_ticks_usec() if Prof.enabled else 0
 	_consider_laws(world, civ, rng)
+	if Prof.enabled: Prof.add("ai.annual.laws", _pt)
+	_pt = Time.get_ticks_usec() if Prof.enabled else 0
 	_consider_government_reform(world, civ, rng)
+	if Prof.enabled: Prof.add("ai.annual.reform", _pt)
+	_pt = Time.get_ticks_usec() if Prof.enabled else 0
 	update_goals(world, civ)
+	if Prof.enabled: Prof.add("ai.annual.goals", _pt)
+	_pt = Time.get_ticks_usec() if Prof.enabled else 0
 	_claim_frontier(world, civ)
-
+	if Prof.enabled: Prof.add("ai.annual.claim", _pt)
 	if Prof.enabled: Prof.add("ai.annual_total", _pa)
 
 
@@ -619,25 +737,33 @@ static func _claim_frontier(world: WorldState, civ: CivilizationState) -> void:
 		return
 	var best_rid: int = -1
 	var best_score: float = -999.0
-	for r: RegionState in world.regions:
-		if not r.land or r.lake or r.owner >= 0 or r.settlement_id >= 0:
+	var regions: Array[RegionState] = world.regions
+	var rcount: int = regions.size()
+	var owned_set: Dictionary = world.owned_region_set(civ.id)
+	var own_counts: Dictionary = {}
+	for owned_var: Variant in owned_set:
+		var own_reg: RegionState = regions[int(owned_var)]
+		if not own_reg.land:
 			continue
-		var own_neighbors: int = 0
-		for nid: int in r.neighbors:
-			var n: RegionState = world.region(nid)
-			if n != null and n.land and n.owner == civ.id:
-				own_neighbors += 1
-		if own_neighbors <= 0:
-			continue
+		for nid: int in own_reg.neighbors:
+			if nid < 0 or nid >= rcount:
+				continue
+			var n: RegionState = regions[nid]
+			if n.land and not n.lake and n.owner < 0 and n.settlement_id < 0:
+				own_counts[nid] = int(own_counts.get(nid, 0)) + 1
+	for cand_var: Variant in own_counts:
+		var cand_rid: int = int(cand_var)
+		var r: RegionState = regions[cand_rid]
+		var own_neighbors: int = int(own_counts[cand_var])
 		var score: float = float(own_neighbors) * 0.8 + r.base_fertility * 0.5 + r.water * 0.15
 		if r.river:
 			score += 0.15
 		if r.forest > 0.35:
 			score += 0.05
 		score -= float(r.id) * 0.00001
-		if score > best_score:
+		if score > best_score or (score == best_score and (best_rid < 0 or cand_rid < best_rid)):
 			best_score = score
-			best_rid = r.id
+			best_rid = cand_rid
 	if best_rid >= 0:
 		world.set_region_owner(best_rid, civ.id)
 		world._reach_cache.clear()
@@ -667,13 +793,17 @@ static func _consider_tax_rate(world: WorldState, civ: CivilizationState) -> voi
 		civ.log_decision("Adjusted tax rate to %d%% — %s." % [int(round(civ.tax_rate * 100.0)), "war costs and a thin treasury need revenue" if target > 0.2 else "easing the burden on households" if target < 0.17 else "balancing revenue and contentment"], world.year)
 
 
-static func _law_utility(world: WorldState, civ: CivilizationState, lid: String) -> float:
+static func _law_utility(world: WorldState, civ: CivilizationState, lid: String, lctx: Dictionary = {}) -> float:
 	var law: Dictionary = GameData.laws.get(lid, {})
 	var score: float = 0.0
-	var at_war: bool = ConflictSim.civ_at_war(world, civ.id)
+	var at_war: bool = bool(lctx["at_war"]) if lctx.has("at_war") else ConflictSim.civ_at_war(world, civ.id)
 	var scholarly: float = float(civ.personality.get("scholarly", 0.5))
 	var industrial: float = float(civ.personality.get("industrious", 0.5))
-	var over: float = PoliticsSim.overstretch(world, civ)
+	var over: float = float(lctx["over"]) if lctx.has("over") else PoliticsSim.overstretch(world, civ)
+	var bias_research: float = float(lctx["bias_research"]) if lctx.has("bias_research") else Effects.ai_bias(civ, "research")
+	var bias_welfare: float = float(lctx["bias_welfare"]) if lctx.has("bias_welfare") else Effects.ai_bias(civ, "welfare")
+	var bias_wealth: float = float(lctx["bias_wealth"]) if lctx.has("bias_wealth") else Effects.ai_bias(civ, "wealth")
+	var bias_military: float = float(lctx["bias_military"]) if lctx.has("bias_military") else Effects.ai_bias(civ, "military")
 	for key: String in law.get("effects", {}):
 		var v: float = float(law["effects"][key])
 		var weight: float = 1.0
@@ -681,15 +811,15 @@ static func _law_utility(world: WorldState, civ: CivilizationState, lid: String)
 			"lower_satisfaction":
 				weight = 4.5 if civ.avg_satisfaction < 0.58 else 1.2
 			"research_rate", "education":
-				weight = 0.8 + scholarly * 1.7 + Effects.ai_bias(civ, "research") * 0.6
+				weight = 0.8 + scholarly * 1.7 + bias_research * 0.6
 			"health", "plague_resistance":
-				weight = 0.8 + maxf(0.0, 0.65 - civ.avg_satisfaction) * 2.0 + Effects.ai_bias(civ, "welfare") * 0.6
+				weight = 0.8 + maxf(0.0, 0.65 - civ.avg_satisfaction) * 2.0 + bias_welfare * 0.6
 			"stability", "legitimacy":
 				weight = 1.4 + maxf(0.0, 0.58 - civ.stability) * 3.5
 			"tax_efficiency":
 				weight = 1.0 + maxf(0.0, 80.0 - civ.treasury) / 70.0
 			"commerce", "trade_capacity":
-				weight = 0.8 + industrial * 0.6 + Effects.ai_bias(civ, "wealth") * 0.5
+				weight = 0.8 + industrial * 0.6 + bias_wealth * 0.5
 			"food_reserve":
 				weight = 1.1 + maxf(0.0, 1.0 - civ.food_security) * 3.0 + (0.5 if civ.food_security < 0.92 else 0.0)
 			"farm_output":
@@ -701,7 +831,7 @@ static func _law_utility(world: WorldState, civ: CivilizationState, lid: String)
 			"timber_output":
 				weight = 0.5
 			"military":
-				weight = 1.0 + (1.6 if at_war else 0.0) + Effects.ai_bias(civ, "military") * 0.5
+				weight = 1.0 + (1.6 if at_war else 0.0) + bias_military * 0.5
 			"workforce":
 				weight = 1.0
 			"migration", "culture_spread":
@@ -755,12 +885,20 @@ static func _law_utility(world: WorldState, civ: CivilizationState, lid: String)
 static func _consider_laws(world: WorldState, civ: CivilizationState, rng: RandomNumberGenerator) -> void:
 	var best_lid: String = ""
 	var best_gain: float = 0.0
+	var lctx: Dictionary = {
+		"at_war": ConflictSim.civ_at_war(world, civ.id),
+		"over": PoliticsSim.overstretch(world, civ),
+		"bias_research": Effects.ai_bias(civ, "research"),
+		"bias_welfare": Effects.ai_bias(civ, "welfare"),
+		"bias_wealth": Effects.ai_bias(civ, "wealth"),
+		"bias_military": Effects.ai_bias(civ, "military"),
+	}
 	for lid: String in GameData.laws:
-		var check: Dictionary = PoliticsSim.can_change_law(world, civ, lid)
+		var check: Dictionary = PoliticsSim.can_change_law(world, civ, lid, true)
 		if not bool(check["ok"]):
 			continue
 		var active: bool = civ.has_law(lid)
-		var u: float = _law_utility(world, civ, lid) + rng.randf_range(-0.08, 0.08)
+		var u: float = _law_utility(world, civ, lid, lctx) + rng.randf_range(-0.08, 0.08)
 		if active:
 			# Repeal only clearly harmful laws, and keep a margin to avoid flip-flopping.
 			if u < -0.38 and absf(u) > best_gain:
@@ -778,12 +916,7 @@ static func _consider_laws(world: WorldState, civ: CivilizationState, rng: Rando
 		civ.log_decision("%s %s — %s" % ["Repealed" if was_active else "Enacted", GameData.law_name(best_lid), "factions and conditions favored the change"], world.year)
 
 
-static func _government_fit(world: WorldState, civ: CivilizationState, gid: String) -> float:
-	var g: Dictionary = GameData.governments.get(gid, {})
-	var mods: Dictionary = g.get("modifiers", {})
-	var fit: float = 0.0
-	var at_war: bool = ConflictSim.civ_at_war(world, civ.id)
-	var over: float = PoliticsSim.overstretch(world, civ)
+static func _government_fit_context(world: WorldState, civ: CivilizationState) -> Dictionary:
 	var total_pop: float = 0.0
 	var education_sum: float = 0.0
 	var health_sum: float = 0.0
@@ -793,7 +926,34 @@ static func _government_fit(world: WorldState, civ: CivilizationState, gid: Stri
 			total_pop += s.population
 			education_sum += float(s.services.get("education", 0.2))
 			health_sum += float(s.services.get("health", 0.5))
-	var education: float = education_sum / float(maxi(1, civ.settlement_ids.size()))
+	return {
+		"at_war": ConflictSim.civ_at_war(world, civ.id),
+		"over": PoliticsSim.overstretch(world, civ),
+		"total_pop": total_pop,
+		"education": education_sum / float(maxi(1, civ.settlement_ids.size())),
+		"health_sum": health_sum,
+		"bias_research": Effects.ai_bias(civ, "research"),
+	}
+
+
+static func _government_fit(world: WorldState, civ: CivilizationState, gid: String, fctx: Dictionary = {}) -> float:
+	var g: Dictionary = GameData.governments.get(gid, {})
+	var mods: Dictionary = g.get("modifiers", {})
+	var fit: float = 0.0
+	var use_ctx: bool = not fctx.is_empty()
+	var at_war: bool = bool(fctx["at_war"]) if use_ctx else ConflictSim.civ_at_war(world, civ.id)
+	var over: float = float(fctx["over"]) if use_ctx else PoliticsSim.overstretch(world, civ)
+	var total_pop: float = float(fctx["total_pop"]) if use_ctx else 0.0
+	var education: float = float(fctx["education"]) if use_ctx else 0.0
+	var bias_research: float = float(fctx["bias_research"]) if use_ctx else Effects.ai_bias(civ, "research")
+	if not use_ctx:
+		var education_sum: float = 0.0
+		for sid: int in civ.settlement_ids:
+			var s: SettlementState = world.settlement(sid)
+			if s != null and s.civ_id == civ.id:
+				total_pop += s.population
+				education_sum += float(s.services.get("education", 0.2))
+		education = education_sum / float(maxi(1, civ.settlement_ids.size()))
 	for key: String in mods:
 		var v: float = float(mods[key])
 		var weight: float = 0.8
@@ -807,7 +967,7 @@ static func _government_fit(world: WorldState, civ: CivilizationState, gid: Stri
 			"landowner_satisfaction":
 				weight = 0.8 + float(civ.factions.get("landowners", {}).get("power", 0.0)) * 2.5
 			"research_rate":
-				weight = 0.9 + education * 3.0 + float(civ.personality.get("scholarly", 0.5)) * 2.0 + Effects.ai_bias(civ, "research") * 0.7
+				weight = 0.9 + education * 3.0 + float(civ.personality.get("scholarly", 0.5)) * 2.0 + bias_research * 0.7
 			"commerce":
 				weight = 0.9 + (1.0 if civ.treasury < 140.0 else 0.3) + float(civ.personality.get("industrious", 0.5)) * 1.2
 			"tax_efficiency":
@@ -868,13 +1028,14 @@ static func _consider_government_reform(world: WorldState, civ: CivilizationStat
 		return
 	if rng.randf() > 0.5:
 		return
-	var current_fit: float = _government_fit(world, civ, civ.government)
+	var fctx: Dictionary = _government_fit_context(world, civ)
+	var current_fit: float = _government_fit(world, civ, civ.government, fctx)
 	var best_gid: String = ""
 	var best_fit: float = current_fit + 0.62
 	for gid: String in GameData.governments:
 		if gid == civ.government:
 			continue
-		var f: float = _government_fit(world, civ, gid)
+		var f: float = _government_fit(world, civ, gid, fctx)
 		if f > best_fit:
 			best_fit = f
 			best_gid = gid

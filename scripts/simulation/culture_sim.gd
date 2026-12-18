@@ -208,13 +208,17 @@ static func _route_exists(world: WorldState, a_id: int, b_id: int) -> bool:
 	return false
 
 
-static func contact_strength(world: WorldState, a: CivilizationState, b: CivilizationState) -> float:
+static func contact_strength(world: WorldState, a: CivilizationState, b: CivilizationState, route_pairs: Variant = null, war_pairs: Variant = null) -> float:
 	var ident_a: Dictionary = ensure_identity(a)
 	var ident_b: Dictionary = ensure_identity(b)
 	var strength: float = 0.0
+	var pair_key: int = mini(a.id, b.id) * 1000 + maxi(a.id, b.id)
 	if world.border_contact(a.id, b.id):
 		strength += 0.012
-	if _route_exists(world, a.id, b.id):
+	if route_pairs != null:
+		if (route_pairs as Dictionary).has(pair_key):
+			strength += 0.045
+	elif _route_exists(world, a.id, b.id):
 		strength += 0.045
 	if a.treaty_with(b.id, "alliance"):
 		strength += 0.030
@@ -226,7 +230,8 @@ static func contact_strength(world: WorldState, a: CivilizationState, b: Civiliz
 	if a.language_family != "" and a.language_family == b.language_family:
 		strength += 0.010
 	strength *= 0.55 + float(ident_a.get("openness", 0.5)) * 0.55 + float(ident_b.get("openness", 0.5)) * 0.35
-	if world.at_war(a.id, b.id):
+	var at_war_now: bool = world.at_war(a.id, b.id) if war_pairs == null else (war_pairs as Dictionary).has(pair_key)
+	if at_war_now:
 		strength += 0.018
 	return clampf(strength, 0.0, 0.16)
 
@@ -235,12 +240,20 @@ static func spread_step(world: WorldState) -> void:
 	var alive: Array[CivilizationState] = world.alive_civs()
 	if alive.size() < 2:
 		return
+	var route_pairs: Dictionary = {}
+	for rt: TradeRouteState in world.trade_routes:
+		if rt.active:
+			route_pairs[mini(rt.a_civ, rt.b_civ) * 1000 + maxi(rt.a_civ, rt.b_civ)] = true
+	var war_pairs: Dictionary = {}
+	for w: WarState in world.wars:
+		if w.active:
+			war_pairs[mini(w.attacker, w.defender) * 1000 + maxi(w.attacker, w.defender)] = true
 	var rng: RandomNumberGenerator = world.rng("culture")
 	for i: int in range(alive.size()):
 		for j: int in range(i + 1, alive.size()):
 			var a: CivilizationState = alive[i]
 			var b: CivilizationState = alive[j]
-			var strength: float = contact_strength(world, a, b)
+			var strength: float = contact_strength(world, a, b, route_pairs, war_pairs)
 			if strength <= 0.005:
 				continue
 			_exchange(world, a, b, strength, rng)

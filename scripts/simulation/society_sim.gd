@@ -1,5 +1,6 @@
 class_name SocietySim
 extends RefCounted
+const Prof = preload("res://scripts/simulation/sim_profiler.gd")
 ## Social structure and individual lives. Tracks society types, class wealth and
 ## power, and representative citizens with names, families, occupations,
 ## personalities, fears, loyalties, beliefs and aspirations that shape events.
@@ -416,17 +417,26 @@ static func monthly_step(world: WorldState) -> void:
 
 static func annual_step(world: WorldState) -> void:
 	var rng: RandomNumberGenerator = world.rng("society")
+	var _tciv: int = Time.get_ticks_usec() if Prof.enabled else 0
 	for civ: CivilizationState in world.alive_civs():
 		_update_society_type(world, civ, false, rng)
 		_update_mobility(world, civ)
 		_update_class_wealth(world, civ, rng)
+	if Prof.enabled: Prof.add("society.civ_update", _tciv)
+	var _tlife: int = Time.get_ticks_usec() if Prof.enabled else 0
+	var war_civs: Dictionary = {}
+	for w: WarState in world.wars:
+		if w.active:
+			war_civs[w.attacker] = true
+			war_civs[w.defender] = true
 	for s: SettlementState in world.settlements:
 		if s.population < 1.0:
 			continue
 		var civ2: CivilizationState = world.civ(s.civ_id)
 		if civ2 == null or not civ2.alive:
 			continue
-		_life_step(world, civ2, s, rng)
+		_life_step(world, civ2, s, rng, war_civs.has(civ2.id))
+	if Prof.enabled: Prof.add("society.life", _tlife)
 
 
 static func _update_mobility(world: WorldState, civ: CivilizationState) -> void:
@@ -456,8 +466,9 @@ static func _update_class_wealth(world: WorldState, civ: CivilizationState, rng:
 	# Prosperity lifts all boats, but merchant and landowning fortunes rise faster
 	# in unequal societies; progressive taxation and mobility flatten the curve.
 	var inequality: float = 1.0 - civ.social_mobility
+	var base_wealth: Dictionary = _base_class_wealth()
 	for cid: String in GameData.CLASS_IDS:
-		var base: float = float((_base_class_wealth() as Dictionary).get(cid, 1.0))
+		var base: float = float(base_wealth.get(cid, 1.0))
 		var drift: float = (rng.randf() - 0.5) * 0.03
 		var trend: float = 0.0
 		if cid in ["merchants", "landowners"]:
@@ -479,9 +490,22 @@ static func _update_class_wealth(world: WorldState, civ: CivilizationState, rng:
 				civ.add_history({"year": world.year, "merchant_wealth": float(civ.class_wealth["merchants"])})
 
 
-static func _life_step(world: WorldState, civ: CivilizationState, s: SettlementState, rng: RandomNumberGenerator) -> void:
+static func _life_step(world: WorldState, civ: CivilizationState, s: SettlementState, rng: RandomNumberGenerator, at_war: bool) -> void:
 	if s.citizens.is_empty():
 		_populate_citizens(world, civ, s, rng)
+	var has_school_or_library: bool = s.has_building("school") or s.has_building("library")
+	var has_cropland: bool = s.has_building("cropland")
+	var has_sailing: bool = civ.has_tech("sailing")
+	var education_service: float = float(s.services.get("education", 0.3))
+	var order_service: float = float(s.services.get("order", 0.4))
+	var wealth_ratio_ok: bool = s.production_value / maxf(1.0, s.population) > 0.05
+	var epidemic_active: bool = s.epidemic_months > 0
+	var hardship_food_war: bool = at_war or s.last_food_ratio < 0.6
+	var stability_gt_05: bool = civ.stability > 0.5
+	var stability_gt_045: bool = civ.stability > 0.45
+	var clergy_gt: bool = civ.clergy_power > 0.3
+	var landowners_low: bool = float(civ.classes.get("landowners", 0.0)) < 0.2
+	var unrest_high: bool = civ.unrest > 0.55
 	var keep: Array = []
 	for entry: Variant in s.citizens:
 		if typeof(entry) != TYPE_DICTIONARY:
@@ -495,9 +519,9 @@ static func _life_step(world: WorldState, civ: CivilizationState, s: SettlementS
 		var death_chance: float = 0.0
 		if age >= 55:
 			death_chance = clampf((float(age) - 52.0) * 0.012, 0.0, 0.55)
-		if s.epidemic_months > 0:
+		if epidemic_active:
 			death_chance += 0.05
-		if _in_any_war(world, civ.id) or s.last_food_ratio < 0.6:
+		if hardship_food_war:
 			death_chance += 0.02
 		if rng.randf() < death_chance:
 			c["alive"] = false
@@ -516,38 +540,38 @@ static func _life_step(world: WorldState, civ: CivilizationState, s: SettlementS
 		var gain: float = 0.02 + rng.randf() * 0.04
 		match asp:
 			"wealth":
-				if s.production_value / maxf(1.0, s.population) > 0.05:
+				if wealth_ratio_ok:
 					gain += 0.05
 				c["wealth"] = float(c.get("wealth", 0.0)) + maxf(0.0, float(s.wealth) / maxf(1.0, s.population)) * 0.08
 			"leader":
-				if civ.stability > 0.5 and civ.legitimacy > 0.5:
+				if stability_gt_05 and civ.legitimacy > 0.5:
 					gain += 0.04
 			"family":
 				if s.satisfaction > 0.5 and s.last_food_ratio > 0.85:
 					gain += 0.06
 			"scholar":
-				if float(s.services.get("education", 0.3)) > 0.4 or s.has_building("school") or s.has_building("library"):
+				if education_service > 0.4 or has_school_or_library:
 					gain += 0.06
 			"faith":
-				if civ.clergy_power > 0.3 or civ.religious_tolerance < 0.5:
+				if clergy_gt or civ.religious_tolerance < 0.5:
 					gain += 0.045
 			"explore":
-				if s.trade_volume > 5.0 or civ.has_tech("sailing"):
+				if s.trade_volume > 5.0 or has_sailing:
 					gain += 0.05
 			"land":
-				if float(civ.classes.get("landowners", 0.0)) < 0.2 or s.has_building("cropland"):
+				if landowners_low or has_cropland:
 					gain += 0.035
 			"military":
-				if civ.military > 0.0 and (_in_any_war(world, civ.id) or civ.military > 30.0):
+				if civ.military > 0.0 and (at_war or civ.military > 30.0):
 					gain += 0.05
 			"community":
 				if s.satisfaction > 0.48 or s.infrastructure > 35.0:
 					gain += 0.045
 			"influence":
-				if civ.stability > 0.45 and float(s.services.get("order", 0.4)) > 0.4:
+				if stability_gt_045 and order_service > 0.4:
 					gain += 0.04
 		# Hardship stalls or reverses progress.
-		if s.satisfaction < 0.38 or s.last_food_ratio < 0.7 or civ.unrest > 0.55:
+		if s.satisfaction < 0.38 or s.last_food_ratio < 0.7 or unrest_high:
 			gain -= 0.07
 		prog = clampf(prog + gain, 0.0, 1.0)
 		c["goal_progress"] = prog

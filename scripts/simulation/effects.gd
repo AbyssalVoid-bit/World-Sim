@@ -4,6 +4,8 @@ extends RefCounted
 ## technologies, culture, religion and social structure. Effects are additive
 ## fractions (0.1 = +10%).
 
+static var _refresh_cache: Dictionary = {}
+
 const TRACKED_KEYS: Array[String] = [
 	"farm_output", "orchard_output", "livestock_output", "soil_recovery",
 	"drought_resistance", "mine_output", "tools_output", "smelter_output",
@@ -25,10 +27,102 @@ static func empty_mods() -> Dictionary:
 	return out
 
 
+static func _map_equal(a: Dictionary, b: Variant) -> bool:
+	if typeof(b) != TYPE_DICTIONARY:
+		return false
+	var bd: Dictionary = b
+	if a.size() != bd.size():
+		return false
+	for k: Variant in a:
+		if not bd.has(k) or a[k] != bd[k]:
+			return false
+	return true
+
+
+static func _list_equal(a: Variant, b: Variant) -> bool:
+	if typeof(a) != TYPE_ARRAY or typeof(b) != TYPE_ARRAY:
+		return false
+	var aa: Array = a
+	var bb: Array = b
+	if aa.size() != bb.size():
+		return false
+	for i: int in range(aa.size()):
+		if aa[i] != bb[i]:
+			return false
+	return true
+
+
+static func _effect_cache_hit(civ: CivilizationState, e: Dictionary) -> bool:
+	if civ.government != str(e["gov"]):
+		return false
+	if not _map_equal(civ.techs, e["techs"]):
+		return false
+	if not _map_equal(civ.laws, e["laws"]):
+		return false
+	if not _map_equal(civ.great_works, e["great_works"]):
+		return false
+	var ruler: NotablePerson = civ.ruler
+	var rnull: bool = ruler == null
+	if rnull != bool(e["ruler_null"]):
+		return false
+	if not rnull:
+		if ruler.id != int(e["ruler_id"]) or not _list_equal(ruler.traits, e["ruler_traits"]) or not _map_equal(ruler.skills, e["ruler_skills"]):
+			return false
+	var recs: Array = e["notables"]
+	var idx: int = 0
+	var seen: Dictionary = {}
+	for n: NotablePerson in civ.notables:
+		if not n.alive or seen.has(n.id):
+			continue
+		if idx >= recs.size():
+			return false
+		var rec: Array = recs[idx]
+		if n.id != int(rec[0]) or n.role != str(rec[1]) or not _map_equal(n.skills, rec[2]):
+			return false
+		seen[n.id] = true
+		idx += 1
+	return idx == recs.size()
+
+
+static func _store_effect_snapshot(civ: CivilizationState, e: Dictionary) -> void:
+	e["gov"] = civ.government
+	e["techs"] = civ.techs.duplicate()
+	e["laws"] = civ.laws.duplicate()
+	e["great_works"] = civ.great_works.duplicate()
+	var ruler: NotablePerson = civ.ruler
+	e["ruler_null"] = ruler == null
+	if ruler != null:
+		e["ruler_id"] = ruler.id
+		e["ruler_traits"] = ruler.traits.duplicate()
+		e["ruler_skills"] = ruler.skills.duplicate()
+	var recs: Array = []
+	var seen: Dictionary = {}
+	for n: NotablePerson in civ.notables:
+		if not n.alive or seen.has(n.id):
+			continue
+		seen[n.id] = true
+		recs.append([n.id, n.role, n.skills.duplicate()])
+	e["notables"] = recs
+
+
 static func refresh(civ: CivilizationState) -> Dictionary:
-	var mods: Dictionary = empty_mods()
 	if civ == null:
-		return mods
+		return empty_mods()
+	var inst: int = civ.get_instance_id()
+	var hit: Variant = _refresh_cache.get(inst)
+	if hit != null and _effect_cache_hit(civ, hit as Dictionary):
+		var cached: Dictionary = (hit as Dictionary)["mods"]
+		var copy: Dictionary = cached.duplicate()
+		_apply_culture_mods(copy, civ)
+		_apply_society_mods(copy, civ)
+		_apply_faith_mods(copy, civ)
+		if civ.stability < 0.3:
+			copy["tax_efficiency"] = float(copy["tax_efficiency"]) - (0.3 - civ.stability) * 0.4
+		if civ.war_exhaustion > 0.5:
+			copy["stability"] = float(copy["stability"]) - (civ.war_exhaustion - 0.5) * 0.15
+		civ.modifiers = copy
+		return copy
+	var mods: Dictionary = empty_mods()
 	# Government structure.
 	var gov: Dictionary = civ.government_def()
 	_add_effects(mods, gov.get("modifiers", {}))
@@ -78,6 +172,12 @@ static func refresh(civ: CivilizationState) -> Dictionary:
 		elif n.role == "magistrate":
 			mods["stability"] += (n.skill("statecraft") - 0.4) * 0.03
 	# Living culture: values and openness shape learning, trade and cohesion.
+	if _refresh_cache.size() > 512:
+		_refresh_cache.clear()
+	var entry: Dictionary = _refresh_cache.get(inst, {})
+	_store_effect_snapshot(civ, entry)
+	entry["mods"] = mods.duplicate()
+	_refresh_cache[inst] = entry
 	_apply_culture_mods(mods, civ)
 	_apply_society_mods(mods, civ)
 	_apply_faith_mods(mods, civ)

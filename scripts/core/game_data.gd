@@ -24,6 +24,7 @@ static var _loaded: bool = false
 static var _load_error: String = ""
 static var _food_cache: Array[String] = []
 static var _food_lookup: Dictionary = {}
+static var _food_nutrition_cache: PackedFloat64Array = PackedFloat64Array()
 # Cached read-only views of the data packs for hot simulation loops.
 static var data_version: int = 0
 static var building_meta: Dictionary = {}
@@ -42,6 +43,7 @@ static func load_all(force: bool = false) -> bool:
 	_load_error = ""
 	_food_cache.clear()
 	_food_lookup.clear()
+	_food_nutrition_cache = PackedFloat64Array()
 	var res_doc: Variant = _read_json("res://data/resources/resources.json")
 	if res_doc == null:
 		return false
@@ -95,6 +97,7 @@ static func load_all(force: bool = false) -> bool:
 	data_version += 1
 	_food_cache.clear()
 	_food_lookup.clear()
+	_food_nutrition_cache = PackedFloat64Array()
 	food_ids()
 	_build_meta_cache()
 	return true
@@ -261,6 +264,17 @@ static func culture_name(cid: String) -> String:
 
 static func trait_name(tid: String) -> String:
 	return str(leader_traits.get(tid, {}).get("name", tid.capitalize()))
+
+
+static func food_nutrition() -> PackedFloat64Array:
+	var ids: Array[String] = food_ids()
+	if _food_nutrition_cache.size() != ids.size():
+		if resource_meta.size() != resources.size():
+			ensure_meta()
+		_food_nutrition_cache.resize(ids.size())
+		for i: int in range(ids.size()):
+			_food_nutrition_cache[i] = float((resource_meta.get(ids[i], {}) as Dictionary).get("nutrition", 1.0))
+	return _food_nutrition_cache
 
 
 static func food_ids() -> Array[String]:

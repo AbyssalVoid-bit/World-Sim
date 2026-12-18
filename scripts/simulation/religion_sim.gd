@@ -363,19 +363,25 @@ static func _civil_majority(world: WorldState, civ: CivilizationState) -> int:
 	return majority_id(civ)
 
 
-static func contact_factor(world: WorldState, a: CivilizationState, b: CivilizationState) -> float:
+static func contact_factor(world: WorldState, a: CivilizationState, b: CivilizationState, route_pairs: Variant = null, war_pairs: Variant = null) -> float:
 	var f: float = 0.0
+	var pair_key: int = mini(a.id, b.id) * 1000 + maxi(a.id, b.id)
 	if world.border_contact(a.id, b.id):
 		f += 0.015
-	for rt: TradeRouteState in world.trade_routes:
-		if rt.active and ((rt.a_civ == a.id and rt.b_civ == b.id) or (rt.a_civ == b.id and rt.b_civ == a.id)):
+	if route_pairs != null:
+		if (route_pairs as Dictionary).has(pair_key):
 			f += 0.055
-			break
+	else:
+		for rt: TradeRouteState in world.trade_routes:
+			if rt.active and ((rt.a_civ == a.id and rt.b_civ == b.id) or (rt.a_civ == b.id and rt.b_civ == a.id)):
+				f += 0.055
+				break
 	if a.treaty_with(b.id, "alliance"):
 		f += 0.040
 	if a.treaty_with(b.id, "non_aggression"):
 		f += 0.010
-	if world.at_war(a.id, b.id):
+	var at_war_now: bool = world.at_war(a.id, b.id) if war_pairs == null else (war_pairs as Dictionary).has(pair_key)
+	if at_war_now:
 		f += 0.030
 	if a.culture_id == b.culture_id:
 		f += 0.025
@@ -386,11 +392,19 @@ static func spread_step(world: WorldState) -> void:
 	var alive: Array[CivilizationState] = world.alive_civs()
 	if alive.size() < 2:
 		return
+	var route_pairs: Dictionary = {}
+	for rt: TradeRouteState in world.trade_routes:
+		if rt.active:
+			route_pairs[mini(rt.a_civ, rt.b_civ) * 1000 + maxi(rt.a_civ, rt.b_civ)] = true
+	var war_pairs: Dictionary = {}
+	for w: WarState in world.wars:
+		if w.active:
+			war_pairs[mini(w.attacker, w.defender) * 1000 + maxi(w.attacker, w.defender)] = true
 	for i: int in range(alive.size()):
 		for j: int in range(i + 1, alive.size()):
 			var a: CivilizationState = alive[i]
 			var b: CivilizationState = alive[j]
-			var cf: float = contact_factor(world, a, b)
+			var cf: float = contact_factor(world, a, b, route_pairs, war_pairs)
 			if cf <= 0.004:
 				continue
 			_convert_from_to(world, b, a, cf * 0.10)
@@ -492,8 +506,9 @@ static func summary(world: WorldState, civ: CivilizationState) -> String:
 
 static func annual_step(world: WorldState) -> void:
 	var rng: RandomNumberGenerator = world.rng("religion")
+	var alive_civs: Array[CivilizationState] = world.alive_civs()
 	# 1. Local faith drifts toward the realm's mix, and realm majorities update.
-	for civ: CivilizationState in world.alive_civs():
+	for civ: CivilizationState in alive_civs:
 		_ensure_civ_faith_fields(civ)
 		_sync_civ_majority(world, civ, true)
 		_update_civ_religiosity(world, civ, rng)
@@ -506,18 +521,23 @@ static func annual_step(world: WorldState) -> void:
 				s.faith_mix[str(k)] = float(s.faith_mix.get(str(k), 0.0)) * 0.7 + float(sc.religion_mix[k]) * 0.3
 			s.faith_mix = normalize_mix(s.faith_mix)
 	# 2. Adherent counts and influence for each religion.
+	# Settlement populations do not change here, so sum them once per realm.
+	var civ_pop: Dictionary = {}
+	for civ2: CivilizationState in alive_civs:
+		var cp_total: float = 0.0
+		for sid: int in civ2.settlement_ids:
+			var cs: SettlementState = world.settlement(sid)
+			if cs != null and cs.civ_id == civ2.id:
+				cp_total += cs.population
+		civ_pop[civ2.id] = cp_total
 	for rel: Dictionary in world.religions:
 		var rid: int = int(rel.get("id", -1))
 		var adherents: float = 0.0
 		var followers: Array[CivilizationState] = []
-		for civ2: CivilizationState in world.alive_civs():
+		for civ2: CivilizationState in alive_civs:
 			var share: float = float(civ2.religion_mix.get(str(rid), 0.0))
 			if share > 0.01:
-				var cp: float = 0.0
-				for sid: int in civ2.settlement_ids:
-					var cs: SettlementState = world.settlement(sid)
-					if cs != null and cs.civ_id == civ2.id:
-						cp += cs.population
+				var cp: float = float(civ_pop.get(civ2.id, 0.0))
 				adherents += cp * share
 				if share >= 0.2:
 					followers.append(civ2)

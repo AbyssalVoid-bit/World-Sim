@@ -32,6 +32,12 @@ static func _at_war(world: WorldState, a: int, b: int) -> bool:
 	return _war_between(world, a, b) != null
 
 
+static func _at_war_cached(a: int, b: int, war_pairs: Dictionary) -> bool:
+	if a < 0 or b < 0 or a == b:
+		return false
+	return war_pairs.has(mini(a, b) * 1000 + maxi(a, b))
+
+
 static func war_for_civ(world: WorldState, cid: int) -> WarState:
 	for w: WarState in world.wars:
 		if w.active and (w.attacker == cid or w.defender == cid):
@@ -83,16 +89,16 @@ static func _terrain_defense(r: RegionState) -> float:
 # ----------------------------- CREATION / COMMANDERS -----------------------
 
 static func _ensure_world(world: WorldState) -> void:
+	var has_army: Dictionary = {}
+	for a: ArmyState in world.armies:
+		if a.active:
+			has_army[a.civ_id] = true
 	for civ: CivilizationState in world.civs:
 		if not civ.alive:
 			continue
-		var has: bool = false
-		for a: ArmyState in world.armies:
-			if a.active and a.civ_id == civ.id:
-				has = true
-				break
-		if not has:
+		if not has_army.has(civ.id):
 			_raise_empty_army(world, civ, null)
+			has_army[civ.id] = true
 
 
 static func _army_name(world: WorldState, civ: CivilizationState, seed_idx: int) -> String:
@@ -197,7 +203,7 @@ static func materialize_world(world: WorldState) -> void:
 		_fill_civ_armies(world, civ, 1.0)
 
 
-static func _army_count_target(world: WorldState, civ: CivilizationState) -> int:
+static func _army_count_target(world: WorldState, civ: CivilizationState, at_war_hint: int = -1) -> int:
 	var settlements: int = 0
 	for s: SettlementState in world.settlements:
 		if s.civ_id == civ.id and s.population > 0.0:
@@ -217,7 +223,7 @@ static func _army_count_target(world: WorldState, civ: CivilizationState) -> int
 	martial = maxf(martial, float(civ.personality.get("martial", 0.5)))
 	if martial >= 0.68:
 		n += 1
-	if ConflictSim.civ_at_war(world, civ.id):
+	if at_war_hint == 1 or (at_war_hint < 0 and ConflictSim.civ_at_war(world, civ.id)):
 		n += 1
 	if civ.is_rebel:
 		n = 1 if settlements < 4 else 2
@@ -327,25 +333,22 @@ static func total_pop_cap(world: WorldState, civ: CivilizationState) -> float:
 	return total
 
 
-static func _fill_civ_armies(world: WorldState, civ: CivilizationState, fraction: float) -> void:
+static func _fill_civ_armies(world: WorldState, civ: CivilizationState, fraction: float, at_war_hint: int = -1) -> void:
+	var at_war_now: bool = (at_war_hint == 1) if at_war_hint >= 0 else ConflictSim.civ_at_war(world, civ.id)
 	var armies: Array[ArmyState] = _civ_armies(world, civ.id)
-	var count_target: int = _army_count_target(world, civ)
+	var count_target: int = _army_count_target(world, civ, 1 if at_war_now else 0)
 	# Keep enough active armies even if their strength is zero.
-	var active_count: int = 0
-	for a: ArmyState in world.armies:
-		if a.active and a.civ_id == civ.id:
-			active_count += 1
+	var active_count: int = armies.size()
 	while active_count < count_target:
 		var extra: ArmyState = _raise_empty_army(world, civ, null)
 		if extra == null:
 			break
 		active_count += 1
-		if fraction >= 1.0:
-			armies.append(extra)
+		armies.append(extra)
 	# Never keep too many idle field armies.
 	if active_count > count_target:
 		var by_strength: Array[ArmyState] = []
-		for a: ArmyState in world.armies:
+		for a: ArmyState in armies:
 			# Armies under a standing manual order (a God Mode spawn, a hold or a
 			# march) are not surplus to be disbanded by the automatic garrison
 			# housekeeping. Otherwise a spawned reinforcement would vanish on the
@@ -357,14 +360,17 @@ static func _fill_civ_armies(world: WorldState, civ: CivilizationState, fraction
 			var small: ArmyState = by_strength.pop_back()
 			disband_army_internal(world, small, true)
 			active_count -= 1
-	armies = _civ_armies(world, civ.id)
+	var current_armies: Array[ArmyState] = []
+	for a: ArmyState in armies:
+		if a.active:
+			current_armies.append(a)
+	armies = current_armies
 	if armies.is_empty():
 		return
 	# Peacetime standing armies are small cadres; war mobilises a much larger
 	# share of the realm's military potential. The rest stays with the militia,
 	# garrisons and reserve, so the economy and demography are not drained by a
 	# permanent mass army.
-	var at_war_now: bool = ConflictSim.civ_at_war(world, civ.id)
 	var target: float = maxf(0.0, civ.military * (0.45 if at_war_now else 0.18))
 	var current: float = 0.0
 	for a: ArmyState in armies:
@@ -384,7 +390,7 @@ static func _fill_civ_armies(world: WorldState, civ: CivilizationState, fraction
 			if got <= 0 and fraction >= 1.0:
 				break
 	# Demobilise surplus slowly when not fighting, returning soldiers home.
-	if current > target * 1.24 and not ConflictSim.civ_at_war(world, civ.id):
+	if current > target * 1.24 and not at_war_now:
 		var excess: float = (current - target) * 0.25 * fraction
 		for a3: ArmyState in armies:
 			if excess <= 0.5:
@@ -399,12 +405,30 @@ static func _fill_civ_armies(world: WorldState, civ: CivilizationState, fraction
 
 
 static func _sync_armies(world: WorldState) -> void:
+	var n_civs: int = world.civs.size()
+	var pop_by_civ: PackedFloat64Array = PackedFloat64Array()
+	pop_by_civ.resize(n_civs)
+	pop_by_civ.fill(0.0)
+	for s: SettlementState in world.settlements:
+		if s.civ_id >= 0 and s.civ_id < n_civs:
+			pop_by_civ[s.civ_id] = pop_by_civ[s.civ_id] + s.population
+	var war_by_civ: PackedByteArray = PackedByteArray()
+	war_by_civ.resize(n_civs)
+	war_by_civ.fill(0)
+	for w: WarState in world.wars:
+		if w.active:
+			if w.attacker >= 0 and w.attacker < n_civs:
+				war_by_civ[w.attacker] = 1
+			if w.defender >= 0 and w.defender < n_civs:
+				war_by_civ[w.defender] = 1
 	for civ: CivilizationState in world.civs:
 		if not civ.alive:
 			continue
-		if total_pop_cap(world, civ) <= 0.0:
+		var civ_pop: float = pop_by_civ[civ.id] if civ.id >= 0 and civ.id < n_civs else total_pop_cap(world, civ)
+		if civ_pop <= 0.0:
 			continue
-		_fill_civ_armies(world, civ, 0.10)
+		var at_war_hint: int = (1 if war_by_civ[civ.id] == 1 else 0) if civ.id >= 0 and civ.id < n_civs else -1
+		_fill_civ_armies(world, civ, 0.10, at_war_hint)
 		var armies: Array[ArmyState] = _civ_armies(world, civ.id)
 		for army: ArmyState in armies:
 			_ensure_commander(world, civ, army)
@@ -435,63 +459,180 @@ static func move_cost(r: RegionState) -> float:
 	return float(BIOME_MOVE.get(r.biome, 1.15))
 
 
+static var _ast_size: int = -1
+static var _ast_g: PackedFloat64Array = PackedFloat64Array()
+static var _ast_f: PackedFloat64Array = PackedFloat64Array()
+static var _ast_came: PackedInt32Array = PackedInt32Array()
+static var _ast_state: PackedByteArray = PackedByteArray()
+static var _ast_seq: PackedInt32Array = PackedInt32Array()
+static var _h_f: Array[float] = []
+static var _h_s: Array[int] = []
+static var _h_n: Array[int] = []
+static var _path_touched: Array[int] = []
+
+
 static func find_path(world: WorldState, from_rid: int, to_rid: int) -> Array[int]:
 	var out: Array[int] = []
 	if from_rid < 0 or to_rid < 0:
 		return out
-	var a: RegionState = world.region(from_rid)
-	var b: RegionState = world.region(to_rid)
+	var regions: Array[RegionState] = world.regions
+	var n: int = regions.size()
+	if from_rid >= n or to_rid >= n:
+		return out
+	var a: RegionState = regions[from_rid]
+	var b: RegionState = regions[to_rid]
 	if a == null or b == null or not a.land or not b.land:
 		return out
 	if from_rid == to_rid:
 		out.append(from_rid)
 		return out
-	var cache_key: String = "%d:%d" % [from_rid, to_rid]
+	var cache_key: int = from_rid * 100000 + to_rid
 	if world._army_path_cache.has(cache_key):
 		var cached: Array = world._army_path_cache[cache_key]
 		for v: Variant in cached:
 			out.append(int(v))
 		return out
-	var open: Array[int] = [from_rid]
-	var came: Dictionary = {from_rid: -1}
-	var g: Dictionary = {from_rid: 0.0}
-	var f: Dictionary = {from_rid: world.hex_distance(from_rid, to_rid)}
-	var closed: Dictionary = {}
-	while not open.is_empty():
-		var best_idx: int = 0
-		var best_f: float = float(f.get(open[0], 99999.0))
-		for i: int in range(1, open.size()):
-			var fi: float = float(f.get(open[i], 99999.0))
-			if fi < best_f:
-				best_f = fi
-				best_idx = i
-		var cur: int = open[best_idx]
-		open.remove_at(best_idx)
+	# Array-backed A* with a binary heap ordered by (f, open insertion order).
+	# The tie-break matches the old linear open-list scan exactly so every path,
+	# and therefore every order and RNG draw, stays identical. Workspace arrays
+	# are reused across searches and reset only for the nodes each search touched.
+	if _ast_size != n:
+		_ast_size = n
+		_ast_g.resize(n)
+		_ast_g.fill(99999.0)
+		_ast_f.resize(n)
+		_ast_f.fill(99999.0)
+		_ast_came.resize(n)
+		_ast_came.fill(-1)
+		_ast_state.resize(n)
+		_ast_state.fill(0)
+		_ast_seq.resize(n)
+		_ast_seq.fill(0)
+	var g: PackedFloat64Array = _ast_g
+	var f_arr: PackedFloat64Array = _ast_f
+	var came: PackedInt32Array = _ast_came
+	var state: PackedByteArray = _ast_state
+	var seq_arr: PackedInt32Array = _ast_seq
+	var touched: Array[int] = _path_touched
+	touched.clear()
+	var hf: Array[float] = _h_f
+	var hs: Array[int] = _h_s
+	var hn: Array[int] = _h_n
+	hf.clear()
+	hs.clear()
+	hn.clear()
+	var tx: float = float(b.x) + 0.5 * float(b.y & 1)
+	var ty: float = float(b.y)
+	var dx0: float = (float(a.x) + 0.5 * float(a.y & 1)) - tx
+	var dy0: float = (float(a.y) - ty) * 0.8660254
+	var h0: float = sqrt(dx0 * dx0 + dy0 * dy0)
+	g[from_rid] = 0.0
+	f_arr[from_rid] = h0
+	came[from_rid] = -1
+	state[from_rid] = 1
+	seq_arr[from_rid] = 0
+	touched.append(from_rid)
+	var next_seq: int = 1
+	hf.append(h0)
+	hs.append(0)
+	hn.append(from_rid)
+	var result: Array[int] = []
+	while not hn.is_empty():
+		var cur: int = hn[0]
+		var cur_f: float = hf[0]
+		var cur_seq: int = hs[0]
+		var last: int = hn.size() - 1
+		if last > 0:
+			var mf: float = hf[last]
+			var ms: int = hs[last]
+			var mn: int = hn[last]
+			hf.pop_back()
+			hs.pop_back()
+			hn.pop_back()
+			var i: int = 0
+			var size: int = hn.size()
+			while true:
+				var left: int = i * 2 + 1
+				if left >= size:
+					break
+				var right: int = left + 1
+				var pick: int = left
+				if right < size and (hf[right] < hf[left] or (hf[right] == hf[left] and hs[right] < hs[left])):
+					pick = right
+				if mf < hf[pick] or (mf == hf[pick] and ms <= hs[pick]):
+					break
+				hf[i] = hf[pick]
+				hs[i] = hs[pick]
+				hn[i] = hn[pick]
+				i = pick
+			hf[i] = mf
+			hs[i] = ms
+			hn[i] = mn
+		else:
+			hf.pop_back()
+			hs.pop_back()
+			hn.pop_back()
+		if state[cur] != 1 or f_arr[cur] != cur_f or seq_arr[cur] != cur_seq:
+			continue
 		if cur == to_rid:
 			var rev: Array[int] = []
 			var node: int = cur
 			while node != -1:
 				rev.append(node)
-				node = int(came.get(node, -1))
+				node = came[node]
 			rev.reverse()
 			world._army_path_cache[cache_key] = rev.duplicate()
-			return rev
-		closed[cur] = true
+			result = rev
+			break
+		state[cur] = 2
+		var cur_cost: float = float(BIOME_MOVE.get(regions[cur].biome, 1.15))
 		for nb: int in world.land_neighbors(cur):
-			if closed.has(nb):
+			if state[nb] == 2:
 				continue
-			var nr: RegionState = world.region(nb)
+			var nr: RegionState = regions[nb] if nb >= 0 and nb < n else null
 			if nr == null:
 				continue
-			var step: float = (move_cost(nr) + move_cost(world.region(cur))) * 0.5
-			var tentative: float = float(g.get(cur, 0.0)) + step
-			if tentative < float(g.get(nb, 99999.0)):
+			var step: float = (float(BIOME_MOVE.get(nr.biome, 1.15)) + cur_cost) * 0.5
+			var tentative: float = g[cur] + step
+			if tentative < g[nb]:
+				if state[nb] == 0:
+					touched.append(nb)
+					state[nb] = 1
+					seq_arr[nb] = next_seq
+					next_seq += 1
 				came[nb] = cur
 				g[nb] = tentative
-				f[nb] = tentative + world.hex_distance(nb, to_rid)
-				if not open.has(nb):
-					open.append(nb)
-	return out
+				var hdx: float = (float(nr.x) + 0.5 * float(nr.y & 1)) - tx
+				var hdy: float = (float(nr.y) - ty) * 0.8660254
+				var fn: float = tentative + sqrt(hdx * hdx + hdy * hdy)
+				f_arr[nb] = fn
+				var push_seq: int = seq_arr[nb]
+				hf.append(fn)
+				hs.append(push_seq)
+				hn.append(nb)
+				var pi: int = hf.size() - 1
+				while pi > 0:
+					var parent: int = (pi - 1) >> 1
+					if hf[parent] < fn or (hf[parent] == fn and hs[parent] <= push_seq):
+						break
+					hf[pi] = hf[parent]
+					hs[pi] = hs[parent]
+					hn[pi] = hn[parent]
+					pi = parent
+				hf[pi] = fn
+				hs[pi] = push_seq
+				hn[pi] = nb
+	for id: int in touched:
+		g[id] = 99999.0
+		f_arr[id] = 99999.0
+		came[id] = -1
+		state[id] = 0
+		seq_arr[id] = 0
+	touched.clear()
+	hf.clear()
+	hs.clear()
+	hn.clear()
+	return result
 
 
 static func _set_path(world: WorldState, army: ArmyState, target_region: int) -> bool:
@@ -554,6 +695,18 @@ static func monthly_step(world: WorldState) -> void:
 
 
 static func _update_orders(world: WorldState) -> void:
+	var war_by_civ: Dictionary = {}
+	var war_pairs: Dictionary = {}
+	for w: WarState in world.wars:
+		if w.active:
+			if not war_by_civ.has(w.attacker):
+				war_by_civ[w.attacker] = w
+			if not war_by_civ.has(w.defender):
+				war_by_civ[w.defender] = w
+			war_pairs[mini(w.attacker, w.defender) * 1000 + maxi(w.attacker, w.defender)] = true
+	var order_ctx: Dictionary = {
+		"enemy_targets": {}, "own_armies": {}, "nearest_enemy": {}
+	}
 	for army: ArmyState in world.armies:
 		if not army.active:
 			continue
@@ -585,7 +738,7 @@ static func _update_orders(world: WorldState) -> void:
 				army.path.clear()
 				army.path_index = 0
 			continue
-		var war: WarState = war_for_civ(world, civ.id)
+		var war: WarState = war_by_civ.get(civ.id)
 		if war == null:
 			if army.besieging_settlement_id >= 0:
 				_lift_siege(world, army, true)
@@ -600,47 +753,108 @@ static func _update_orders(world: WorldState) -> void:
 		# Keep an existing useful order if its target is still enemy-held.
 		if army.target_region_id >= 0:
 			var tr2: RegionState = world.region(army.target_region_id)
-			if tr2 != null and tr2.owner >= 0 and _at_war(world, civ.id, tr2.owner):
+			if tr2 != null and tr2.owner >= 0 and _at_war_cached(civ.id, tr2.owner, war_pairs):
 				if army.region_id == army.target_region_id:
 					continue
 				if army.path_index + 1 < army.path.size():
 					continue
-		_assign_war_orders(world, army, civ, war)
+		_assign_war_orders(world, army, civ, war, order_ctx)
 
 
-static func _assign_war_orders(world: WorldState, army: ArmyState, civ: CivilizationState, war: WarState) -> void:
+static func _nearest_enemy_for(world: WorldState, civ: CivilizationState, enemy_id: int) -> ArmyState:
+	var nearest_enemy: ArmyState = null
+	var nearest_d: int = 4
+	var rr_cap: SettlementState = world.settlement(civ.capital_id)
+	var cap_rid: int = rr_cap.region_id if rr_cap != null else -1
+	for ea: ArmyState in world.armies:
+		if not ea.active or ea.civ_id != enemy_id or ea.strength < 3.0:
+			continue
+		var rr: RegionState = world.region(ea.region_id)
+		if rr == null or rr.owner != civ.id:
+			continue
+		var d: int = world.land_distance(ea.region_id, cap_rid, 8) if cap_rid >= 0 else -1
+		if d >= 0 and d < nearest_d:
+			nearest_d = d
+			nearest_enemy = ea
+	return nearest_enemy
+
+
+static func _assign_war_orders(world: WorldState, army: ArmyState, civ: CivilizationState, war: WarState, order_ctx: Dictionary = {}) -> void:
 	var enemy_id: int = war.defender if war.attacker == civ.id else war.attacker
 	var enemy: CivilizationState = world.civ(enemy_id)
 	if enemy == null or not enemy.alive:
 		return
 	var targets: Array[SettlementState] = []
-	for s: SettlementState in world.settlements:
-		if s.civ_id == enemy_id and s.population > 0.0:
-			targets.append(s)
-	if targets.is_empty():
-		# No settlement left: march on enemy armies or their old capital.
-		var cap: SettlementState = world.settlement(enemy.capital_id)
-		if cap != null:
-			targets.append(cap)
+	var use_cache: bool = not order_ctx.is_empty()
+	if use_cache:
+		var et: Dictionary = order_ctx["enemy_targets"]
+		if et.has(enemy_id):
+			targets = et[enemy_id]
+		else:
+			for s: SettlementState in world.settlements:
+				if s.civ_id == enemy_id and s.population > 0.0:
+					targets.append(s)
+			if targets.is_empty():
+				# No settlement left: march on enemy armies or their old capital.
+				var cap0: SettlementState = world.settlement(enemy.capital_id)
+				if cap0 != null:
+					targets.append(cap0)
+			et[enemy_id] = targets
+	else:
+		for s: SettlementState in world.settlements:
+			if s.civ_id == enemy_id and s.population > 0.0:
+				targets.append(s)
+		if targets.is_empty():
+			# No settlement left: march on enemy armies or their old capital.
+			var cap: SettlementState = world.settlement(enemy.capital_id)
+			if cap != null:
+				targets.append(cap)
 	if targets.is_empty():
 		return
 	# Pick the nearest enemy settlement, with a small garrison preference and
 	# army rotation so several armies do not all sit on one road.
-	var own_armies: Array[ArmyState] = _civ_armies(world, civ.id)
-	own_armies.sort_custom(func(a: ArmyState, b: ArmyState) -> bool: return a.id < b.id)
+	var own_armies: Array[ArmyState] = []
+	if use_cache:
+		var oa_cache: Dictionary = order_ctx["own_armies"]
+		if oa_cache.has(civ.id):
+			own_armies = oa_cache[civ.id]
+		else:
+			own_armies = _civ_armies(world, civ.id)
+			own_armies.sort_custom(func(a: ArmyState, b: ArmyState) -> bool: return a.id < b.id)
+			oa_cache[civ.id] = own_armies
+	else:
+		own_armies = _civ_armies(world, civ.id)
+		own_armies.sort_custom(func(a: ArmyState, b: ArmyState) -> bool: return a.id < b.id)
 	var slot: int = 0
 	for i: int in range(own_armies.size()):
 		if own_armies[i].id == army.id:
 			slot = i
 			break
 	var scored: Array = []
+	var from_rid: int = army.region_id
 	for s2: SettlementState in targets:
-		var p: Array[int] = find_path(world, army.region_id, s2.region_id)
-		if p.is_empty():
-			continue
-		var cost: float = 0.0
-		for rid: int in p:
-			cost += move_cost(world.region(rid))
+		var pkey: int = from_rid * 1000000 + s2.region_id
+		var cached_cost: float = float(world._army_order_cost_cache.get(pkey, -2.0))
+		var path_cost: float = 0.0
+		if cached_cost != -2.0:
+			if cached_cost < 0.0:
+				continue
+			path_cost = cached_cost
+		else:
+			var p: Array[int] = find_path(world, from_rid, s2.region_id)
+			if p.is_empty():
+				world._army_order_cost_cache[pkey] = -1.0
+				continue
+			var sum_cost: float = 0.0
+			for rid: int in p:
+				var pr: RegionState = world.region(rid)
+				if pr != null:
+					sum_cost += float(BIOME_MOVE.get(pr.biome, 1.15))
+				else:
+					sum_cost += 1.0
+			path_cost = sum_cost
+			world._army_order_cost_cache[pkey] = path_cost
+		var cost: float = path_cost
 		cost += clampf(s2.population / 400.0, 0.0, 4.0)
 		if s2.id == enemy.capital_id:
 			cost -= 0.8
@@ -652,19 +866,16 @@ static func _assign_war_orders(world: WorldState, army: ArmyState, civ: Civiliza
 	# If an enemy army is camped in our own land nearby, intercept it.
 	if war.warscore < 15.0 or (war.attacker == civ.id and war.warscore < 0.0) or (war.defender == civ.id and war.warscore > 0.0):
 		var nearest_enemy: ArmyState = null
-		var nearest_d: int = 4
-		for ea: ArmyState in world.armies:
-			if not ea.active or ea.civ_id != enemy_id or ea.strength < 3.0:
-				continue
-			var rr: RegionState = world.region(ea.region_id)
-			if rr == null or rr.owner != civ.id:
-				continue
-			var rr_cap: SettlementState = world.settlement(civ.capital_id)
-			var cap_rid: int = rr_cap.region_id if rr_cap != null else -1
-			var d: int = world.land_distance(ea.region_id, cap_rid, 8) if cap_rid >= 0 else -1
-			if d >= 0 and d < nearest_d:
-				nearest_d = d
-				nearest_enemy = ea
+		if use_cache:
+			var ne_cache: Dictionary = order_ctx["nearest_enemy"]
+			var nkey: int = civ.id * 1000000 + enemy_id
+			if ne_cache.has(nkey):
+				nearest_enemy = ne_cache[nkey]
+			else:
+				nearest_enemy = _nearest_enemy_for(world, civ, enemy_id)
+				ne_cache[nkey] = nearest_enemy
+		else:
+			nearest_enemy = _nearest_enemy_for(world, civ, enemy_id)
 		if nearest_enemy != null:
 			army.target_settlement_id = -1
 			army.target_region_id = nearest_enemy.region_id
@@ -687,6 +898,18 @@ static func _assign_war_orders(world: WorldState, army: ArmyState, civ: Civiliza
 
 
 static func _move_armies(world: WorldState) -> void:
+	var war_pairs: Dictionary = {}
+	var war_civs: PackedByteArray = PackedByteArray()
+	var n_civs: int = world.civs.size()
+	war_civs.resize(n_civs)
+	war_civs.fill(0)
+	for w: WarState in world.wars:
+		if w.active:
+			war_pairs[mini(w.attacker, w.defender) * 1000 + maxi(w.attacker, w.defender)] = true
+			if w.attacker >= 0 and w.attacker < n_civs:
+				war_civs[w.attacker] = 1
+			if w.defender >= 0 and w.defender < n_civs:
+				war_civs[w.defender] = 1
 	for army: ArmyState in world.armies:
 		if not army.active or army.battle_id >= 0 or army.status == "siege" or army.status == "idle":
 			if not army.active:
@@ -732,7 +955,8 @@ static func _move_armies(world: WorldState) -> void:
 				army.path.clear()
 				army.path_index = 0
 				army.move_progress = 0.0
-		_march_attrition(world, army, civ)
+		var march_hint: int = 1 if civ.id >= 0 and civ.id < n_civs and war_civs[civ.id] != 0 else 0
+		_march_attrition(world, army, civ, march_hint)
 		if not army.active:
 			continue
 		# Besieging armies pause on an enemy settlement instead of walking past.
@@ -740,7 +964,7 @@ static func _move_armies(world: WorldState) -> void:
 			var rr: RegionState = world.region(army.region_id)
 			if rr != null and rr.settlement_id >= 0:
 				var es: SettlementState = world.settlement(rr.settlement_id)
-				if es != null and es.civ_id != civ.id and _at_war(world, civ.id, es.civ_id):
+				if es != null and es.civ_id != civ.id and _at_war_cached(civ.id, es.civ_id, war_pairs):
 					if army.target_settlement_id == es.id or army.target_region_id == army.region_id:
 						army.status = "idle"
 						army.path.clear()
@@ -758,7 +982,7 @@ static func _recover_idle(world: WorldState, army: ArmyState) -> void:
 		army.morale = clampf(army.morale + 0.006, 0.08, 0.95)
 
 
-static func _march_attrition(world: WorldState, army: ArmyState, civ: CivilizationState) -> void:
+static func _march_attrition(world: WorldState, army: ArmyState, civ: CivilizationState, at_war_hint: int = -1) -> void:
 	var rr: RegionState = world.region(army.region_id)
 	if rr == null:
 		return
@@ -771,7 +995,7 @@ static func _march_attrition(world: WorldState, army: ArmyState, civ: Civilizati
 		army.supply = clampf(army.supply + 0.1, 0.0, 1.0)
 	else:
 		army.supply = clampf(army.supply - 0.055, 0.0, 1.0)
-	var at_war: bool = ConflictSim.civ_at_war(world, civ.id)
+	var at_war: bool = (at_war_hint == 1) if at_war_hint >= 0 else ConflictSim.civ_at_war(world, civ.id)
 	var base: float = 0.009 if at_war or army.status == "retreating" else 0.0035
 	var rate: float = base * terrain_mul
 	if dist > 7:
@@ -1033,7 +1257,7 @@ static func _finish_battle(world: WorldState, b: BattleState, war: WarState, win
 			lose_army.no_fight_until = world.tick_count + 2
 			var dest: int = -1
 			if lose_army.home_region_id >= 0:
-				var cached: Array = world._army_path_cache.get("%d:%d" % [lose_army.region_id, lose_army.home_region_id], [])
+				var cached: Array = world._army_path_cache.get(lose_army.region_id * 100000 + lose_army.home_region_id, [])
 				if not cached.is_empty() or world.region(lose_army.home_region_id) != null:
 					var test_path: Array[int] = find_path(world, lose_army.region_id, lose_army.home_region_id)
 					if not test_path.is_empty():

@@ -204,14 +204,12 @@ static func _check_abandoned(world: WorldState) -> void:
 
 static func _trim_history(arr: Array[Dictionary], limit: int) -> void:
 	if arr.size() > limit:
-		var kept: Array[Dictionary] = []
-		for i: int in range(0, arr.size(), 2):
-			kept.append(arr[i])
-		if (arr.size() - 1) % 2 != 0:
-			kept.append(arr[arr.size() - 1])
+		var n: int = arr.size()
+		var kept: Array = arr.slice(0, n, 2)
+		if (n - 1) % 2 != 0:
+			kept.append(arr[n - 1])
 		arr.clear()
-		for e: Dictionary in kept:
-			arr.append(e)
+		arr.append_array(kept)
 
 
 static func capture_yearly_snapshot(world: WorldState) -> void:

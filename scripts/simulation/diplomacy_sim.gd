@@ -135,11 +135,33 @@ static func _monthly_context(world: WorldState) -> Dictionary:
 			continue
 		var tk: int = mini(rt.a_civ, rt.b_civ) * 1000 + maxi(rt.a_civ, rt.b_civ)
 		trade_by_pair[tk] = float(trade_by_pair.get(tk, 0.0)) + rt.value
+	var trade_bonus: Dictionary = {}
+	var trade_reason: Dictionary = {}
+	for tk: int in trade_by_pair:
+		var tv: float = float(trade_by_pair[tk])
+		if tv > 0.5:
+			var bonus: float = clampf(sqrt(tv) * 1.4, 1.0, 18.0)
+			trade_bonus[tk] = bonus
+			trade_reason[tk] = "Mutual trade (+%d)" % int(round(bonus))
 	var wars: Dictionary = {}
 	for w: WarState in world.wars:
 		if w.active:
 			wars[mini(w.attacker, w.defender) * 1000 + maxi(w.attacker, w.defender)] = true
-	return {"trade": trade_by_pair, "wars": wars, "borders": world.border_count_table(true)}
+	var shared_reason: Dictionary = {}
+	var alive: Array[CivilizationState] = world.alive_civs()
+	for ai: int in range(alive.size()):
+		var a: CivilizationState = alive[ai]
+		for bi: int in range(ai + 1, alive.size()):
+			var b: CivilizationState = alive[bi]
+			var pk: int = mini(a.id, b.id) * 1000 + maxi(a.id, b.id)
+			for c: CivilizationState in world.civs:
+				if not c.alive or c.id == a.id or c.id == b.id:
+					continue
+				if wars.has(mini(c.id, a.id) * 1000 + maxi(c.id, a.id)) and wars.has(mini(c.id, b.id) * 1000 + maxi(c.id, b.id)):
+					shared_reason[pk] = "Shared enemy: %s (+6)" % c.name
+					break
+	return {"trade": trade_by_pair, "trade_bonus": trade_bonus, "trade_reason": trade_reason,
+		"wars": wars, "borders": world.border_count_table(true), "shared_reason": shared_reason}
 
 
 static func _ctx_at_war(world: WorldState, ctx: Dictionary, a: int, b: int) -> bool:
@@ -199,21 +221,32 @@ static func update_relation(world: WorldState, civ: CivilizationState, other: Ci
 		target += 4.0
 		reasons.append("Truce still holds (+4)")
 	# Trade interdependence (actual monthly flows).
-	var trade_value: float = 0.0
-	if ctx.has("trade"):
-		trade_value = float((ctx["trade"] as Dictionary).get(pk, 0.0))
+	if ctx.has("trade_bonus"):
+		var tb: float = float((ctx["trade_bonus"] as Dictionary).get(pk, 0.0))
+		if tb > 0.0:
+			target += tb
+			reasons.append(str((ctx["trade_reason"] as Dictionary).get(pk, "")))
 	else:
-		for rt: TradeRouteState in world.trade_routes:
-			if not rt.active:
-				continue
-			if ((rt.a_civ == civ.id and rt.b_civ == other.id) or (rt.a_civ == other.id and rt.b_civ == civ.id)):
-				trade_value += rt.value
-	if trade_value > 0.5:
-		var bonus: float = clampf(sqrt(trade_value) * 1.4, 1.0, 18.0)
-		target += bonus
-		reasons.append("Mutual trade (+%d)" % int(round(bonus)))
+		var trade_value: float = 0.0
+		if ctx.has("trade"):
+			trade_value = float((ctx["trade"] as Dictionary).get(pk, 0.0))
+		else:
+			for rt: TradeRouteState in world.trade_routes:
+				if not rt.active:
+					continue
+				if ((rt.a_civ == civ.id and rt.b_civ == other.id) or (rt.a_civ == other.id and rt.b_civ == civ.id)):
+					trade_value += rt.value
+		if trade_value > 0.5:
+			var bonus: float = clampf(sqrt(trade_value) * 1.4, 1.0, 18.0)
+			target += bonus
+			reasons.append("Mutual trade (+%d)" % int(round(bonus)))
 	# Shared enemies
-	if ctx.has("wars"):
+	if ctx.has("shared_reason"):
+		var sr: Dictionary = ctx["shared_reason"]
+		if sr.has(pk):
+			target += 6.0
+			reasons.append(str(sr[pk]))
+	elif ctx.has("wars"):
 		var war_map: Dictionary = ctx["wars"]
 		for c: CivilizationState in world.civs:
 			if not c.alive or c.id == civ.id or c.id == other.id:
@@ -305,15 +338,43 @@ static func _trade_reachable_raw(world: WorldState, a: CivilizationState, b: Civ
 	var reach_a: float = 12.0 + a.modifier("trade_capacity") * 8.0
 	var reach_b: float = 12.0 + b.modifier("trade_capacity") * 8.0
 	var land_reach: float = maxf(reach_a, reach_b) + 3.0
+	var range_a: float = Effects.sea_trade_range(a)
+	var range_b: float = Effects.sea_trade_range(b)
+	var sea_limit: float = maxf(range_a, range_b) + 4.0
+	var sea_ok: bool = range_a > 0.0 and range_b > 0.0
+	var coast_a: Dictionary = {}
+	var coast_b: Dictionary = {}
+	var regs: Array[RegionState] = world.regions
+	var ax_a: Dictionary = {}
+	var ax_b: Dictionary = {}
+	var y_a: Dictionary = {}
+	var y_b: Dictionary = {}
+	for x: SettlementState in sa:
+		coast_a[x.id] = world.is_coastal(x.region_id)
+		var xr: RegionState = world.region(x.region_id)
+		if xr != null:
+			ax_a[x.id] = float(xr.x) + 0.5 * float(xr.y & 1)
+			y_a[x.id] = float(xr.y)
+	for y: SettlementState in sb:
+		coast_b[y.id] = world.is_coastal(y.region_id)
+		var yr: RegionState = world.region(y.region_id)
+		if yr != null:
+			ax_b[y.id] = float(yr.x) + 0.5 * float(yr.y & 1)
+			y_b[y.id] = float(yr.y)
 	for x: SettlementState in sa:
 		for y: SettlementState in sb:
 			var ld: int = world.land_distance(x.region_id, y.region_id, int(land_reach) + 3)
 			if ld >= 0 and float(ld) <= land_reach:
 				return true
-			if world.is_coastal(x.region_id) and world.is_coastal(y.region_id):
-				var range_a: float = Effects.sea_trade_range(a)
-				var range_b: float = Effects.sea_trade_range(b)
-				if range_a > 0.0 and range_b > 0.0 and world.hex_distance(x.region_id, y.region_id) <= maxf(range_a, range_b) + 4.0:
+			if sea_ok and bool(coast_a.get(x.id, false)) and bool(coast_b.get(y.id, false)):
+				var dist: float = 9999.0
+				if ax_a.has(x.id) and ax_b.has(y.id):
+					var dx: float = float(ax_a[x.id]) - float(ax_b[y.id])
+					var dy: float = (float(y_a[x.id]) - float(y_b[y.id])) * 0.8660254
+					dist = sqrt(dx * dx + dy * dy)
+				else:
+					dist = world.hex_distance(x.region_id, y.region_id)
+				if dist <= sea_limit:
 					return true
 	return false
 
@@ -599,11 +660,25 @@ static func quarterly_ai(world: WorldState, civ: CivilizationState) -> void:
 	if not civ.alive or Simulation.is_player_controlled(world, civ):
 		return
 	var rng: RandomNumberGenerator = world.rng("diplomacy")
+	var at_war_others: Dictionary = {}
+	var war_civs: Dictionary = {}
+	for w: WarState in world.wars:
+		if not w.active:
+			continue
+		war_civs[w.attacker] = true
+		war_civs[w.defender] = true
+		if w.attacker == civ.id:
+			at_war_others[w.defender] = true
+		elif w.defender == civ.id:
+			at_war_others[w.attacker] = true
+	var civ_at_war: bool = war_civs.has(civ.id)
+	var bias_diplomacy: float = Effects.ai_bias(civ, "diplomacy")
+	var bias_defense: float = Effects.ai_bias(civ, "defense")
 	# Avoid duplicate work if another civ already merged this one this quarter.
 	for other: CivilizationState in world.civs:
 		if other.id == civ.id or not other.alive:
 			continue
-		if world.at_war(civ.id, other.id):
+		if at_war_others.has(other.id):
 			continue
 		if _check_pact_lifecycle(world, civ, other):
 			continue
@@ -639,7 +714,7 @@ static func quarterly_ai(world: WorldState, civ: CivilizationState) -> void:
 		if rel > -55.0 and rel < 22.0 and not civ.treaty_with(other.id, "trade") and civ.treasury > 70.0:
 			var key: String = "gift_%d" % other.id
 			if float(civ.law_cooldowns.get(key, 0.0)) <= float(world.tick_count):
-				var gift_chance: float = 0.12 + float(civ.personality.get("diplomatic", 0.5)) * 0.22 + Effects.ai_bias(civ, "diplomacy") * 0.18
+				var gift_chance: float = 0.12 + float(civ.personality.get("diplomatic", 0.5)) * 0.22 + bias_diplomacy * 0.18
 				if rel < 0.0:
 					gift_chance *= 0.75
 				if rng.randf() < gift_chance:
@@ -653,19 +728,19 @@ static func quarterly_ai(world: WorldState, civ: CivilizationState) -> void:
 			if rng.randf() < 0.4 + float(civ.personality.get("diplomatic", 0.5)) * 0.25:
 				propose_treaty(world, civ, other, "trade", false)
 				continue
-		if not civ.treaty_with(other.id, "non_aggression") and rel >= NAP_THRESHOLD and (world.border_contact(civ.id, other.id) or ConflictSim.civ_at_war(world, civ.id)) and float(civ.law_cooldowns.get(_pact_renew_key("non_aggression", other.id), 0.0)) <= float(world.tick_count):
-			if rng.randf() < 0.16 + Effects.ai_bias(civ, "defense") * 0.2 - float(civ.personality.get("risk", 0.5)) * 0.14:
+		if not civ.treaty_with(other.id, "non_aggression") and rel >= NAP_THRESHOLD and (world.border_contact(civ.id, other.id) or civ_at_war) and float(civ.law_cooldowns.get(_pact_renew_key("non_aggression", other.id), 0.0)) <= float(world.tick_count):
+			if rng.randf() < 0.16 + bias_defense * 0.2 - float(civ.personality.get("risk", 0.5)) * 0.14:
 				propose_treaty(world, civ, other, "non_aggression", false)
 				continue
 		if not civ.treaty_with(other.id, "alliance") and rel >= ALLIANCE_THRESHOLD and float(civ.law_cooldowns.get(_pact_renew_key("alliance", other.id), 0.0)) <= float(world.tick_count):
-			var threat: bool = ConflictSim.civ_at_war(world, civ.id) or ConflictSim.civ_at_war(world, other.id)
+			var threat: bool = civ_at_war or war_civs.has(other.id)
 			if threat or rng.randf() < 0.1 + float(civ.personality.get("diplomatic", 0.5)) * 0.14:
 				propose_treaty(world, civ, other, "alliance", false)
 				continue
 		if civ.treaty_with(other.id, "alliance") and rel >= UNION_THRESHOLD and world.year - civ.founded_year > 10:
 			var s_sen: int = world.civ_settlements(civ.id).size()
 			var s_oth: int = world.civ_settlements(other.id).size()
-			if s_oth <= 2 and s_oth < s_sen and not ConflictSim.civ_at_war(world, other.id):
+			if s_oth <= 2 and s_oth < s_sen and not war_civs.has(other.id):
 				if rng.randf() < 0.06:
 					propose_union(world, civ, other, false)
 					continue

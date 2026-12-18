@@ -198,19 +198,21 @@ static func _two_ring_regions(world: WorldState, r: RegionState) -> Array[int]:
 
 
 static func _nearest_foreign_settlement(world: WorldState, civ_id: int, rid: int) -> float:
-	var origin: RegionState = world.region(rid)
+	var regs: Array[RegionState] = world.regions
+	var origin: RegionState = regs[rid] if rid >= 0 and rid < regs.size() else null
 	if origin == null:
 		return 999.0
 	var ax: float = float(origin.x) + 0.5 * float(origin.y & 1)
+	var oy: float = float(origin.y)
 	var nearest: float = 999.0
 	for nid: int in _two_ring_regions(world, origin):
-		var r2: RegionState = world.region(nid)
+		var r2: RegionState = regs[nid] if nid >= 0 and nid < regs.size() else null
 		if r2 == null or r2.settlement_id < 0:
 			continue
 		if r2.owner == civ_id:
 			continue
 		var dx: float = ax - (float(r2.x) + 0.5 * float(r2.y & 1))
-		var dy: float = (float(origin.y) - float(r2.y)) * 0.8660254
+		var dy: float = (oy - float(r2.y)) * 0.8660254
 		var d: float = sqrt(dx * dx + dy * dy)
 		if d < nearest:
 			nearest = d
@@ -218,62 +220,82 @@ static func _nearest_foreign_settlement(world: WorldState, civ_id: int, rid: int
 
 
 static func _nearest_any_settlement(world: WorldState, rid: int) -> float:
-	var origin: RegionState = world.region(rid)
+	var regs: Array[RegionState] = world.regions
+	var origin: RegionState = regs[rid] if rid >= 0 and rid < regs.size() else null
 	if origin == null:
 		return 999.0
 	var ax: float = float(origin.x) + 0.5 * float(origin.y & 1)
+	var oy: float = float(origin.y)
 	var nearest: float = 999.0
 	for nid: int in _two_ring_regions(world, origin):
-		var r2: RegionState = world.region(nid)
+		var r2: RegionState = regs[nid] if nid >= 0 and nid < regs.size() else null
 		if r2 == null or r2.settlement_id < 0:
 			continue
 		var dx: float = ax - (float(r2.x) + 0.5 * float(r2.y & 1))
-		var dy: float = (float(origin.y) - float(r2.y)) * 0.8660254
+		var dy: float = (oy - float(r2.y)) * 0.8660254
 		var d: float = sqrt(dx * dx + dy * dy)
 		if d < nearest:
 			nearest = d
 	return nearest
 
 
-static func _reach_distances(world: WorldState, civ_id: int) -> Dictionary:
+static func _reach_distances(world: WorldState, civ_id: int) -> Array:
 	# Distances from the civilization's territory, up to three land steps.
 	# Cached per ownership revision so expansion checks do not repeat the BFS.
+	# Returns [owner_rev, PackedInt32Array distances, sorted reachable ids].
 	var hit: Variant = world._reach_dist_cache.get(civ_id)
 	if hit != null and int((hit as Array)[0]) == world._owner_rev:
-		return (hit as Array)[1]
-	var dist: Dictionary = {}
+		return hit
+	var n: int = world.regions.size()
+	var dist: PackedInt32Array = PackedInt32Array()
+	dist.resize(n)
+	dist.fill(-1)
+	var ids: PackedInt32Array = PackedInt32Array()
 	var frontier: Array[int] = []
 	for r: RegionState in world.regions:
 		if r.land and r.owner == civ_id:
 			dist[r.id] = 0
+			ids.append(r.id)
 			frontier.append(r.id)
 	for depth: int in range(1, 4):
 		var nxt: Array[int] = []
 		for rid: int in frontier:
 			for nid: int in world.land_neighbors(rid):
-				if not dist.has(nid):
+				if dist[nid] < 0:
 					dist[nid] = depth
+					ids.append(nid)
 					nxt.append(nid)
 		frontier = nxt
 		if frontier.is_empty():
 			break
-	world._reach_dist_cache[civ_id] = [world._owner_rev, dist]
-	return dist
+	ids.sort()
+	var data: Array = [world._owner_rev, dist, ids]
+	world._reach_dist_cache[civ_id] = data
+	return data
 
 
 static func valid_found_sites(world: WorldState, civ: CivilizationState, max_results: int = 10) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	if not civ.alive:
 		return out
-	var reach: Dictionary = _reach_distances(world, civ.id)
-	for r: RegionState in world.regions:
+	var reach_data: Array = _reach_distances(world, civ.id)
+	var reach: PackedInt32Array = reach_data[1]
+	var reach_ids: PackedInt32Array = reach_data[2]
+	var regs: Array[RegionState] = world.regions
+	var origins: Array = []
+	for sid: int in civ.settlement_ids:
+		var os: SettlementState = world.settlement(sid)
+		if os == null or os.civ_id != civ.id or os.population < 150.0:
+			continue
+		var oreg: RegionState = world.region(os.region_id)
+		origins.append([os, oreg])
+	for rid: int in reach_ids:
+		if reach[rid] > 3:
+			continue
+		var r: RegionState = regs[rid]
 		if not r.land or r.lake or r.settlement_id >= 0:
 			continue
 		if r.owner != -1 and r.owner != civ.id:
-			continue
-		if not reach.has(r.id):
-			continue
-		if int(reach[r.id]) > 3:
 			continue
 		if r.base_fertility < 0.25 or r.elevation > 0.8:
 			continue
@@ -292,18 +314,25 @@ static func valid_found_sites(world: WorldState, civ: CivilizationState, max_res
 		suitability -= absf(r.elevation - 0.4) * 0.12
 		var best_origin: SettlementState = null
 		var best_origin_score: float = -999.0
-		for sid: int in civ.settlement_ids:
-			var s: SettlementState = world.settlement(sid)
-			if s == null or s.civ_id != civ.id or s.population < 150.0:
-				continue
-			var d: float = world.hex_distance(s.region_id, r.id)
+		var best_origin_dist: float = 9999.0
+		var r_ax: float = float(r.x) + 0.5 * float(r.y & 1)
+		var r_oy: float = float(r.y)
+		for oe: Array in origins:
+			var s: SettlementState = oe[0]
+			var oreg: RegionState = oe[1]
+			var d: float = 9999.0
+			if oreg != null:
+				var dx: float = (float(oreg.x) + 0.5 * float(oreg.y & 1)) - r_ax
+				var dy: float = (float(oreg.y) - r_oy) * 0.8660254
+				d = sqrt(dx * dx + dy * dy)
 			var origin_score: float = s.population - d * 14.0
 			if origin_score > best_origin_score:
 				best_origin_score = origin_score
 				best_origin = s
+				best_origin_dist = d
 		if best_origin == null:
 			continue
-		var total_score: float = suitability - minf(0.2, world.hex_distance(best_origin.region_id, r.id) * 0.018)
+		var total_score: float = suitability - minf(0.2, best_origin_dist * 0.018)
 		out.append({"region_id": r.id, "origin_id": best_origin.id, "score": total_score, "suitability": suitability})
 	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["score"]) > float(b["score"]))
 	if out.size() > max_results:
@@ -326,8 +355,8 @@ static func can_found(world: WorldState, civ: CivilizationState, origin_sid: int
 		return {"ok": false, "reason": "A settlement already stands there."}
 	if r.owner != -1 and r.owner != civ.id:
 		return {"ok": false, "reason": "That land belongs to another realm."}
-	var reach: Dictionary = _reach_distances(world, civ.id)
-	if not reach.has(target_rid) or int(reach[target_rid]) > 3:
+	var reach: PackedInt32Array = _reach_distances(world, civ.id)[1]
+	if target_rid < 0 or target_rid >= reach.size() or reach[target_rid] < 0 or reach[target_rid] > 3:
 		return {"ok": false, "reason": "That site lies beyond your reach. Settle within three steps of your territory."}
 	if r.base_fertility < 0.25 or r.elevation > 0.8:
 		return {"ok": false, "reason": "The soil and terrain there cannot support a settlement."}

@@ -173,14 +173,16 @@ static func admin_load(world: WorldState, civ: CivilizationState) -> float:
 	return 1.5 * float(n) + pop * 0.0015 + float(world.region_count(civ.id)) * 0.04
 
 
-static func can_change_law(world: WorldState, civ: CivilizationState, lid: String) -> Dictionary:
+static func can_change_law(world: WorldState, civ: CivilizationState, lid: String, quiet: bool = false) -> Dictionary:
 	if not GameData.laws.has(lid):
-		return {"ok": false, "reason": "Unknown law."}
+		return {"ok": false, "reason": "" if quiet else "Unknown law."}
 	var law: Dictionary = GameData.laws[lid]
 	var req: String = str(law.get("requires_tech", ""))
 	if req != "" and not civ.has_tech(req):
-		return {"ok": false, "reason": "Requires %s." % GameData.tech_name(req)}
+		return {"ok": false, "reason": "" if quiet else "Requires %s." % GameData.tech_name(req)}
 	if float(civ.law_cooldowns.get(lid, 0.0)) > float(world.tick_count):
+		if quiet:
+			return {"ok": false, "reason": ""}
 		var months_left: int = int(ceil((float(civ.law_cooldowns.get(lid, 0.0)) - float(world.tick_count)) / 3.0))
 		return {"ok": false, "reason": "Council will revisit this in about %d months." % maxi(1, months_left)}
 	return {"ok": true, "reason": ""}
