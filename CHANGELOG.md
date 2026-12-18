@@ -36,11 +36,19 @@ All notable changes to WORLDSEED are recorded here. The format follows
   military supply, route capacity and shipments. Prices settle at month end after all demand
   is recorded; workshops throttle output near the stock cap; research has a catch-up bonus;
   breakaway realms that win independence act as ordinary sovereign states again. Great Work
-  gold costs use a 45% public-works discount scaled by settlement count, and the National
+  gold costs use a 50% public-works discount scaled by settlement count, and the National
   University capstone effort is 6,600 (Grand Exchange 9,000 and National Steelworks 8,400 stay).
   Tests: new 32-check economy-systems group; full suite 1083 checks (1045 fast + 38 soak), 233
   deep checks, UI smokes 0 errors, 3D smoke PASS. Docs: REALISM section 2, GAME_DESIGN section
-  4.3, PLAYTESTING section 15, README, MASTER_DIRECTIVE.
+  4.3, PLAYTESTING section 15, README, MASTER_DIRECTIVE. Audit follow-up: shortage-driven
+  disruptions now read the previous month's recorded shortages (ore/coal/copper or tools missing
+  in at least 4 production runs; severities 0.18 industry and 0.15 extraction); specialization
+  label and 5% bonus share the same 20% threshold; `dispatch_shipment` enforces alive realms,
+  peace, no embargo, mutual trade treaty, active pact, quota, freight capacity, pact tariff and
+  buyer funds; a short buyer gets a seller credit sale instead of creating money; `pact_for` no
+  longer creates pacts and `prepare_month` closes missing trade pacts; cargo for a vanished
+  buyer is lost and incoming cleared; the inspector poverty label says 45%; rebel founding
+  bands are capped at 140; Great Work discount lowered to 50% to keep late works funded.
 - **Deep living citizens:** every settlement now layers deep individual lives over its 2–6 core
   representative citizens, adding up to 8 household members (spouses, children, relatives and
   newcomers), an archive of up to 40 former residents and seven neighborhoods. People have life

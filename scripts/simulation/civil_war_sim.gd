@@ -461,7 +461,7 @@ static func _found_rebel_settlement(world: WorldState, rebel: CivilizationState,
 				source = ps
 	if source == null:
 		return null
-	var amount: float = clampf(source.population * 0.18, 24.0, 200.0)
+	var amount: float = clampf(source.population * 0.18, 24.0, 140.0)
 	var moved: float = _take_migrants(source, amount)
 	if moved < 12.0:
 		return null

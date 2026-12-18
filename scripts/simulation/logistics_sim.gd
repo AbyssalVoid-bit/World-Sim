@@ -130,7 +130,7 @@ static func pact_for(world: WorldState, ca: CivilizationState, cb: CivilizationS
 	var key: String = pact_key(ca.id, cb.id)
 	if world.trade_pacts.has(key) and typeof(world.trade_pacts[key]) == TYPE_DICTIONARY:
 		return world.trade_pacts[key]
-	return ensure_pact(world, ca, cb)
+	return {}
 
 
 static func refresh_pacts(world: WorldState) -> void:
@@ -165,6 +165,18 @@ static func record_pact_trade(pact: Dictionary, good: String, qty: float, value:
 
 static func prepare_month(world: WorldState) -> void:
 	process_shipments(world)
+	# Pacts are created when a trade treaty is signed or inherited. Also close
+	# any gap here so every live trade treaty has a pact before trade runs.
+	for c: CivilizationState in world.civs:
+		if not c.alive:
+			continue
+		for other_var: Variant in c.treaties.keys():
+			var other_id: int = int(other_var)
+			if other_id <= c.id or not c.treaty_with(other_id, "trade"):
+				continue
+			var other: CivilizationState = world.civ(other_id)
+			if other != null and other.alive and other.treaty_with(c.id, "trade"):
+				ensure_pact(world, c, other)
 	refresh_pacts(world)
 	for s: SettlementState in world.settlements:
 		if s.population < 1.0:
@@ -181,7 +193,6 @@ static func prepare_month(world: WorldState) -> void:
 		s.exports_by_good.clear()
 		s.imports_by_good.clear()
 		s.trade_partners.clear()
-		s.input_shortages.clear()
 		s.input_shortage_loss = 0.0
 
 
@@ -197,29 +208,65 @@ static func process_shipments(world: WorldState) -> void:
 		var buyer: SettlementState = world.settlement(int(sh.get("to", -1)))
 		var good: String = str(sh.get("good", ""))
 		var qty: float = float(sh.get("qty", 0.0))
-		if buyer != null and good != "" and qty > 0.0:
-			buyer.inventory[good] = float(buyer.inventory.get(good, 0.0)) + qty
+		var buyer_civ: CivilizationState = world.civ(buyer.civ_id) if buyer != null else null
+		var buyer_alive: bool = buyer != null and buyer.population >= 1.0 and buyer_civ != null and buyer_civ.alive
+		if buyer != null and good != "":
+			if buyer_alive and qty > 0.0:
+				buyer.inventory[good] = float(buyer.inventory.get(good, 0.0)) + qty
 			buyer.incoming[good] = maxf(0.0, float(buyer.incoming.get(good, 0.0)) - qty)
 			if float(buyer.incoming[good]) <= 0.0001:
 				buyer.incoming.erase(good)
+		# If the buyer vanished while the shipment was in transit, the cargo is lost.
 	world.shipments = kept
 
 
 static func dispatch_shipment(world: WorldState, buyer: SettlementState, seller: SettlementState, good: String, qty: float, unit_price: float, tariff_rate: float, freight_cost: float, months: int) -> float:
-	if buyer == null or seller == null or qty <= 0.0:
+	if buyer == null or seller == null or qty <= 0.0 or good == "":
+		return 0.0
+	var b_civ: CivilizationState = world.civ(buyer.civ_id)
+	var s_civ: CivilizationState = world.civ(seller.civ_id)
+	if b_civ == null or s_civ == null or not b_civ.alive or not s_civ.alive:
+		return 0.0
+	if buyer.population < 1.0 or seller.population < 1.0:
+		return 0.0
+	var cross: bool = buyer.civ_id != seller.civ_id
+	var pact: Dictionary = {}
+	var use_tariff: float = 0.0
+	if cross:
+		if b_civ.embargoes.has(s_civ.id) or s_civ.embargoes.has(b_civ.id) or world.at_war(b_civ.id, s_civ.id):
+			return 0.0
+		if not b_civ.treaty_with(s_civ.id, "trade") or not s_civ.treaty_with(b_civ.id, "trade"):
+			return 0.0
+		pact = pact_for(world, b_civ, s_civ)
+		if pact.is_empty() or not bool(pact.get("active", false)):
+			return 0.0
+		var quota_left: float = float(pact.get("quota", 0.0)) - float(pact.get("month_volume", 0.0))
+		if qty > quota_left + 0.02:
+			return 0.0
+		use_tariff = float(pact.get("tariff", tariff_rate))
+	var cap_b: float = buyer.freight_capacity if buyer.freight_capacity > 0.01 else freight_capacity_for(buyer, b_civ)
+	var cap_s: float = seller.freight_capacity if seller.freight_capacity > 0.01 else freight_capacity_for(seller, s_civ)
+	if qty > minf(cap_b - buyer.freight_used, cap_s - seller.freight_used) + 0.02:
 		return 0.0
 	var have: float = float(seller.inventory.get(good, 0.0))
-	qty = minf(qty, have)
-	if qty <= 0.0:
+	if qty > have + 0.0001:
 		return 0.0
-	seller.inventory[good] = maxf(0.0, have - qty)
 	var cost: float = qty * unit_price
 	var freight: float = qty * freight_cost
-	var cross: bool = buyer.civ_id != seller.civ_id
-	var tariff: float = cost * tariff_rate if cross else 0.0
+	var tariff: float = cost * use_tariff if cross else 0.0
 	var total: float = cost + freight + tariff
-	buyer.wealth = maxf(0.0, buyer.wealth - total)
-	seller.wealth += cost + freight
+	# If the buyer lacks gold, the seller accepts a credit sale for the gap.
+	# No new money is created: buyer payment equals seller receipts plus tariff.
+	var paid: float = minf(total, maxf(0.0, buyer.wealth))
+	var shortfall: float = total - paid
+	if shortfall > 0.001:
+		tariff = minf(tariff, paid)
+		seller.inventory[good] = maxf(0.0, have - qty)
+		buyer.wealth = 0.0
+	else:
+		seller.inventory[good] = maxf(0.0, have - qty)
+		buyer.wealth = maxf(0.0, buyer.wealth - total)
+	seller.wealth += maxf(0.0, paid - tariff)
 	buyer.import_value += total
 	seller.export_value += cost
 	buyer.trade_volume += qty
@@ -240,8 +287,8 @@ static func dispatch_shipment(world: WorldState, buyer: SettlementState, seller:
 	seller.trade_partners[buyer.id] = sstat
 	buyer.incoming[good] = float(buyer.incoming.get(good, 0.0)) + qty
 	if cross and tariff > 0.0:
-		var bc: CivilizationState = world.civ(buyer.civ_id)
-		var sc: CivilizationState = world.civ(seller.civ_id)
+		var bc: CivilizationState = b_civ
+		var sc: CivilizationState = s_civ
 		var bshare: float = tariff * 0.5
 		var sshare: float = tariff - bshare
 		if bc != null:

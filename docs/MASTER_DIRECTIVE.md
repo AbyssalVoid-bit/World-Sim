@@ -63,7 +63,12 @@ Workflow the user asked for:
   realm and route inspector sections. New `scripts/simulation/logistics_sim.gd`; largest
   changes in `economy_sim.gd`, `development_sim.gd`, `inspector.gd` and `tests/run_tests.gd`.
   Final counts: **1083/1083** full tests (1045 fast + 38 soak), 233 deep checks, UI smokes 0
-  errors, 3D smoke PASS; see `docs/PLAYTESTING.md` section 15 for measured soak details.
+  errors, 3D smoke PASS; see `docs/PLAYTESTING.md` section 15 for measured soak details. Audit
+  follow-up fixed shortage-disruption ordering, specialization threshold consistency, enforced
+  trade rules and quota/freight/affordability in `dispatch_shipment` (seller credit sale, no
+  money created), read-only `pact_for`, lost cargo for vanished buyers, inspector 45% poverty
+  wording, rebel founding cap 140, and moved the Great Work discount to 50%; see section 15
+  "Audit follow-up" and the final measured checks.
 - `docs/REALISM.md` (section 12) and `docs/PLAYTESTING.md` section 14 - deep living citizens:
   identities, life stages, temperament, skills, education, careers, needs, mood, opinions, homes,
   possessions, routines, neighborhoods, bonds, marriages, children, inheritance, archives and

@@ -127,7 +127,13 @@ the classic tâtonnement idea (Walras, 1874).
   shrinks with distance and disruption; freight cost is 0.018 base plus 0.0045 per district,
   cut by average infrastructure, and raised up to 80% by route risk. Storms, floods, low
   infrastructure, closed trade disruption, war and embargo raise route risk. Tariffs are split
-  evenly between both treasuries and recorded as `last_tariff_income`.
+  evenly between both treasuries and recorded as `last_tariff_income`. `dispatch_shipment`
+  enforces these rules itself: both realms must be alive, at peace, free of embargoes and
+  bound by a trade treaty with an active pact; the quantity must fit the remaining monthly
+  quota and freight capacity; the tariff comes from the pact; and the buyer must have the gold.
+  If the buyer is short, the seller accepts a credit sale for the gap (tariff is capped to
+  what the buyer paid), so no new money is created. Cargo bound for a realm or settlement that
+  disappears in transit is lost and its incoming record is cleared.
 - **Local markets.** Each settlement has a local price for every resource: the global price
   times `clamp(1.25 − 0.35 × coverage, 0.75, 1.5)`, where coverage is local stock plus incoming
   shipments over `max(1, population × 0.02)`. Local prices set production value, input costs
@@ -139,13 +145,15 @@ the classic tâtonnement idea (Walras, 1874).
   lumber, and tools wear down in mines and workshops (2% of output, keeping a one-tool
   reserve). A workshop throttles output smoothly as its store nears the stock cap, so supply
   follows consumption instead of arriving in sharp bursts. Prices settle once at month end,
-  after production, trade, consumption, army supply and construction demand are recorded. Workers are allocated to buildings by priority when jobs exceed the workforce; no
-  workshop is abandoned while workers remain. Production cost is input cost plus a wage bill of
+  after production, trade, consumption, army supply and construction demand are recorded.
+  Workers are allocated to buildings by proportional priority when jobs exceed the workforce;
+  no workshop is abandoned while workers remain. Production cost is input cost plus a wage bill of
   42% of production value plus building upkeep and freight; profit is production value minus
   cost. Average wage is the wage bill divided by the workforce, and real wage is average wage
   divided by half the local food cost-of-living index. A settlement's specialization is its
-  largest output share by local value; a settlement above 20% share gets a 5% output bonus for
-  its listed specialty goods.
+  largest output share by local value; a settlement above 20% share is labeled with its
+  specialty and gets a 5% output bonus for its listed specialty goods (below 20% it is
+  "Mixed").
 - **Wealth and inequality.** Settlement wealth is split across the seven social classes by
   class shares and wealth multipliers (farmers 1.0, laborers 0.75, artisans 1.05, merchants 1.5,
   scholars 0.9, officials 1.1, landowners 1.7), then new kept income is added by fixed class
@@ -155,7 +163,11 @@ the classic tâtonnement idea (Walras, 1874).
   class satisfaction and prosperity, and unrest rises above a Gini of 0.42 or unemployment
   above 14%.
 - **Disruptions and military supply.** Drought, flood, storm, epidemic, war, missing ore or coal
-  and missing tools create timed disruptions with a severity and cause. A disruption multiplies
+  and missing tools create timed disruptions with a severity and cause. Recorded monthly
+  shortages carry into the next month's check: ore, coal or copper shortages across at least 4
+  production runs add an industry disruption of severity 0.18, and tools shortages across at
+  least 4 runs add an extraction disruption of severity 0.15; shortages are cleared after the
+  check, before new production records them. A disruption multiplies
   affected sector output by `1 − 0.35 × severity`, and labor disruptions also cut other work by
   `1 − 0.25 × severity`. Armies draw 0.012 tools and 0.008 iron per soldier each month from
   settlement stores (above the one-tool reserve); `military_supply` tracks how well the army is
@@ -166,8 +178,9 @@ the classic tâtonnement idea (Walras, 1874).
   capped at 55%. Tax is taken from net production after maintenance, and law upkeep reduces it
   further.
 
-**Honest deviations.** There is no central bank, credit, or market for individual labor
-contracts; wages are a settlement-level wage bill shared by sector, and prices are set from
+**Honest deviations.** There is no central bank or formal credit market; a seller accepts a
+credit sale only when a shipment buyer lacks gold. Wages are a settlement-level wage bill
+shared by sector, and prices are set from
 supply, demand, stock coverage and local scarcity rather than bargaining agents. Freight is a
 linear cost per unit per district, not a cartel or convoy model. The tax bounds, spoilage,
 freight, tariff and inequality weights are calibrated for balance, not estimated from

@@ -649,7 +649,7 @@ func _build_settlement(world: WorldState, sid: int) -> void:
 	_section("Wealth and inequality")
 	var wc: VBoxContainer = _card_vbox(12, 8)
 	_kv(wc, "Gini index", "%.2f" % s.gini, UITheme.value_color(1.0 - s.gini))
-	_kv(wc, "Poverty rate", "%d%% below half the mean wealth" % int(round(s.poverty_rate * 100.0)), UITheme.bad() if s.poverty_rate > 0.3 else UITheme.text())
+	_kv(wc, "Poverty rate", "%d%% below 45%% of mean wealth" % int(round(s.poverty_rate * 100.0)), UITheme.bad() if s.poverty_rate > 0.3 else UITheme.text())
 	var wheat: Array = []
 	for cid_w: String in GameData.CLASS_IDS:
 		var sh_w: float = float(s.classes.get(cid_w, 0.0))

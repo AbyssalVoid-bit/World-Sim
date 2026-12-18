@@ -186,7 +186,7 @@ goods, workers, terrain requirements where relevant, optional technology require
   Great Work comes from `0.6 + research points × 0.10 + admin_term × 0.7`, where
   `admin_term = (1 + sum of settlement admin_efficiency) / max(1, settlement count)`
   (capstones cap the research-point term at 5.0). Each realm
-  works on one project at a time. Starting costs gold (scaled by settlement count, with a 45% public-works cost discount)
+  works on one project at a time. Starting costs gold (scaled by settlement count, with a 50% public-works cost discount)
   plus pooled goods from the realm's settlements. Completion applies permanent modifiers through
   `Effects.refresh`, grants prestige, records a linked event, and can chain to the next project.
   Autonomous rulers choose works by utility (research, health, food, commerce, industry, order,

@@ -126,7 +126,11 @@ static func simulate_month(world: WorldState) -> void:
 			Effects.refresh(c)
 	if Prof.enabled: Prof.add("economy.effects_refresh", _tref)
 	LogisticsSim.prepare_month(world)
+	# Disruptions react to last month's recorded input shortages; clear them
+	# before this month's production records new ones.
 	_update_disruptions(world)
+	for s_short: SettlementState in world.settlements:
+		s_short.input_shortages.clear()
 	for rid: String in GameData.resources:
 		world.market_supply[rid] = 0.0
 		world.market_demand[rid] = 0.0
@@ -730,6 +734,8 @@ static func _run_trade(world: WorldState, desires_by_sid: Dictionary = {}, targe
 					continue
 				var months: int = int(LogisticsSim.FREIGHT["shipment_months"]) + (int(LogisticsSim.FREIGHT["disruption_delay"]) if risk > 0.6 else 0)
 				var total_paid: float = LogisticsSim.dispatch_shipment(world, buyer, seller, res_id, qty, unit_price, tariff_rate, freight_cost, months)
+				if total_paid <= 0.0:
+					continue
 				buyer_spend_cap -= total_paid
 				need_left -= qty
 				sell[1] = left - qty
@@ -1488,10 +1494,11 @@ static func _update_disruptions(world: WorldState) -> void:
 		var civ: CivilizationState = world.civ(s.civ_id)
 		if civ != null and ConflictSim.civ_at_war(world, civ.id):
 			_set_disruption(world, s, "trade", "War closed trade roads", 0.5, 1, "War made merchants avoid the roads.")
-		if s.input_shortages.has("iron_ore") or s.input_shortages.has("coal") or s.input_shortages.has("copper_ore"):
-			_set_disruption(world, s, "industry", "Smelters short of ore and coal", 0.35, 1, "Input shortages idled furnaces and forges.")
-		if s.input_shortages.has("tools"):
-			_set_disruption(world, s, "extract", "Mines and workshops short of tools", 0.3, 1, "Worn tools slowed extraction and craft work.")
+		var ore_short: float = float(s.input_shortages.get("iron_ore", 0.0)) + float(s.input_shortages.get("coal", 0.0)) + float(s.input_shortages.get("copper_ore", 0.0))
+		if ore_short >= 4.0:
+			_set_disruption(world, s, "industry", "Smelters short of ore and coal", 0.18, 1, "Input shortages idled furnaces and forges.")
+		if float(s.input_shortages.get("tools", 0.0)) >= 4.0:
+			_set_disruption(world, s, "extract", "Mines and workshops short of tools", 0.15, 1, "Worn tools slowed extraction and craft work.")
 
 
 static func _specialization_label(good: String) -> String:
@@ -1548,7 +1555,7 @@ static func _update_specialization(world: WorldState) -> void:
 		for i: int in range(mini(3, values.size())):
 			s.specialization_goods.append(str(values[i][0]))
 		s.specialization_score = snappedf(top_share, 0.01)
-		s.specialization = _specialization_label(top_good) if top_share >= 0.22 else "Mixed"
+		s.specialization = _specialization_label(top_good) if top_share >= 0.2 else "Mixed"
 
 
 static func _update_class_wealth(s: SettlementState, kept: float) -> void:

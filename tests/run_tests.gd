@@ -782,6 +782,18 @@ func _test_economy_systems() -> void:
 		var before_a: float = float(la.inventory.get("stone", 0.0))
 		var before_b: float = float(lb.inventory.get("stone", 0.0))
 		la.inventory["stone"] = before_a + 10.0
+		lb.wealth = maxf(lb.wealth, 100.0)
+		if lb.civ_id != la.civ_id:
+			var la_civ: CivilizationState = lw.civ(la.civ_id)
+			var lb_civ: CivilizationState = lw.civ(lb.civ_id)
+			if typeof(la_civ.treaties.get(str(lb_civ.id))) != TYPE_DICTIONARY:
+				la_civ.treaties[str(lb_civ.id)] = {"trade": false, "non_aggression": false, "alliance": false}
+			if typeof(lb_civ.treaties.get(str(la_civ.id))) != TYPE_DICTIONARY:
+				lb_civ.treaties[str(la_civ.id)] = {"trade": false, "non_aggression": false, "alliance": false}
+			la_civ.treaties[str(lb_civ.id)]["trade"] = true
+			lb_civ.treaties[str(la_civ.id)]["trade"] = true
+			LogisticsSim.ensure_pact(lw, la_civ, lb_civ)
+			LogisticsSim.refresh_pacts(lw)
 		lw.shipments.clear()
 		LogisticsSim.dispatch_shipment(lw, lb, la, "stone", 4.0, 2.0, 0.0, 0.05, 1)
 		_ok(absf(float(la.inventory.get("stone", 0.0)) - (before_a + 6.0)) < 0.01, "goods leave the seller inventory when a shipment is dispatched")

@@ -1811,7 +1811,7 @@ prosperity and unrest. Drought, flood, storm, epidemic, war, missing ore or coal
 tools create timed sector disruptions and raise shipment risk. Armies draw tools and iron
 from realm stores and track `military_supply`. Realms follow a shared research catch-up
 rule, and breakaway realms that win independence act as ordinary sovereign states in war and
-army decisions again. Great Works cost gold (scaled by settlement count with a 45%
+army decisions again. Great Works cost gold (scaled by settlement count with a 50%
 public-works discount) plus pooled goods, with a reserve for ongoing costs; capstone efforts
 are 9,000 (Grand Exchange), 8,400 (National Steelworks) and 6,600 (National University).
 
@@ -1837,7 +1837,7 @@ transit); `data/buildings/buildings.json` (balanced recipes and costs); `tests/r
 
 **Checks run.**
 
-- Fast suite: `TOTAL: 1045 passed, 0 failed in 13.0s` (Godot 4.8 Stable, Linux headless).
+- Fast suite: `TOTAL: 1045 passed, 0 failed in 13.1s` (Godot 4.8 Stable, Linux headless).
 - Full suite including the three 400-year soak profiles: `TOTAL: 1083 passed, 0 failed in
   123.6s` (1045 fast + 38 soak checks). The new 32-check economy group passes in the fast
   suite; README count guards expect 1083 data and 1045 fast checks.
@@ -1853,13 +1853,13 @@ transit); `data/buildings/buildings.json` (balanced recipes and costs); `tests/r
   (specialization, main goods, production value). Console messages were only WebGL
   `ReadPixels` performance warnings; no script errors appeared. The screenshot is
   `out/preview_econ_world.png` (working copy, not committed).
-- 400-year soak results (all 11 checks passed on each profile):
-  - `small_harsh` seed 4242: pop=38325, cities=6, techY100=21/37, wars=19/19 (max pair 11),
-    works=23/23, treaties=29, events=6165.
-  - `small_gentle` seed 777: pop=24534, cities=3, techY100=25/37, wars=33/32 (max pair 7),
-    works=25/19, treaties=41, events=4788.
-  - `large_harsh` seed 2027: pop=24097, cities=1, techY100=23/37, wars=26/26 (max pair 4),
-    works=27/27, treaties=38, events=5922.
+- 400-year soak results after the audit follow-up (all 11 checks passed on each profile):
+  - `small_harsh` seed 4242: pop=40933, cities=8, techY100=21/37, wars=21/20 (max pair 10),
+    works=26/26, treaties=44, events=6400.
+  - `small_gentle` seed 777: pop=21213, cities=1, techY100=24/37, wars=41/41 (max pair 6),
+    works=23/19, treaties=72, events=4986.
+  - `large_harsh` seed 2027: pop=20608, cities=1, techY100=23/37, wars=46/46 (max pair 5),
+    works=23/23, treaties=73, events=6937.
   All three profiles passed price bands (no good pinned more than 15 years or in more than 20%
   of years, final mean within 0.5–2.5× base), food security, gradual growth, technology and
   final era, Great Works with a completion after year 375 and at least one active at year 400,
@@ -1878,14 +1878,39 @@ technologies behind the leader. Breakaway realms that won independence kept the 
 `is_rebel` marker and were skipped by AI war declarations and limited to one or two armies;
 war and army counts now check `CivilWarSim.is_active_rebel()`, which restored diplomacy and
 war through the late game. Some Great Works stalled for a century when treasuries hovered
-near zero; gold costs now scale with settlement count only with a 45% discount, the AI
+near zero; gold costs now scale with settlement count only with a 50% discount, the AI
 reserve is smaller, and the National University capstone effort is 6,600 instead of 9,300
 (9,000 and 8,400 unchanged), so every profile completes a work after year 375 while keeping
 active works at year 400. Earlier expansion runaway was fixed by requiring average population
 of 380 per settlement after the first daughter town.
 
-**Limits.** Labor is a settlement-level pool allocated by trade priority, not individual
-labor contracts or a matching market. Freight is a linear cost per unit per district with
+**Audit follow-up.** After the first commit, one audit pass named correctness gaps and they
+were fixed and re-verified. Shortage-driven disruptions were dead because `prepare_month` cleared
+`input_shortages` before `_update_disruptions` ran; the check now runs before shortages clear,
+but only for meaningful shortages (ore/coal/copper or tools missing in at least 4 production
+runs; severities 0.18 and 0.15) so ordinary one-workshop gaps do not slow the whole economy.
+The specialization label cutoff now matches the 20% bonus threshold. `dispatch_shipment` now
+enforces all cross-realm rules itself (alive realms, peace, no embargo, mutual trade treaty,
+active pact, quota, freight capacity, pact tariff, buyer funds), uses the pact tariff rather
+than a caller argument, and no longer creates money when the buyer is short: the seller accepts
+a credit sale for the gap and tariff is capped to the payment. `pact_for` is read-only and
+`prepare_month` repairs missing pacts for live trade treaties. Cargo for a vanished buyer is
+lost instead of delivered, and stale incoming records are cleared. The inspector poverty line
+says 45%. Rebel founding bands are capped at 140 people, and the Great Work public-works
+discount moved from 45% to 50% so every profile keeps funded late works. A water-filling labor
+reallocation was tested and reverted because it broke the 400-year city and Great Works
+checks; proportional priority allocation stays. Audit items not changed: dead/duplicate state
+fields and the duplicated freight-capacity formula are harmless and left for later cleanup.
+Measured after the fixes: fast suite 1045 passed, 0 failed in 13.1s; full suite 1083 passed,
+0 failed in 129.3s; deep 233 passed, 0 failed; UI smokes 0 errors; 3D smoke PASS; Web export and
+Windows ZIP rebuilt (37.8 MiB, SHA-256
+`38c088a1c2a5fa57f3657717904a7df9151a50856382eaa5f13849ee9c23fbed`). All three soak profiles
+pass every check with the results listed above. The inspector 45% wording change was not
+re-opened in the browser after the rebuild.
+
+**Limits.** Labor is a settlement-level pool allocated by proportional trade priority, not
+individual labor contracts or a matching market; clamping high-priority trades can leave a
+small residual of workers idle while other jobs are open. Freight is a linear cost per unit per district with
 capacity and risk, not vehicle routing or convoy scheduling. Wealth is distributed across
 seven classes with fixed weights, not per-household portfolios. There is no central bank or
 credit system. The exact balances are tuned for the 400-year soak and remain a model, not an

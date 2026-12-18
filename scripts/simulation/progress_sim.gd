@@ -164,7 +164,7 @@ static func work_cost(world: WorldState, civ: CivilizationState, wid: String) ->
 	var goods: Dictionary = {}
 	for gid: String in def.get("goods", {}):
 		goods[gid] = float(def["goods"][gid])
-	return {"gold": ceil(float(def.get("gold", 0.0)) * scale * 0.55 * 100.0) / 100.0, "goods": goods}
+	return {"gold": ceil(float(def.get("gold", 0.0)) * scale * 0.5 * 100.0) / 100.0, "goods": goods}
 
 
 static func _realm_stock(world: WorldState, civ: CivilizationState, gid: String) -> float:
