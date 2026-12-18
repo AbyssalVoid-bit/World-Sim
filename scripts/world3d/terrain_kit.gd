@@ -4,10 +4,18 @@ extends RefCounted
 ## region data: elevation, biome, forest, lakes and coast, blends neighbouring
 ## regions with a Gaussian kernel, flattens town sites and paints a per-vertex
 ## biome colour that can be blended with any WorldMap layer colour.
+##
+## The build is staged so the game can spread it over several frames:
+##   begin_build(world, quality) -> step_heights(budget) -> step_flatten(budget)
+##   -> step_vertices(budget) -> finish_mesh()
+## build(world, quality) runs every stage at once for tests and tools.
 
 const HEX_R: float = 16.0
 const SQ3: float = 1.7320508
 const SIGMA: float = 17.0
+const SIGMA2: float = SIGMA * SIGMA
+const W_CUT2: float = 1600.0
+const LUT_SCALE: float = 128.0 / SIGMA2
 
 const BIOME_RGB: Dictionary = {
 	"grassland": Color("86a84f"),
@@ -42,6 +50,31 @@ var region_w: PackedFloat32Array = PackedFloat32Array()
 var mesh: ArrayMesh = null
 var current_layer: String = "terrain"
 var snow_regions: PackedFloat32Array = PackedFloat32Array()
+
+# Staged-build state.
+var _b_step_x: float = SQ3 * HEX_R
+var _b_grid_rid: PackedInt32Array = PackedInt32Array()
+var _b_rx: PackedFloat32Array = PackedFloat32Array()
+var _b_ry: PackedFloat32Array = PackedFloat32Array()
+var _b_rh: PackedFloat32Array = PackedFloat32Array()
+var _b_rland: PackedFloat32Array = PackedFloat32Array()
+var _b_rcold: PackedFloat32Array = PackedFloat32Array()
+var _b_rr: PackedFloat32Array = PackedFloat32Array()
+var _b_rg: PackedFloat32Array = PackedFloat32Array()
+var _b_rb: PackedFloat32Array = PackedFloat32Array()
+var _b_xo_even: PackedInt32Array = PackedInt32Array()
+var _b_xo_odd: PackedInt32Array = PackedInt32Array()
+var _b_yc: PackedInt32Array = PackedInt32Array()
+var _b_col_acc: PackedColorArray = PackedColorArray()
+var _b_land: PackedFloat32Array = PackedFloat32Array()
+var _b_row: int = 0
+var _b_vrow: int = 0
+var _b_flatten_i: int = 0
+
+# Static fast-noise tables (deterministic, built once).
+static var _perm: PackedInt32Array = PackedInt32Array()
+static var _vals: PackedFloat32Array = PackedFloat32Array()
+static var _exp_lut: PackedFloat32Array = PackedFloat32Array()
 
 
 static func base_center(r: RegionState) -> Vector2:
@@ -88,6 +121,66 @@ static func fbm(x: float, y: float, octaves: int = 3, seed_v: int = 11) -> float
 	return total / maxf(norm, 0.0001)
 
 
+static func _ensure_tables() -> void:
+	if _perm.size() == 512:
+		return
+	var p: PackedInt32Array = PackedInt32Array()
+	p.resize(256)
+	for i: int in range(256):
+		p[i] = i
+	var st: int = 123456789
+	for i: int in range(255, 0, -1):
+		st = (st * 1103515245 + 12345) & 0x7fffffff
+		var j: int = st % (i + 1)
+		var tmp: int = p[i]
+		p[i] = p[j]
+		p[j] = tmp
+	_perm.resize(512)
+	for i: int in range(512):
+		_perm[i] = p[i & 255]
+	_vals.resize(256)
+	st = 987654321
+	for i: int in range(256):
+		st = (st * 1103515245 + 12345) & 0x7fffffff
+		_vals[i] = float(st % 100000) / 100000.0
+	_exp_lut.resize(1024)
+	for i: int in range(1024):
+		_exp_lut[i] = exp(-float(i) / 128.0)
+
+
+static func _fast_vnoise(x: float, y: float) -> float:
+	var fxf: float = floor(x)
+	var fyf: float = floor(y)
+	var ix: int = int(fxf) & 255
+	var iy: int = int(fyf) & 255
+	var fx: float = x - fxf
+	var fy: float = y - fyf
+	var ux: float = fx * fx * (3.0 - 2.0 * fx)
+	var uy: float = fy * fy * (3.0 - 2.0 * fy)
+	var p0: int = _perm[ix]
+	var p1: int = _perm[ix + 1]
+	var a: float = _vals[_perm[p0 + iy]]
+	var b: float = _vals[_perm[p1 + iy]]
+	var c: float = _vals[_perm[p0 + iy + 1]]
+	var d: float = _vals[_perm[p1 + iy + 1]]
+	return lerpf(lerpf(a, b, ux), lerpf(c, d, ux), uy)
+
+
+static func _fast_fbm(x: float, y: float, octaves: int) -> float:
+	var total: float = 0.0
+	var amp: float = 0.5
+	var norm: float = 0.0
+	var fx: float = x
+	var fy: float = y
+	for i: int in range(octaves):
+		total += _fast_vnoise(fx, fy) * amp
+		norm += amp
+		amp *= 0.5
+		fx = fx * 2.03 + 17.1
+		fy = fy * 2.03 - 9.7
+	return total / norm
+
+
 ## Small tileable RGB noise texture used by the terrain, water and foliage shaders.
 static func make_noise_texture(size_px: int = 128) -> ImageTexture:
 	var img: Image = Image.create(size_px, size_px, false, Image.FORMAT_RGB8)
@@ -124,28 +217,48 @@ static func _tile_noise(u: float, v: float, period: float, seed_v: int) -> float
 	return lerpf(lerpf(a, b, sx), lerpf(c, d, sx), sy)
 
 
-func build(p_world: WorldState, quality: String = "high") -> void:
+# ------------------------------------------------------------ STAGED BUILD --
+
+func begin_build(p_world: WorldState, quality: String = "high") -> void:
 	world = p_world
+	_ensure_tables()
 	var ms: Vector2 = map_size_for(world)
 	map_w = ms.x
 	map_h = ms.y
 	origin = Vector3(-map_w * 0.5, 0.0, -map_h * 0.5)
-	step = 4.0 if quality != "low" else 6.0
-	if quality == "high":
-		step = 3.5
+	step = 4.0
+	if quality == "low":
+		step = 6.5
+	elif quality == "medium":
+		step = 5.0
+	_b_step_x = SQ3 * HEX_R
 	cols = int(ceil(map_w / step)) + 1
 	rows = int(ceil(map_h / step)) + 1
-	heights.resize(cols * rows)
-	# Per-region precomputed height, colour, cold flag and land flag.
+	var n_vert: int = cols * rows
+	heights.resize(n_vert)
+	heights.fill(0.0)
+	verts.resize(n_vert)
+	norms.resize(n_vert)
+	uvs.resize(n_vert)
+	biome_cols.resize(n_vert)
+	region_ids.resize(n_vert * 4)
+	region_w.resize(n_vert * 4)
+	_b_col_acc.resize(n_vert)
+	_b_land.resize(n_vert)
+	region_ids.fill(-1)
+	region_w.fill(0.0)
+	# Per-region tables indexed by region id (no object lookups in the hot loop).
 	var n_reg: int = world.regions.size()
-	var r_h: PackedFloat32Array = PackedFloat32Array()
-	var r_l: PackedFloat32Array = PackedFloat32Array()
-	var r_land: PackedFloat32Array = PackedFloat32Array()
-	var r_col: PackedColorArray = PackedColorArray()
-	r_h.resize(n_reg)
-	r_l.resize(n_reg)
-	r_land.resize(n_reg)
-	r_col.resize(n_reg)
+	_b_rx.resize(n_reg)
+	_b_ry.resize(n_reg)
+	_b_rh.resize(n_reg)
+	_b_rland.resize(n_reg)
+	_b_rcold.resize(n_reg)
+	_b_rr.resize(n_reg)
+	_b_rg.resize(n_reg)
+	_b_rb.resize(n_reg)
+	_b_grid_rid.resize(world.width * world.height)
+	_b_grid_rid.fill(-1)
 	for r: RegionState in world.regions:
 		var col: Color = BIOME_RGB.get(r.biome, Color("86a84f"))
 		if not r.land:
@@ -169,171 +282,334 @@ func build(p_world: WorldState, quality: String = "high") -> void:
 				col = col.darkened(0.08 + 0.10 * r.forest)
 		else:
 			col = col.lerp(Color("0d3444"), 0.35 if not r.lake else 0.1)
-		r_h[r.id] = h
-		r_col[r.id] = col
-		r_land[r.id] = 1.0 if r.land else 0.0
-		r_l[r.id] = clampf((r.temperature + 5.0) / 15.0, 0.0, 1.0)
-	# Height pass: smooth Gaussian blend of nearby regions plus terrain noise.
-	var step_x: float = SQ3 * HEX_R
+		var c: Vector2 = base_center(r)
+		var rid: int = r.id
+		_b_rx[rid] = c.x
+		_b_ry[rid] = c.y
+		_b_rh[rid] = h
+		_b_rland[rid] = 1.0 if r.land else 0.0
+		_b_rcold[rid] = clampf((r.temperature + 5.0) / 15.0, 0.0, 1.0)
+		_b_rr[rid] = col.r
+		_b_rg[rid] = col.g
+		_b_rb[rid] = col.b
+		if r.x >= 0 and r.x < world.width and r.y >= 0 and r.y < world.height:
+			_b_grid_rid[r.y * world.width + r.x] = rid
+	# Column -> base hex column for even and odd region rows.
+	_b_xo_even.resize(cols)
+	_b_xo_odd.resize(cols)
+	for gx: int in range(cols):
+		var mx: float = minf(float(gx) * step, map_w)
+		var base_x: float = (mx - _b_step_x * 0.5) / _b_step_x
+		_b_xo_even[gx] = int(floor(base_x))
+		_b_xo_odd[gx] = int(floor(base_x - 0.5))
+	_b_yc.resize(rows)
 	for gy: int in range(rows):
 		var my: float = minf(float(gy) * step, map_h)
-		var row_est: float = (my - HEX_R * 1.15) / (1.5 * HEX_R)
-		var yc: int = int(round(row_est))
-		for gx: int in range(cols):
-			var mx: float = minf(float(gx) * step, map_w)
-			var sum_h: float = 0.0
-			var sum_w: float = 0.0
-			var sum_land: float = 0.0
-			var sum_cold: float = 0.0
-			for dy: int in range(-1, 2):
-				var yy: int = yc + dy
-				if yy < 0 or yy >= world.height:
-					continue
-				var xf: float = (mx - step_x * 0.5) / step_x - 0.5 * float(yy & 1)
-				var xx0: int = int(floor(xf))
-				for dx: int in range(-1, 2):
-					var xx: int = xx0 + dx
-					if xx < 0 or xx >= world.width:
-						continue
-					var r: RegionState = world.region_at(xx, yy)
-					if r == null:
-						continue
-					var d: Vector2 = base_center(r) - Vector2(mx, my)
-					var w: float = exp(-(d.x * d.x + d.y * d.y) / (SIGMA * SIGMA))
-					if w < 0.004:
-						continue
-					sum_w += w
-					sum_h += w * r_h[r.id]
-					sum_land += w * r_land[r.id]
-					sum_cold += w * r_l[r.id]
-			if sum_w <= 0.0:
-				heights[gy * cols + gx] = 0.0
+		_b_yc[gy] = int(round((my - HEX_R * 1.15) / (1.5 * HEX_R)))
+	_b_row = 0
+	_b_vrow = 0
+	_b_flatten_i = 0
+	current_layer = "terrain"
+	mesh = null
+
+
+func _height_row(gy: int) -> void:
+	var ww: int = world.width
+	var wh: int = world.height
+	var yc: int = _b_yc[gy]
+	var my: float = minf(float(gy) * step, map_h)
+	var row_off: int = gy * cols
+	var lut_cut: int = int(W_CUT2 * LUT_SCALE) + 1
+	var lx: PackedFloat32Array = _exp_lut
+	var pr: PackedInt32Array = _perm
+	var va: PackedFloat32Array = _vals
+	for gx: int in range(cols):
+		var mx: float = minf(float(gx) * step, map_w)
+		var sum_w: float = 0.0
+		var sum_h: float = 0.0
+		var sum_land: float = 0.0
+		var sum_cold: float = 0.0
+		var sum_r: float = 0.0
+		var sum_g: float = 0.0
+		var sum_b: float = 0.0
+		var bw0: float = 0.0
+		var bw1: float = 0.0
+		var bw2: float = 0.0
+		var bw3: float = 0.0
+		var bi0: int = -1
+		var bi1: int = -1
+		var bi2: int = -1
+		var bi3: int = -1
+		for k: int in range(3):
+			var yy: int = yc + k - 1
+			if yy < 0 or yy >= wh:
 				continue
-			var land_frac: float = sum_land / sum_w
-			var h: float = sum_h / sum_w
-			var cold: float = sum_cold / sum_w
-			if land_frac > 0.35:
-				# Hills and ridges from noise, stronger high up.
-				var relief: float = clampf((h - 4.0) / 18.0, 0.0, 1.0)
-				var amp: float = 1.1 + 6.5 * relief
-				var n: float = fbm(mx * 0.026, my * 0.026, 3, 23) - 0.5
-				var n2: float = fbm(mx * 0.085 + 5.0, my * 0.085 - 3.0, 2, 47) - 0.5
-				h += land_frac * (n * amp * 2.0 + n2 * (0.5 + relief * 1.4))
-				if h < 0.55:
-					h = 0.55 + maxf(0.0, h) * 0.25
-			else:
-				h += (fbm(mx * 0.03, my * 0.03, 2, 61) - 0.5) * 0.8
-			heights[gy * cols + gx] = h
-	# Flatten town sites so buildings sit on level ground.
-	for s: SettlementState in world.settlements:
-		var r_s: RegionState = world.region(s.region_id)
-		if r_s == null:
+			var xx0: int = _b_xo_odd[gx] if (yy & 1) == 1 else _b_xo_even[gx]
+			var grid_row: int = yy * ww
+			for dxi: int in range(3):
+				var xx: int = xx0 + dxi - 1
+				if xx < 0 or xx >= ww:
+					continue
+				var rid: int = _b_grid_rid[grid_row + xx]
+				if rid < 0:
+					continue
+				var dxp: float = _b_rx[rid] - mx
+				var dyp: float = _b_ry[rid] - my
+				var d2: float = dxp * dxp + dyp * dyp
+				if d2 > W_CUT2:
+					continue
+				var li: int = int(d2 * LUT_SCALE)
+				if li >= lut_cut:
+					continue
+				var w: float = lx[li]
+				if w < 0.004:
+					continue
+				sum_w += w
+				sum_h += w * _b_rh[rid]
+				sum_land += w * _b_rland[rid]
+				sum_cold += w * _b_rcold[rid]
+				sum_r += w * _b_rr[rid]
+				sum_g += w * _b_rg[rid]
+				sum_b += w * _b_rb[rid]
+				if w > bw0:
+					bw3 = bw2
+					bi3 = bi2
+					bw2 = bw1
+					bi2 = bi1
+					bw1 = bw0
+					bi1 = bi0
+					bw0 = w
+					bi0 = rid
+				elif w > bw1:
+					bw3 = bw2
+					bi3 = bi2
+					bw2 = bw1
+					bi2 = bi1
+					bw1 = w
+					bi1 = rid
+				elif w > bw2:
+					bw3 = bw2
+					bi3 = bi2
+					bw2 = w
+					bi2 = rid
+				elif w > bw3:
+					bw3 = w
+					bi3 = rid
+		var idx: int = row_off + gx
+		if sum_w <= 0.0:
+			heights[idx] = 0.0
+			_b_land[idx] = 0.0
+			_b_col_acc[idx] = Color(0.1235, 0.2196, 0.2667, 1.0)
 			continue
-		var c: Vector2 = base_center(r_s)
-		var sr: float = settle_radius_px(s)
-		var hc: float = maxf(0.85, height_at(c.x, c.y, true))
-		var reach: float = sr * 2.1 + step * 2.0
-		var gx0: int = maxi(0, int(floor((c.x - reach) / step)))
-		var gx1: int = mini(cols - 1, int(ceil((c.x + reach) / step)))
-		var gy0: int = maxi(0, int(floor((c.y - reach) / step)))
-		var gy1: int = mini(rows - 1, int(ceil((c.y + reach) / step)))
-		for gy: int in range(gy0, gy1 + 1):
-			var my: float = minf(float(gy) * step, map_h)
-			for gx: int in range(gx0, gx1 + 1):
-				var mx: float = minf(float(gx) * step, map_w)
-				var d: float = Vector2(mx, my).distance_to(c)
-				if d >= reach:
-					continue
-				var t: float = clampf((d - sr * 1.0) / maxf(1.0, sr * 1.1), 0.0, 1.0)
-				var k: float = 1.0 - t * t * (3.0 - 2.0 * t)
-				heights[gy * cols + gx] = lerpf(heights[gy * cols + gx], hc, k)
-	# Vertex buffers: positions, normals, UVs, colours, nearest-region weights.
-	var n_vert: int = cols * rows
-	verts.resize(n_vert)
-	norms.resize(n_vert)
-	uvs.resize(n_vert)
-	biome_cols.resize(n_vert)
-	region_ids.resize(n_vert * 4)
-	region_w.resize(n_vert * 4)
-	for gy: int in range(rows):
-		var my: float = minf(float(gy) * step, map_h)
-		var row_est: float = (my - HEX_R * 1.15) / (1.5 * HEX_R)
-		var yc: int = int(round(row_est))
-		for gx: int in range(cols):
-			var mx: float = minf(float(gx) * step, map_w)
-			var idx: int = gy * cols + gx
-			var h: float = heights[idx]
-			verts[idx] = Vector3(origin.x + mx, h, origin.z + my)
-			uvs[idx] = Vector2(mx / 32.0, my / 32.0)
-			# Normals from neighbouring heights.
-			var hl: float = heights[gy * cols + maxi(0, gx - 1)]
-			var hr: float = heights[gy * cols + mini(cols - 1, gx + 1)]
-			var hu: float = heights[maxi(0, gy - 1) * cols + gx]
-			var hd: float = heights[mini(rows - 1, gy + 1) * cols + gx]
-			norms[idx] = Vector3(hl - hr, 2.0 * step, hu - hd).normalized()
-			# Blend colours and keep the four strongest region neighbours.
-			var col_sum: Color = Color(0.0, 0.0, 0.0)
-			var w_sum: float = 0.0
-			var land_sum: float = 0.0
-			var best_ids: Array[int] = [-1, -1, -1, -1]
-			var best_w: Array[float] = [0.0, 0.0, 0.0, 0.0]
-			for dy: int in range(-1, 2):
-				var yy: int = yc + dy
-				if yy < 0 or yy >= world.height:
-					continue
-				var xf: float = (mx - step_x * 0.5) / step_x - 0.5 * float(yy & 1)
-				var xx0: int = int(floor(xf))
-				for dx: int in range(-1, 2):
-					var xx: int = xx0 + dx
-					if xx < 0 or xx >= world.width:
-						continue
-					var r: RegionState = world.region_at(xx, yy)
-					if r == null:
-						continue
-					var dd: Vector2 = base_center(r) - Vector2(mx, my)
-					var w: float = exp(-(dd.x * dd.x + dd.y * dd.y) / (SIGMA * SIGMA))
-					if w < 0.004:
-						continue
-					col_sum += r_col[r.id] * w
-					w_sum += w
-					land_sum += w * r_land[r.id]
-					if w > best_w[3]:
-						var slot: int = 3
-						while slot > 0 and w > best_w[slot - 1]:
-							best_w[slot] = best_w[slot - 1]
-							best_ids[slot] = best_ids[slot - 1]
-							slot -= 1
-						best_w[slot] = w
-						best_ids[slot] = r.id
-			var base_col: Color = col_sum / maxf(w_sum, 0.0001)
-			var land_frac: float = land_sum / maxf(w_sum, 0.0001)
-			# Beaches, underwater shelves, high rock and snowcaps.
-			if land_frac > 0.5 and h < 1.35:
-				var beach_t: float = clampf(1.0 - (h - 0.55) / 0.8, 0.0, 1.0)
-				base_col = base_col.lerp(Color("d9c58f"), beach_t * 0.75)
-			if h < 0.0:
-				var depth_t: float = clampf(-h / 4.0, 0.0, 1.0)
-				var floor_col: Color = Color("2d7784").lerp(Color("0d3144"), depth_t)
-				base_col = base_col.lerp(floor_col, 0.75)
-			elif h > 19.0:
-				var rock_t: float = clampf((h - 19.0) / 12.0, 0.0, 1.0)
-				base_col = base_col.lerp(Color("8f8c85"), rock_t * 0.75)
-				if h > 27.5:
-					base_col = base_col.lerp(Color("e8ecf0"), clampf((h - 27.5) / 6.0, 0.0, 0.8))
-			# Per-vertex natural mottling so neighbouring cells never look identical.
-			var mott: float = 0.92 + 0.16 * vnoise(mx * 0.19, my * 0.19, 313)
-			base_col = Color(base_col.r * mott, base_col.g * mott, base_col.b * mott)
-			biome_cols[idx] = base_col
-			var norm_w: float = maxf(0.0001, best_w[0] + best_w[1] + best_w[2] + best_w[3])
-			for k: int in range(4):
-				region_ids[idx * 4 + k] = best_ids[k]
-				region_w[idx * 4 + k] = best_w[k] / norm_w
+		var inv_w: float = 1.0 / sum_w
+		var land_frac: float = sum_land * inv_w
+		var h: float = sum_h * inv_w
+		_b_land[idx] = land_frac
+		_b_col_acc[idx] = Color(sum_r * inv_w, sum_g * inv_w, sum_b * inv_w, 1.0)
+		var nw: float = bw0 + bw1 + bw2 + bw3
+		if nw < 0.0001:
+			nw = 0.0001
+		var inv_n: float = 1.0 / nw
+		var b4: int = idx * 4
+		region_ids[b4] = bi0
+		region_ids[b4 + 1] = bi1
+		region_ids[b4 + 2] = bi2
+		region_ids[b4 + 3] = bi3
+		region_w[b4] = bw0 * inv_n
+		region_w[b4 + 1] = bw1 * inv_n
+		region_w[b4 + 2] = bw2 * inv_n
+		region_w[b4 + 3] = bw3 * inv_n
+		var hb: float = h
+		var lf: float = land_frac
+		# Organic shoreline: near the coast, warp the land/water weight with
+		# noise so the waterline meanders instead of following grid cells.
+		var coast_band: float = clampf(1.0 - absf(land_frac - 0.35) * 2.3, 0.0, 1.0)
+		if coast_band > 0.0:
+			var fnx: float = mx * 0.045 + 3.0
+			var fny: float = my * 0.045 - 7.0
+			var cnz: float = 0.0
+			var canz: float = 0.5
+			for _oc: int in range(2):
+				var cfx: float = floor(fnx)
+				var cfy: float = floor(fny)
+				var cix: int = int(cfx) & 255
+				var ciy: int = int(cfy) & 255
+				var cfrx: float = fnx - cfx
+				var cfry: float = fny - cfy
+				var cux: float = cfrx * cfrx * (3.0 - 2.0 * cfrx)
+				var cuy: float = cfry * cfry * (3.0 - 2.0 * cfry)
+				var cp0: int = pr[cix]
+				var cp1: int = pr[cix + 1]
+				cnz += lerpf(lerpf(va[pr[cp0 + ciy]], va[pr[cp1 + ciy]], cux), lerpf(va[pr[cp0 + ciy + 1]], va[pr[cp1 + ciy + 1]], cux), cuy) * canz
+				canz *= 0.5
+				fnx = fnx * 2.03 + 17.1
+				fny = fny * 2.03 - 9.7
+			cnz = cnz / 0.75 - 0.5
+			lf = clampf(land_frac + cnz * 0.72 * coast_band, 0.0, 1.0)
+		if lf > 0.35:
+			# Hills and ridges from noise, stronger high up.
+			var relief: float = clampf((hb - 4.0) / 18.0, 0.0, 1.0)
+			var amp: float = 1.1 + 6.5 * relief
+			var n: float = 0.0
+			var n2: float = 0.0
+			# Inline fast fbm for two octave groups.
+			var fxn: float = mx * 0.026
+			var fyn: float = my * 0.026
+			var tn: float = 0.0
+			var an: float = 0.5
+			for _o: int in range(3):
+				var fxf: float = floor(fxn)
+				var fyf: float = floor(fyn)
+				var ixn: int = int(fxf) & 255
+				var iyn: int = int(fyf) & 255
+				var fxr: float = fxn - fxf
+				var fyr: float = fyn - fyf
+				var uxn: float = fxr * fxr * (3.0 - 2.0 * fxr)
+				var uyn: float = fyr * fyr * (3.0 - 2.0 * fyr)
+				var p0n: int = pr[ixn]
+				var p1n: int = pr[ixn + 1]
+				tn += lerpf(lerpf(va[pr[p0n + iyn]], va[pr[p1n + iyn]], uxn), lerpf(va[pr[p0n + iyn + 1]], va[pr[p1n + iyn + 1]], uxn), uyn) * an
+				an *= 0.5
+				fxn = fxn * 2.03 + 17.1
+				fyn = fyn * 2.03 - 9.7
+			n = tn / 0.875 - 0.5
+			var fxn2: float = mx * 0.085 + 5.0
+			var fyn2: float = my * 0.085 - 3.0
+			var tn2: float = 0.0
+			var an2: float = 0.5
+			for _o2: int in range(2):
+				var fxf2: float = floor(fxn2)
+				var fyf2: float = floor(fyn2)
+				var ixn2: int = int(fxf2) & 255
+				var iyn2: int = int(fyf2) & 255
+				var fxr2: float = fxn2 - fxf2
+				var fyr2: float = fyn2 - fyf2
+				var uxn2: float = fxr2 * fxr2 * (3.0 - 2.0 * fxr2)
+				var uyn2: float = fyr2 * fyr2 * (3.0 - 2.0 * fyr2)
+				var p0n2: int = pr[ixn2]
+				var p1n2: int = pr[ixn2 + 1]
+				tn2 += lerpf(lerpf(va[pr[p0n2 + iyn2]], va[pr[p1n2 + iyn2]], uxn2), lerpf(va[pr[p0n2 + iyn2 + 1]], va[pr[p1n2 + iyn2 + 1]], uxn2), uyn2) * an2
+				an2 *= 0.5
+				fxn2 = fxn2 * 2.03 + 17.1
+				fyn2 = fyn2 * 2.03 - 9.7
+			n2 = tn2 / 0.75 - 0.5
+			h = hb + lf * (n * amp * 2.0 + n2 * (0.5 + relief * 1.4))
+			# Soft floor: beaches rise smoothly from the waterline instead of
+			# forming a flat clamped shelf.
+			var min_h: float = 0.18 + 1.05 * clampf((lf - 0.35) / 0.42, 0.0, 1.0)
+			if h < min_h + 0.35:
+				var dh: float = h - min_h
+				h = min_h + 0.5 * (dh + sqrt(dh * dh + 0.25))
+		else:
+			# Shallow shelf between the sea floor and the shore.
+			var shelf_t: float = clampf(lf / 0.35, 0.0, 1.0)
+			var st2: float = shelf_t * shelf_t * (3.0 - 2.0 * shelf_t)
+			h = lerpf(hb, -0.2, st2)
+		heights[idx] = h
+
+
+func step_heights(budget_usec: int) -> bool:
+	var t0: int = Time.get_ticks_usec()
+	while _b_row < rows:
+		_height_row(_b_row)
+		_b_row += 1
+		if Time.get_ticks_usec() - t0 >= budget_usec:
+			break
+	return _b_row >= rows
+
+
+func _flatten_one(s: SettlementState) -> void:
+	var r_s: RegionState = world.region(s.region_id)
+	if r_s == null:
+		return
+	var c: Vector2 = base_center(r_s)
+	var sr: float = settle_radius_px(s)
+	var hc: float = maxf(0.85, height_at(c.x, c.y, true))
+	var reach: float = sr * 2.1 + step * 2.0
+	var gx0: int = maxi(0, int(floor((c.x - reach) / step)))
+	var gx1: int = mini(cols - 1, int(ceil((c.x + reach) / step)))
+	var gy0: int = maxi(0, int(floor((c.y - reach) / step)))
+	var gy1: int = mini(rows - 1, int(ceil((c.y + reach) / step)))
+	for gy: int in range(gy0, gy1 + 1):
+		var dy: float = float(gy) * step - c.y
+		var row_off: int = gy * cols
+		for gx: int in range(gx0, gx1 + 1):
+			var dx: float = float(gx) * step - c.x
+			var d: float = sqrt(dx * dx + dy * dy)
+			if d >= reach:
+				continue
+			var t: float = clampf((d - sr * 1.0) / maxf(1.0, sr * 1.1), 0.0, 1.0)
+			var k: float = 1.0 - t * t * (3.0 - 2.0 * t)
+			var ix: int = row_off + gx
+			heights[ix] = lerpf(heights[ix], hc, k)
+
+
+func step_flatten(budget_usec: int) -> bool:
+	var t0: int = Time.get_ticks_usec()
+	var n: int = world.settlements.size()
+	while _b_flatten_i < n:
+		_flatten_one(world.settlements[_b_flatten_i])
+		_b_flatten_i += 1
+		if Time.get_ticks_usec() - t0 >= budget_usec:
+			break
+	return _b_flatten_i >= n
+
+
+func _vertex_row(gy: int) -> void:
+	var my: float = minf(float(gy) * step, map_h)
+	var row_off: int = gy * cols
+	var row_u: int = maxi(0, gy - 1) * cols
+	var row_d: int = mini(rows - 1, gy + 1) * cols
+	for gx: int in range(cols):
+		var mx: float = minf(float(gx) * step, map_w)
+		var idx: int = row_off + gx
+		var h: float = heights[idx]
+		verts[idx] = Vector3(origin.x + mx, h, origin.z + my)
+		uvs[idx] = Vector2(mx / 32.0, my / 32.0)
+		var hl: float = heights[row_off + maxi(0, gx - 1)]
+		var hr: float = heights[row_off + mini(cols - 1, gx + 1)]
+		var hu: float = heights[row_u + gx]
+		var hd: float = heights[row_d + gx]
+		norms[idx] = Vector3(hl - hr, 2.0 * step, hu - hd).normalized()
+		var base_col: Color = _b_col_acc[idx]
+		# Beaches, underwater shelves, high rock and snowcaps.
+		if h > 0.0 and h < 1.5:
+			var beach_t: float = clampf(1.0 - h / 1.5, 0.0, 1.0)
+			base_col = base_col.lerp(Color("d9c58f"), clampf(beach_t * 1.5, 0.0, 0.8))
+		if h < 0.0:
+			var depth_t: float = clampf(-h / 4.0, 0.0, 1.0)
+			var floor_col: Color = Color("2d7784").lerp(Color("0d3144"), depth_t)
+			base_col = base_col.lerp(floor_col, 0.75)
+		elif h > 19.0:
+			var rock_t: float = clampf((h - 19.0) / 12.0, 0.0, 1.0)
+			base_col = base_col.lerp(Color("8f8c85"), rock_t * 0.75)
+			if h > 27.5:
+				base_col = base_col.lerp(Color("e8ecf0"), clampf((h - 27.5) / 6.0, 0.0, 0.8))
+		# Per-vertex natural mottling so neighbouring cells never look identical.
+		var mott: float = 0.92 + 0.16 * _fast_vnoise(mx * 0.19, my * 0.19)
+		base_col = Color(base_col.r * mott, base_col.g * mott, base_col.b * mott, 1.0)
+		biome_cols[idx] = base_col
+
+
+func step_vertices(budget_usec: int) -> bool:
+	var t0: int = Time.get_ticks_usec()
+	while _b_vrow < rows:
+		_vertex_row(_b_vrow)
+		_b_vrow += 1
+		if Time.get_ticks_usec() - t0 >= budget_usec:
+			break
+	return _b_vrow >= rows
+
+
+func finish_mesh() -> void:
 	# Indices (clockwise seen from above).
-	indices.resize((cols - 1) * (rows - 1) * 6)
+	var n_idx: int = (cols - 1) * (rows - 1) * 6
+	indices.resize(n_idx)
 	var ip: int = 0
 	for gy: int in range(rows - 1):
+		var row_off: int = gy * cols
 		for gx: int in range(cols - 1):
-			var a: int = gy * cols + gx
+			var a: int = row_off + gx
 			var b: int = a + 1
 			var c: int = a + cols + 1
 			var d: int = a + cols
@@ -347,6 +623,17 @@ func build(p_world: WorldState, quality: String = "high") -> void:
 	current_layer = "terrain"
 	mesh = ArrayMesh.new()
 	_rebuild_surface(biome_cols)
+
+
+func build(p_world: WorldState, quality: String = "high") -> void:
+	begin_build(p_world, quality)
+	while not step_heights(1 << 30):
+		pass
+	while not step_flatten(1 << 30):
+		pass
+	while not step_vertices(1 << 30):
+		pass
+	finish_mesh()
 
 
 func _rebuild_surface(cols_arr: PackedColorArray) -> void:
@@ -364,7 +651,6 @@ func _rebuild_surface(cols_arr: PackedColorArray) -> void:
 static func settle_radius_px(s: SettlementState) -> float:
 	var rank: int = 1
 	match s.tier:
-		"Village": rank = 1
 		"Large Village": rank = 2
 		"Town": rank = 3
 		"City": rank = 4
@@ -385,14 +671,13 @@ func height_at(mx: float, my: float, raw_grid: bool = false) -> float:
 	var y1: int = mini(y0 + 1, rows - 1)
 	var tx: float = clampf(fx - float(x0), 0.0, 1.0)
 	var ty: float = clampf(fy - float(y0), 0.0, 1.0)
-	var h00: float = heights[y0 * cols + x0]
-	var h10: float = heights[y0 * cols + x1]
-	var h01: float = heights[y1 * cols + x0]
-	var h11: float = heights[y1 * cols + x1]
-	var h: float = lerpf(lerpf(h00, h10, tx), lerpf(h01, h11, tx), ty)
-	if raw_grid:
-		return h
-	return h
+	var r0: int = y0 * cols
+	var r1: int = y1 * cols
+	var h00: float = heights[r0 + x0]
+	var h10: float = heights[r0 + x1]
+	var h01: float = heights[r1 + x0]
+	var h11: float = heights[r1 + x1]
+	return lerpf(lerpf(h00, h10, tx), lerpf(h01, h11, tx), ty)
 
 
 ## World position for a map-pixel point, including terrain height.
@@ -406,23 +691,30 @@ func apply_layer_colors(layer: String, layer_cols: PackedColorArray, mix_amount:
 	if mesh == null:
 		return
 	var n: int = cols * rows
-	var out: PackedColorArray = PackedColorArray()
-	out.resize(n)
+	var cols_arr: PackedColorArray = PackedColorArray()
+	cols_arr.resize(n)
 	if layer == "terrain" or mix_amount <= 0.001 or layer_cols.size() <= 0:
 		for i: int in range(n):
-			out[i] = biome_cols[i]
+			cols_arr[i] = biome_cols[i]
 	else:
+		var n_cols: int = layer_cols.size()
 		for i: int in range(n):
-			var cc: Color = Color(0.0, 0.0, 0.0)
 			var base_i: int = i * 4
+			var cr: float = 0.0
+			var cg: float = 0.0
+			var cb: float = 0.0
 			for k: int in range(4):
 				var rid: int = region_ids[base_i + k]
 				var w: float = region_w[base_i + k]
-				if rid >= 0 and rid < layer_cols.size() and w > 0.0:
-					cc += layer_cols[rid] * w
+				if rid >= 0 and rid < n_cols and w > 0.0:
+					var lc: Color = layer_cols[rid]
+					cr += lc.r * w
+					cg += lc.g * w
+					cb += lc.b * w
 			var biome: Color = biome_cols[i]
-			out[i] = biome.lerp(cc, mix_amount)
-	_rebuild_surface(out)
+			var out_c: Color = Color(biome.r + (cr - biome.r) * mix_amount, biome.g + (cg - biome.g) * mix_amount, biome.b + (cb - biome.b) * mix_amount, 1.0)
+			cols_arr[i] = out_c
+	_rebuild_surface(cols_arr)
 
 
 func surface_vertex_count() -> int:

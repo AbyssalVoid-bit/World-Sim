@@ -19,7 +19,7 @@ const FOV_DEG: float = 36.0
 const NEAR_PLANE: float = 1.0
 const FAR_PLANE: float = 3600.0
 const MAX_ZOOM_FACTOR: float = 26.0
-const CHUNK_PX: float = 150.0
+const CHUNK_PX: float = 200.0
 
 var host_map: WorldMap = null
 var world: WorldState = null
@@ -166,7 +166,7 @@ func _setup_viewport() -> void:
 	sun.name = "Sun"
 	sun.rotation_degrees = Vector3(-47.0, -36.0, 0.0)
 	sun.light_color = Color(1.0, 0.94, 0.82)
-	sun.light_energy = 1.35
+	sun.light_energy = 1.22
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun.directional_shadow_max_distance = 380.0
@@ -234,7 +234,7 @@ func _setup_environment() -> void:
 	environment.ambient_light_sky_contribution = 1.0
 	environment.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	environment.tonemap_exposure = 1.08
+	environment.tonemap_exposure = 1.02
 	environment.tonemap_white = 1.25
 	environment.fog_enabled = true
 	environment.fog_mode = Environment.FOG_MODE_DEPTH
@@ -348,11 +348,13 @@ func apply_settings(settings: Dictionary) -> void:
 	else:
 		quality = q
 		_preset_low = q == "low"
-		shadows_enabled = q != "low" if q != "medium" else true
+		shadows_enabled = q != "low"
 		foliage_density = 1.0 if q == "high" else (0.72 if q == "medium" else 0.42)
 		render_scale = 1.0 if q == "high" else (0.9 if q == "medium" else 0.78)
 		rich_people = q != "low"
 		auto_performance = bool(settings.get("auto_performance", true))
+	_dyn_scale = 1.0
+	_dyn_shadows_off = false
 	_apply_quality_now()
 	if _active and _built:
 		# Foliage density and character extras depend on quality: rebuild lazily.
@@ -464,6 +466,13 @@ func _cam_state_for(pan: Vector2, zoom_v: float, vc: Vector2, vsz: Vector2, fit_
 	var ox: float = -dx * (2.0 * dist * tan_half * aspect / vsz_x)
 	var oy: float = dy * (2.0 * dist * tan_half / vsz_y)
 	var pos: Vector3 = target + dir * dist + basis.x * ox + basis.y * oy
+	# Never let the camera sink into a hill when rotated or tilted low.
+	if terrain != null and terrain_ready:
+		var cam_mx: float = clampf(pos.x - o.x, 0.0, map_w)
+		var cam_my: float = clampf(pos.z - o.z, 0.0, map_h)
+		var floor_y: float = terrain.height_at(cam_mx, cam_my) + 2.2
+		if pos.y < floor_y:
+			pos.y = floor_y
 	var xf: Transform3D = Transform3D(basis, pos)
 	# Godot's create_perspective takes the vertical FOV in degrees.
 	var proj: Projection = Projection.create_perspective(FOV_DEG, aspect, NEAR_PLANE, FAR_PLANE)
@@ -668,12 +677,35 @@ func _build_world_async(token: int) -> void:
 	await get_tree().process_frame
 	if token != _build_token or world == null or not is_inside_tree():
 		return
-	# --- Terrain ---
+	# --- Terrain: time-sliced so no single frame stalls while it is generated. ---
 	terrain = TerrainKit3D.new()
-	terrain.build(world, quality)
+	terrain.begin_build(world, quality)
+	while not terrain.step_heights(6000):
+		if not is_inside_tree():
+			return
+		await get_tree().process_frame
+		if token != _build_token or not is_inside_tree():
+			return
+	while not terrain.step_flatten(6000):
+		if not is_inside_tree():
+			return
+		await get_tree().process_frame
+		if token != _build_token or not is_inside_tree():
+			return
+	# Heights are final now: the camera and picking can use real terrain while
+	# the vertex colours and mesh surface are still being finished.
+	terrain_ready = true
+	_c_terrain_id = 0
+	_ensure_cam()
+	while not terrain.step_vertices(7000):
+		if not is_inside_tree():
+			return
+		await get_tree().process_frame
+		if token != _build_token or not is_inside_tree():
+			return
+	terrain.finish_mesh()
 	if token != _build_token:
 		return
-	terrain_ready = true
 	terrain_node = MeshInstance3D.new()
 	terrain_node.name = "Terrain"
 	terrain_node.mesh = terrain.mesh
@@ -713,6 +745,8 @@ func _build_world_async(token: int) -> void:
 	if token != _build_token:
 		return
 	# --- People ---
+	for s2: SettlementState in world.settlements:
+		_settle_sigs[s2.id] = _settlement_signature(s2)
 	_build_characters()
 	_built = true
 	_char_sig = _compute_char_sig()
@@ -861,7 +895,7 @@ func _build_vegetation(token: int) -> void:
 				if pick <= acc:
 					kind = str(kinds[ki])
 					break
-			var variant: int = rng.randi_range(0, 2)
+			var variant: int = rng.randi_range(0, 1)
 			var sc: float = rng.randf_range(0.8, 1.45) * (0.72 if kind == "palm" else 1.0) * (0.8 if kind == "acacia" else 1.0)
 			var rot: float = rng.randf_range(0.0, TAU)
 			var tint: float = rng.randf()
@@ -887,7 +921,7 @@ func _build_vegetation(token: int) -> void:
 			if terrain.height_at(clampf(mx2, 0.0, map_w), clampf(my2, 0.0, map_h)) < 0.9:
 				continue
 			var ck2: Vector2i = _chunk_key(mx2, my2)
-			var k2: String = "bush|%d|%d|%d" % [rng.randi_range(0, 3), ck2.x, ck2.y]
+			var k2: String = "bush|%d|%d|%d" % [rng.randi_range(0, 2), ck2.x, ck2.y]
 			if not bush_buckets.has(k2):
 				bush_buckets[k2] = []
 			(bush_buckets[k2] as Array).append([mx2, my2, rng.randf_range(0.0, TAU), rng.randf_range(0.65, 1.35), rng.randf(), rng.randf()])
@@ -902,7 +936,7 @@ func _build_vegetation(token: int) -> void:
 			if terrain.height_at(clampf(mx3, 0.0, map_w), clampf(my3, 0.0, map_h)) < 0.5:
 				continue
 			var ck3: Vector2i = _chunk_key(mx3, my3)
-			var k3: String = "rock|%d|%d|%d" % [rng.randi_range(0, 3), ck3.x, ck3.y]
+			var k3: String = "rock|%d|%d|%d" % [rng.randi_range(0, 2), ck3.x, ck3.y]
 			if not rock_buckets.has(k3):
 				rock_buckets[k3] = []
 			(rock_buckets[k3] as Array).append([mx3, my3, rng.randf_range(0.0, TAU), rng.randf_range(0.7, 1.9), rng.randf(), rng.randf()])
@@ -971,6 +1005,10 @@ func _add_chunk_multimesh(items: Array, mesh: ArrayMesh, material: Material, is_
 	var mm: MultiMesh = MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_custom_data = true
+	# Godot 4.8 Compatibility renders mesh vertex colours black on a MultiMesh
+	# that uses custom data without instance colours (issue #125906). White
+	# instance colours avoid that and leave the vertex colours unchanged.
+	mm.use_colors = true
 	mm.mesh = mesh
 	mm.instance_count = items.size()
 	var o: Vector3 = _map_origin()
@@ -991,6 +1029,7 @@ func _add_chunk_multimesh(items: Array, mesh: ArrayMesh, material: Material, is_
 		var wp: Vector3 = Vector3(o.x + mx, h + y_off, o.z + my)
 		var basis: Basis = Basis(Vector3.UP, rot).scaled(Vector3(sc, sc, sc))
 		mm.set_instance_transform(i, Transform3D(basis, wp))
+		mm.set_instance_color(i, Color(1.0, 1.0, 1.0))
 		mm.set_instance_custom_data(i, Color(float(it[4]), float(it[5]), 0.0, 1.0))
 		min_x = minf(min_x, wp.x)
 		max_x = maxf(max_x, wp.x)
@@ -1124,7 +1163,7 @@ func _rebuild_settlement(s: SettlementState) -> void:
 	if not reduced_motion and quality != "low" and not vents.is_empty():
 		var max_vents: int = 2 if quality == "high" else 1
 		for vi: int in range(mini(max_vents, vents.size())):
-			var p: GPUParticles3D = _make_smoke_particles(vents[vi])
+			var p: CPUParticles3D = _make_smoke_particles(vents[vi])
 			if p != null:
 				fx_root.add_child(p)
 				rec["particles"].append(p)
@@ -1190,10 +1229,12 @@ func _make_sail_mesh(radius: float) -> ArrayMesh:
 	return k.commit()
 
 
-func _make_smoke_particles(pos: Vector3) -> GPUParticles3D:
-	var p: GPUParticles3D = GPUParticles3D.new()
+## CPU particles keep chimney smoke working on every renderer, including
+## GL Compatibility on Windows and WebGL 2 where GPU particles are limited.
+func _make_smoke_particles(pos: Vector3) -> CPUParticles3D:
+	var p: CPUParticles3D = CPUParticles3D.new()
 	p.name = "Smoke"
-	p.amount = 10
+	p.amount = 9
 	p.lifetime = 4.5
 	p.preprocess = 2.5
 	p.randomness = 0.6
@@ -1201,32 +1242,28 @@ func _make_smoke_particles(pos: Vector3) -> GPUParticles3D:
 	p.fixed_fps = 30
 	p.emitting = true
 	p.position = pos
+	p.local_coords = false
 	p.visibility_aabb = AABB(Vector3(-5.0, -1.0, -5.0), Vector3(10.0, 16.0, 10.0))
 	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var pm: ParticleProcessMaterial = ParticleProcessMaterial.new()
-	pm.direction = Vector3(0.25, 1.0, 0.1)
-	pm.spread = 14.0
-	pm.initial_velocity_min = 0.8
-	pm.initial_velocity_max = 1.6
-	pm.gravity = Vector3(0.32, 0.22, 0.12)
-	pm.scale_min = 0.7
-	pm.scale_max = 1.5
-	pm.angle_min = -180.0
-	pm.angle_max = 180.0
+	p.direction = Vector3(0.25, 1.0, 0.1)
+	p.spread = 14.0
+	p.initial_velocity_min = 0.8
+	p.initial_velocity_max = 1.6
+	p.gravity = Vector3(0.32, 0.22, 0.12)
+	p.scale_amount_min = 0.7
+	p.scale_amount_max = 1.5
+	p.angle_min = -180.0
+	p.angle_max = 180.0
 	var curve: Curve = Curve.new()
 	curve.add_point(Vector2(0.0, 0.35))
 	curve.add_point(Vector2(0.35, 1.0))
 	curve.add_point(Vector2(1.0, 2.0))
-	var ct: CurveTexture = CurveTexture.new()
-	ct.curve = curve
-	pm.scale_curve = ct
+	p.scale_amount_curve = curve
 	var grad: Gradient = Gradient.new()
 	grad.set_color(0, Color(1.0, 1.0, 1.0, 0.55))
 	grad.set_color(1, Color(1.0, 1.0, 1.0, 0.0))
-	var gt: GradientTexture1D = GradientTexture1D.new()
-	gt.gradient = grad
-	pm.color_ramp = gt
-	p.process_material = pm
+	p.color_ramp = grad
+	p.color = Color(1.0, 1.0, 1.0, 1.0)
 	var qm: QuadMesh = QuadMesh.new()
 	qm.size = Vector2(1.25, 1.25)
 	var sm: StandardMaterial3D = StandardMaterial3D.new()
@@ -1238,7 +1275,7 @@ func _make_smoke_particles(pos: Vector3) -> GPUParticles3D:
 	sm.albedo_color = Color(0.9, 0.88, 0.84, 0.42)
 	sm.disable_receive_shadows = true
 	qm.material = sm
-	p.draw_pass_1 = qm
+	p.mesh = qm
 	return p
 
 
@@ -1293,7 +1330,9 @@ func _build_characters() -> void:
 		var civ: CivilizationState = world.civ(s.civ_id)
 		var anchors: Dictionary = _settle_anchors.get(s.id, {})
 		if anchors.is_empty():
-			continue
+			var c_fb: Vector2 = TerrainKit3D.base_center(r_s)
+			anchors = {"home": [], "work": [], "field": [], "plaza": c_fb, "sr": TerrainKit3D.settle_radius_px(s), "center": c_fb}
+			_settle_anchors[s.id] = anchors
 		var center: Vector2 = anchors["center"]
 		var sr: float = float(anchors.get("sr", 12.0))
 		var homes: Array = anchors.get("home", [])
@@ -1360,8 +1399,13 @@ func _build_characters() -> void:
 		var mm: MultiMesh = MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.use_custom_data = true
+		# See _add_chunk_multimesh: white instance colours keep vertex colours
+		# correct in the Compatibility renderer when custom data is enabled.
+		mm.use_colors = true
 		mm.mesh = _get_char_mesh(variant)
 		mm.instance_count = states.size()
+		for ci0: int in range(states.size()):
+			mm.set_instance_color(ci0, Color(1.0, 1.0, 1.0))
 		var mmi: MultiMeshInstance3D = MultiMeshInstance3D.new()
 		mmi.name = "People_" + variant
 		mmi.multimesh = mm
@@ -1412,6 +1456,8 @@ func _make_char_state(sid: int, cid: int, vi: int, palette_index: int, _buckets:
 
 func _update_characters(delta: float, force_place: bool = false) -> void:
 	if _chars.is_empty() or terrain == null:
+		return
+	if not force_place and not show_citizens:
 		return
 	var o: Vector3 = _map_origin()
 	var anim: float = 0.0 if reduced_motion else 1.0
@@ -1624,7 +1670,10 @@ func _process(delta: float) -> void:
 		var s: SettlementState = world.settlement(sid)
 		if s != null:
 			_rebuild_settlement(s)
-	if _pending_char_rebuild:
+		if _settle_dirty.is_empty():
+			# Rebuild crowds only once every town has its new anchors.
+			_pending_char_rebuild = true
+	if _pending_char_rebuild and _settle_dirty.is_empty():
 		_pending_char_rebuild = false
 		_build_characters()
 	# Windmill sails.
@@ -1748,28 +1797,42 @@ func _update_governor(delta: float) -> void:
 	if avg_ms > 20.5:
 		_gov_slow_streak += 1
 		_gov_fast_streak = 0
+		if _gov_slow_streak >= 2:
+			_gov_slow_streak = 0
+			_shed_load()
 	else:
 		_gov_slow_streak = 0
 		if avg_ms < 12.5:
 			_gov_fast_streak += 1
 		else:
 			_gov_fast_streak = 0
-	if _gov_slow_streak >= 2:
-		_gov_slow_streak = 0
-		if _dyn_scale > 0.56:
-			_dyn_scale = maxf(0.55, _dyn_scale - 0.08)
-			_apply_quality_now()
-			return
-		if not _dyn_shadows_off and shadows_enabled and _gov_slow_streak >= 0:
-			_dyn_shadows_off = true
-			_apply_quality_now()
-			_apply_shadow_flags()
-			return
-	if _gov_fast_streak >= 3:
-		_gov_fast_streak = 0
-		if _dyn_scale < 1.0:
-			_dyn_scale = minf(1.0, _dyn_scale + 0.05)
-			_apply_quality_now()
+		if _gov_fast_streak >= 3:
+			_gov_fast_streak = 0
+			_restore_load()
+
+
+func _shed_load() -> void:
+	if _dyn_scale > 0.56:
+		_dyn_scale = maxf(0.55, _dyn_scale - 0.08)
+		_apply_quality_now()
+		return
+	if shadows_enabled and not _dyn_shadows_off:
+		_dyn_shadows_off = true
+		_apply_shadow_flags()
+		return
+	if quality != "low" and foliage_density > 0.45:
+		foliage_density = maxf(0.4, foliage_density - 0.25)
+		_apply_quality_now()
+		_build_vegetation(_build_token)
+
+
+func _restore_load() -> void:
+	if _dyn_scale < 1.0:
+		_dyn_scale = minf(1.0, _dyn_scale + 0.05)
+		_apply_quality_now()
+	elif _dyn_shadows_off:
+		_dyn_shadows_off = false
+		_apply_shadow_flags()
 
 
 func _apply_shadow_flags() -> void:
@@ -1785,7 +1848,6 @@ func _apply_shadow_flags() -> void:
 			var gi2: GeometryInstance3D = c2 as GeometryInstance3D
 			if gi2 != null:
 				gi2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if (shadows_enabled and not _dyn_shadows_off) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_apply_veg_quality()
 	_apply_quality_now()
 
 

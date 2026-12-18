@@ -352,9 +352,16 @@ them.
 - **High contrast** — brighter text and borders, stronger map outlines, darker title backdrop.
 - **Colorblind-safe realm palette** — replaces realm colours with a palette that stays distinct for
   the most common forms of colour blindness, everywhere realm colours appear.
-- **Graphics quality** — Low, Medium, or High. Low draws simple flat terrain and fewer details;
-  Medium adds textured land, forests and buildings; High adds rich shading, shadows, animated
-  citizens, caravans, boats and weather.
+- **Graphics quality** — Low, Medium, High, or Custom. Low uses a coarser 3D terrain, fewer
+trees, no grass, shadows, fog or smoke and a lower render scale; Medium balances detail and
+speed; High adds finer terrain, full foliage, larger shadows, glow, fog and more townsfolk.
+Custom exposes separate **Shadows**, **Foliage density**, **3D render scale**, **Rich
+citizens** and **Automatic performance** switches. With Automatic performance on, the game
+lowers render scale, then shadows, then foliage when frames stay slow, and restores them
+when frames are fast again.
+- **3D camera** — drag to pan, scroll to zoom toward the cursor, Q / E (or the rail buttons)
+to rotate, Page Up / Page Down to tilt. Click a settlement, building or citizen to inspect
+it; double-click to focus and zoom onto it.
 - **Animated citizens and traffic** — show or hide moving citizens in settlements, plus caravans
   and boats.
 - **Clouds and drifting weather** — show or hide slow cloud shadows and drifting sea mist.

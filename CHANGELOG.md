@@ -8,6 +8,56 @@ All notable changes to WORLDSEED are recorded here. The format follows
 
 ### Added
 
+- **Real 3D world renderer (`scripts/world3d/`):** the flat map is replaced by a lit 3D scene
+  drawn in a `SubViewport` behind the existing map overlay, so clicks, zoom anchoring, focus,
+  follow, tools and every overlay keep working. A heightfield terrain is built from the real
+  district data (elevation, biome, forest, temperature, rainfall, lakes) with Gaussian blending
+  between districts, noise hills, flattened town sites, noisy organic coastlines, sand
+  beaches, rock and snow caps, and per-vertex colours that blend with all twelve map layers.
+  Water is an animated shader plane; vegetation is instanced with `MultiMesh` chunks: four
+  tree kinds with two variants each (broadleaf, conifer, palm, acacia), bushes, rocks, grass
+  and flowers, with per-instance tint and wind sway. Each settlement is one merged mesh built
+  from its real buildings, tier, wealth, culture, infrastructure and monuments: houses with
+  timber framing, doors, glowing mullioned windows, shutters, roofs and chimneys; barns,
+  mills with turning sails, bakeries, forges with fire glow, kilns, sawmills, mines, quarries,
+  greenhouses, workshops, warehouses, civic halls, temples, waterworks, market stalls, wells,
+  crop fields with fences and livestock, and Great Work monuments. Chimney and forge smoke
+  uses `CPUParticles3D`.
+- **Modeled 3D people with layered clothing (`character_kit.gd`, `character.gdshader`):**
+  eight human silhouettes (tunic, dress, robe, coat, apron, armor, elder, child) with heads,
+  faces, hair, hats, hands, feet, belts, aprons, cloaks, armour and tools. One palette strip
+  texture gives each person eight colours (skin, two cloth colours, hair, accent, dark, light
+  cloth, hat), so a whole crowd is one draw call per silhouette. Appearance is deterministic
+  and follows occupation, class, age, aspiration, culture, religion, wealth, technology,
+  climate and biome. Walk, idle and tool-work animation runs in the vertex shader from
+  per-instance phase, walk, palette and work data. Real selectable citizens and extra
+  townsfolk walk between houses, the plaza, workshops and farm fields; the crowd only updates
+  when visible.
+- **3D camera and presentation:** perspective camera derived from the map's pan and zoom
+  (0.72x to 26x fit), steeper overview easing to a lower angle up close, wheel zoom anchored
+  under the cursor through ground ray intersection, drag panning, **Q / E** rotation and
+  **Page Up / Page Down** tilt (plus HUD buttons), sun and sky fill with directional shadows,
+  procedural sky, fog, filmic tonemapping, glow on High and sky ambient light. Citizens appear
+  from 3.0x fit; territory outlines, labels, army badges and tooltips are projected from 3D.
+- **Graphics presets and adaptive quality:** Low, Medium and High now drive 3D terrain
+  resolution, foliage density, grass, shadows, fog, glow, render scale and smoke; a new
+  **Custom** preset exposes Shadows, Foliage density, 3D render scale, Rich citizens and
+  Automatic performance. The automatic performance governor averages real frame time and
+  sheds load in order (render scale in 0.08 steps down to 0.55, then shadows, then foliage)
+  when frames stay slower than about 49 FPS, and restores it when they stay faster than about
+  80 FPS. The simulation is unchanged and frame-rate independent.
+- **No-stall world building:** terrain generation is staged and time-sliced over frames
+  (after optimisation it costs 0.44 s for a standard High world and 0.68 s for a large High
+  world of 128k triangles on the test VM, versus 2.1 s and 3.3 s before), together with the
+  shared `MeshKit3D`, noise texture and shaders. `tests/world3d_smoke.gd` checks projection,
+  picking, zoom anchoring, rotation, crowd animation, layers, presets, custom settings and
+  world growth; `tests/perf_3d_probe.gd` measures the 3D CPU costs. The web export was checked
+  in headless Chromium with software WebGL 2 (screenshots `docs/screenshots/3d-title.png`,
+  `3d-settlement.png`, `3d-town-closeup.png`); that check found and fixed black MultiMesh
+  vertex colours in the Compatibility renderer (godotengine/godot#125906), a misplaced civic
+  well and grid-shaped coastlines. Details, numbers and limits are in `docs/VISUALS_3D.md`
+  and `docs/PERF_REPORT.md`; the Windows ZIP and web export were rebuilt and the master
+  directive is saved in `docs/MASTER_DIRECTIVE.md`.
 - **Find a realm or settlement (`/` or the left-rail Find… button):** a new directory dialog
   searches living realms and settlements as you type. Realm results match the realm name,
   ruler name or culture; settlement results match the settlement name or realm name. Each row

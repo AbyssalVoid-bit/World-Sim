@@ -105,7 +105,9 @@ heaviest relative map view because it redraws the whole backdrop page; this show
 software rasterizer itself is the limit in this VM. No page or script errors occurred, the
 earlier `Thread must have been started` errors disappeared after the web fallback, and the
 +10 Years step advanced the world from Year 1 to Year 11, updated the inspector and toast,
-and produced clean screenshots. Hardware GPU performance was not tested in this VM.
+and produced clean screenshots. Hardware GPU performance was not tested in this VM. These
+numbers come from the 2D map build before the 3D renderer pass; the 3D measurements are in
+the last section.
 
 ## Correctness checks
 
@@ -118,3 +120,51 @@ and produced clean screenshots. Hardware GPU performance was not tested in this 
 - `tests/run_tests.gd` (full, with 400-year soak): 952 passed, 0 failed.
 - `tests/deep_sim_tests.gd`: 233 passed, 0 failed.
 - `tests/ui_smoke.gd` and `tests/ui_god_smoke.gd`: 0 errors.
+
+## 3D renderer pass (2026-12-18)
+
+The map now renders as a 3D scene (`docs/VISUALS_3D.md`). The simulation is untouched, so the
+simulation results above still apply. The same headless VM (AMD Ryzen 7 3800X, 4 logical
+cores visible, 8 GB RAM, no GPU) ran a new benchmark, `tests/perf_3d_probe.gd`, on a **large**
+world (1399 x 731 m) after 60 simulated years (40 settlements, 3,739 people, 42 armies). Raw
+output is in `docs/perf_3d_probe.txt`. All times are CPU wall time in milliseconds.
+
+| Work item | First 3D build | Final build | Notes |
+|---|---:|---:|---|
+| Terrain, standard world, High | 2057.9 | 439.2 | 85,986 triangles (was 112,350) |
+| Terrain, standard world, Medium / Low | 1366.0 / 701.3 | 294.4 / 175.0 | 55,350 / 32,870 triangles |
+| Terrain, large world, High / Medium / Low | 3337.0 / 2261.3 / 1088.6 | 684.4 / 481.9 / 306.2 | 128,100 / 82,320 / 48,816 triangles |
+| Large world build, frames / wall time | 54 frames (blocking steps) | 87 frames / 1000 ms | staged in 6-7 ms slices; no single frame stalls |
+| Title backdrop build | - | 59 frame slices | |
+| 40 settlement meshes total / worst town | - | 170.6 / 12.6 | one mesh per town, 75,605 triangles total |
+| Character kit, all 8 silhouettes | 23.0 | 14.9 | 6,226 triangles for one of each |
+| Palette strip for 512 people | 0.6 | 0.6 | 4096 x 1 texture |
+| Appearance rules for 160 citizens | 3.1 | 3.0 | deterministic looks |
+| Per-frame crowd update (206 people) | 0.78 | 0.94 | under 1 ms; 0 when citizens are hidden |
+| Per-frame camera update (cached) / selection ring | 0.0 / 0.004 | 0.0 / 0.004 | camera math runs only when pan, zoom or yaw changes |
+| Citizen pick / building pick | 0.70 / 0.60 | 1.03 / 0.46 | per click |
+| Project all 1,000 districts onto the screen | 5.2 | 5.12 | only on selection passes, not every frame |
+| 60 simulated years, large world | 11,410 | 10,534 | simulation only, unchanged by rendering |
+| Resync the 3D view after 60 years | 345 ms / 39 frames | 311 ms / 39 frames | one town rebuild per frame |
+
+Scene complexity on the grown large world (High): 128,100 terrain triangles, 13,508
+vegetation instances in 402 MultiMesh batches, 40 settlement meshes plus 15 mill sail meshes,
+7 character MultiMeshes for 206 people, 44 smoke particle nodes, 1 water mesh: about 511 draw
+batches in the whole world, of which only the part inside the camera frustum and visibility
+ranges is drawn. Foliage chunks were merged from 716 to 402 batches and GPU particle smoke was
+replaced with CPU particles for WebGL 2 compatibility.
+
+What is **not** measured: GPU frame time and FPS. The VM has no GPU, display, OpenGL or
+Vulkan driver, so shaders never run on hardware here. The rebuilt web export was rendered in
+headless Chromium with software WebGL 2 (SwiftShader) at 1440 x 900: the title screen ran at
+3 FPS and a live world at about 1.6 FPS. Those numbers reflect a CPU rasterizer at 1.3
+megapixels and say nothing about an Iris Xe. The claim of 60 FPS on the target laptop is a
+design target, not a measurement; the adaptive governor exists to protect frame rate on
+slower hardware.
+
+The browser pass did verify real rendering: shaders compile and draw, terrain, water, trees,
+flowers, buildings, windows, fields, fences, livestock and coloured people all appear, zoom
+and camera rotation work, and there are no script or page errors. It also exposed three bugs
+that headless tests could not see, all fixed: black vertex colours on MultiMeshes in the
+Compatibility renderer, the civic well drawn at the world origin, and stair-stepped
+coastlines.

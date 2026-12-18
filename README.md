@@ -2,7 +2,7 @@
 
 **A living world that writes its own history.**
 
-WORLDSEED is a 2D civilization simulation built with **Godot 4.8 Stable** and **GDScript**.
+WORLDSEED is a 3D civilization simulation built with **Godot 4.8 Stable** and **GDScript**.
 Nothing is scripted: every person, field, price, treaty, and feud comes from a deterministic
 seeded simulation. Watch civilizations rise and fall as an **Observer**, nudge a troubled world
 as a **Steward**, govern a single realm as its ruler in **Manage** mode, or reshape land, faith,
@@ -10,7 +10,7 @@ culture, governments and history directly in **God Mode**.
 
 ## Download and play (Windows, no install)
 
-**[Download WORLDSEED for Windows (ZIP, about 37 MB)](https://github.com/AbyssalVoid-bit/World-Sim/raw/main/Worldseed-Windows-x64.zip)**
+**[Download WORLDSEED for Windows (ZIP, about 38 MB)](https://github.com/AbyssalVoid-bit/World-Sim/raw/main/Worldseed-Windows-x64.zip)**
 ([SHA-256 checksum](Worldseed-Windows-x64.zip.sha256)) — the file `Worldseed-Windows-x64.zip` is also in the
 repository root.
 
@@ -85,7 +85,16 @@ an internet connection. Keep the files together in one folder.
   without years of labour from the **Great Works and monuments** card.
 - **A causal chronicle.** Every event states what happened, where, when, who was involved, why
   it happened (with clickable earlier entries), what happened at once, and what followed.
-- **A living, painted world.** The custom-drawn map replaces flat hex fills with organic
+- **A living 3D world.** The map is a real lit 3D scene: terrain built from district data
+  with hills, curved beaches, lakes and rivers; instanced forests of broadleaf, conifer, palm
+  and acacia trees, bushes, rocks, grass and flowers that sway in the wind; and one merged
+  mesh per settlement with distinct houses, workshops, temples, barns, mills with turning
+  sails, chimney smoke, crop fields, fences, livestock and Great Work monuments. People are
+  modeled 3D humans with individual faces, hair, hats, layered clothing and tools, dressed
+  from their occupation, class, climate and culture, walking, working and gathering in real
+  time. Q / E rotate the camera, Page Up / Page Down tilt it, and the wheel zooms from the
+  world overview down to individual people. See [docs/VISUALS_3D.md](docs/VISUALS_3D.md).
+- **A living, painted world.** The overlay adds organic
   coastlines and islands, layered biome texture, individual trees, mountain relief, animated
   rivers, roads, bridges and trade routes, caravans, boats, birds, smoke, fields, ports and
   settlements that change with population, tier, culture and buildings. Citizens visibly move
@@ -134,6 +143,18 @@ an internet connection. Keep the files together in one folder.
 | ![Settlement management](docs/screenshots/settlement-actions.png) | ![Settings](docs/screenshots/settings.png) |
 
 ![Find realm or settlement dialog](docs/screenshots/find-dialog.png)
+
+### The 3D world
+
+| 3D title backdrop | 3D settlement |
+| --- | --- |
+| ![3D title backdrop](docs/screenshots/3d-title.png) | ![3D settlement](docs/screenshots/3d-settlement.png) |
+
+![3D town close-up](docs/screenshots/3d-town-closeup.png)
+
+These screenshots were rendered from the web export in headless Chromium with software
+WebGL 2 (no GPU is available in the build sandbox). See [docs/VISUALS_3D.md](docs/VISUALS_3D.md)
+for the full description of the 3D world, characters, clothing, settings and limits.
 
 ## Quick start
 

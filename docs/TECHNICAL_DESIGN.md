@@ -631,3 +631,49 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
   done manually through screenshots and synthetic input (see `PLAYTESTING.md`).
 - The web preview relies on the browser's storage for `user://` saves.
 - Localization and right-to-left layout are not implemented; all text is English.
+- The 3D renderer cannot be measured for GPU frame time in the GPU-less cloud VM; FPS on
+  real hardware is a target, not a recorded number (see `PERF_REPORT.md`).
+
+## 12. 3D world renderer
+
+`WorldView3D` (`scripts/world3d/world_view_3d.gd`) is a `SubViewportContainer` child of
+`WorldMap` drawn behind the overlay. It owns a `SubViewport` with its own 3D world: camera,
+sun, fill light, sky, fog, materials and content nodes. `WorldMap` still owns pan, zoom,
+selection, layers and overlays; the 3D camera is computed from those values by
+`_cam_state_for(pan, zoom, vc, vsz, fit_z)` and shared with projection and ground picking, so
+overlay positions and clicks match the picture in 3D and in headless tests.
+
+- Coordinates: 1 map pixel = 1 m; world X = map x - map_w/2, Z = map y - map_h/2, Y = height.
+  `TerrainKit3D.height_at` interpolates the heightfield.
+- `terrain_kit.gd`: staged heightfield build (`begin_build`, `step_heights`, `step_flatten`,
+  `step_vertices`, `finish_mesh`, plus synchronous `build`). Per-district tables replace object
+  lookups in the hot loop, a 1024-entry exponential lookup table replaces `exp()` per neighbour,
+  and noise comes from a cached permutation table. Grid step is 4 / 5 / 6.5 m for High /
+  Medium / Low. `apply_layer_colors` blends biome colours with layer colours stored per vertex
+  as the four nearest districts and weights.
+- `nature_kit.gd`: tree (broadleaf, conifer, palm, acacia, two variants each), bush, rock,
+  grass and flower meshes with vertex colours and wind weights in `UV2.x`.
+- `building_kit.gd`: `build_settlement(world, s, feat, terrain, quality)` returns one merged
+  `ArrayMesh`, mill flag records (hub, yaw, radius, speed), smoke vent positions, building
+  footprints for picking and a triangle count. It reads the settlement's buildings, tier,
+  wealth, infrastructure, specialisation, culture style and monuments.
+- `character_kit.gd`: `VARIANTS` (8), `build_variant(name)` (palette-mode `MeshKit3D`),
+  `appearance(cit, civ, region)` -> `{variant, colors[8], role}`, `variant_index`, and
+  `build_palette_texture(palettes)`.
+- `mesh_kit.gd`: flat/smooth quad, box, cylinder, tube, sphere, loft and gable helpers that
+  append to packed vertex arrays; `commit()` builds a non-indexed `ArrayMesh`.
+- Shaders in `scripts/world3d/shaders/`: `world_lit` (vertex colours, emission, wind sway,
+  per-instance tint), `terrain` (vertex colours plus tiling noise detail), `water` (animated
+  procedural surface), `character` (palette lookup and limb animation from `INSTANCE_CUSTOM`).
+- `MultiMesh` vegetation and crowds enable `use_colors` with white instance colours because
+  Godot 4.8 Compatibility renders vertex colours black when custom data is used without
+  instance colours (godotengine/godot#125906).
+- Settings: `apply_settings` maps Low / Medium / High / Custom to quality fields, render scale,
+  shadows, foliage density, rich citizens and `auto_performance`. `_update_governor` averages
+  frame time in one-second windows and calls `_shed_load` / `_restore_load`.
+- Runtime: `_process` advances crowd behaviour (`_update_characters`, skipped when citizens are
+  hidden), rotates mill sails, updates the selection ring, runs the governor and rebuilds at
+  most one dirty settlement per frame (`_settle_dirty`), then rebuilds the crowd once all towns
+  have anchors. `sync_world` compares settlement signatures and the crowd signature.
+- Verification: `tests/world3d_smoke.gd` and `tests/perf_3d_probe.gd`; software WebGL 2
+  screenshots through the web export and headless Chromium. See `VISUALS_3D.md`.

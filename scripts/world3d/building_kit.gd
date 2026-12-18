@@ -203,7 +203,7 @@ static func build_settlement(world: WorldState, s: SettlementState, feat: Dictio
 	# --- Civic well and market stalls ---------------------------------------
 	k.set_xf(origin, 0.0)
 	if rank >= 1:
-		_build_well(k, Vector3(well_pos.x, 0.05, well_pos.y), 1.0 if not owned.has("waterworks") else 1.15, rng)
+		_build_well(k, origin + Vector3(well_pos.x, 0.05, well_pos.y), 1.0 if not owned.has("waterworks") else 1.15, rng)
 		occupied.append([well_pos, 1.4])
 	if owned.has("market") or pop >= 180.0:
 		var stall_count: int = clampi(2 + rank / 2 + (1 if owned.has("market") else 0), 2, 4)

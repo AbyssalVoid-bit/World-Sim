@@ -1,0 +1,59 @@
+# Master directive (saved memory)
+
+The user's standing instruction for this project, saved so every session can pick it up.
+Last updated: 2026-12-18.
+
+## The request
+
+Transform the existing game into a beautiful, detailed, immersive **3D civilization
+simulation** while keeping every working gameplay and simulation system, and make it fast on
+the target laptop (Intel Core i7-1165G7, Intel Iris Xe integrated graphics, 16 GB RAM,
+1920 x 1080, Windows 11). The user saw about 22 FPS in some situations and wants a large
+improvement, measured not pretended. Target: 60 FPS in normal play, at least 45 FPS in
+demanding scenes, stable frame pacing, responsive UI, and automatic reduction of visual load
+when frames get slow.
+
+Non-negotiables from the directive:
+
+1. Real 3D geometry and a real 3D pipeline (no 2D pretending to be 3D).
+2. Detailed terrain (hills, coastlines, beaches, rivers and lakes, biomes that blend), with
+   vegetation that looks like real forests: varied trees, bushes, rocks, grass, flowers, crops.
+3. Recognisable architecture per building type, culture, wealth and tier; houses, workshops,
+   temples, barns, monuments, smoke, entrances, foundations, roofs, windows and doors.
+4. Proper modeled human beings: bodies, heads, limbs, hair, hats, layered clothing, shoes,
+   accessories, tools; variety in hair, colour, build and age; clothing that reflects
+   occupation, class, climate, culture, wealth, faith and technology; natural walk, idle and
+   work animation; no sliding or teleporting.
+5. A world that feels alive: people walking between buildings, farmers in fields, workers with
+   tools, chimney smoke, gentle wind in trees, fields and paths that follow settlement growth.
+6. Natural lighting, shadows, fog, materials and atmospheric depth; no plastic shine.
+7. A proper 3D camera: smooth zoom and pan, angled overview, tilt and rotation, close
+   inspection of people, readable at every zoom.
+8. Low / Medium / High / Custom graphics presets plus automatic distance-based detail and an
+   automatic performance governor; simulation independent of render frame rate; heavy work
+   (terrain build, settlement updates, saves, loads) must not block the main thread.
+9. Keep the Godot 4.8 / GDScript architecture and the simulation, saves, tests, roles and UI
+   working. Do not replace the game with a visual demo. Preserve real data-driven systems;
+   connect visuals to real simulation data, never fake it with cosmetics.
+10. Test what can be tested, fix what is found, report honestly what could not be tested, and
+    never claim 60 FPS without a measurement.
+
+Workflow the user asked for:
+
+- Keep this directive in memory (`docs/MASTER_DIRECTIVE.md`, linked from `AGENTS.md`) and
+  keep it up to date.
+- Commit work at milestones and **push to GitHub each time** ("constanly update github every
+  time").
+- Final report must include: visual summary, character and clothing summary, performance
+  summary, before/after benchmarks, tested features, remaining limitations, and exact
+  Windows launch steps.
+
+## Where the work lives
+
+- `docs/VISUALS_3D.md` - what the 3D world contains, how characters, clothing, buildings,
+  environment, camera, presets and the adaptive governor work, what was verified and what was
+  not (no hardware GPU exists in the cloud VM).
+- `docs/PERF_REPORT.md` - simulation and 3D CPU measurements.
+- `scripts/world3d/` - renderer (`world_view_3d.gd`), kits (`terrain_kit.gd`,
+  `nature_kit.gd`, `building_kit.gd`, `character_kit.gd`, `mesh_kit.gd`) and shaders.
+- `tests/world3d_smoke.gd`, `tests/perf_3d_probe.gd` - 3D correctness and CPU benchmark.
