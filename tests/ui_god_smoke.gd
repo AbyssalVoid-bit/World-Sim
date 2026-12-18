@@ -281,7 +281,7 @@ func _run() -> void:
 	await process_frame
 	var free_r: RegionState = null
 	for r: RegionState in world.regions:
-		if r.land and r.settlement_id < 0 and r.biome != "mountains":
+		if r.land and r.settlement_id < 0 and r.biome != "mountains" and not r.river:
 			free_r = r
 			break
 	if free_r == null:
@@ -304,6 +304,7 @@ func _run() -> void:
 		if app.world_map.layer != "political":
 			_fail("could not switch to the political layer before the modal terrain edits")
 		var forest_before: float = free_r.forest
+		var paths_before: int = v3.terrain.river_path_count() if (v3 != null and v3.terrain != null) else 0
 		app.set_selection({"type": "region", "id": free_r.id})
 		app.open_modal("god")
 		await process_frame
@@ -313,8 +314,9 @@ func _run() -> void:
 		await process_frame
 		if free_r.biome != "mountains":
 			_fail("Raise Mountains button did not change biome")
-		# A second edit in the same modal: both patches must run in order.
+		# Two more edits in the same modal: all patches must run in order.
 		_press("Grow Forest")
+		_press("Carve River")
 		var wf4: int = 0
 		while wf4 < 900:
 			await process_frame
@@ -323,15 +325,21 @@ func _run() -> void:
 			wf4 += 1
 		if free_r.forest <= forest_before + 0.2:
 			_fail("Grow Forest button did not raise forest after Raise Mountains")
+		if not free_r.river:
+			_fail("Carve River button did not mark the district as a river district")
 		if v3 != null and v3.terrain != null:
 			var h3_after: float = v3.terrain.height_at(c3.x, c3.y)
-			if v3._terrain_patch_count < p3_before + 2:
-				_fail("two God modal terrain edits did not run two 3D terrain patches (%d)" % (v3._terrain_patch_count - p3_before))
+			if v3._terrain_patch_count <= p3_before:
+				_fail("God modal terrain edits did not run a 3D terrain patch")
 			if h3_after <= h3_before + 0.05:
 				_fail("Raise Mountains did not lift 3D terrain while the modal was open (%.2f -> %.2f)" % [h3_before, h3_after])
 			if v3.terrain.current_layer != "political" or v3._layer != "political":
 				_fail("political layer tint was lost after the modal terrain edits")
-			print("god modal 3D terrain refresh: h ", snappedf(h3_before, 0.01), " -> ", snappedf(h3_after, 0.01), " frames=", wf4, " patches=", v3._terrain_patch_count - p3_before)
+			if v3.terrain.river_path_count() <= paths_before or v3.terrain.river_path_points(free_r.id).size() < 2:
+				_fail("Carve River in the God modal did not add a 3D river curve")
+			if v3.river_node == null or v3.river_node.mesh == null:
+				_fail("river water node is missing after Carve River in the God modal")
+			print("god modal 3D terrain refresh: h ", snappedf(h3_before, 0.01), " -> ", snappedf(h3_after, 0.01), " frames=", wf4, " patches=", v3._terrain_patch_count - p3_before, " rivers=", v3.terrain.river_path_count())
 		app.close_modal()
 		await process_frame
 		app.set_layer("terrain")

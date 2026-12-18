@@ -84,6 +84,19 @@ All notable changes to WORLDSEED are recorded here. The format follows
   (including a town district, two chained edits and the political layer) and
   `tests/ui_god_smoke.gd` (two edits in the open modal); `tests/perf_3d_probe.gd` measures
   the patch and the staged vegetation refresh.
+- **3D rivers carved from simulation data:** river districts now draw a visible carved water
+  channel in the 3D terrain. Each river district gets a bent curve from its centre to its
+  `flow_to` neighbour's centre (same bend as the legacy 2D map; fallback to a sea neighbour
+  or a centre pool), cut into the heightfield as a bed 2.2 m below the local flat ground with
+  a 3.4 m water ribbon using a copy of the sea water shader. Town sites stay dry and
+  vegetation skips channels. The ribbon mesh is rebuilt with terrain patches, so God Mode
+  Carve River, bay and land edits update channels in place without a save and load. On the
+  large test world 52 river districts draw 1,200 ribbon triangles; the river stage costs
+  53 ms of a 455 ms High terrain build and a river patch takes 13 ms in two slices in the
+  headless VM. `tests/world3d_smoke.gd` checks channel depth, ribbon orientation, town-dry
+  suppression, the Carve River edit and exact patched-vs-fresh equality;
+  `tests/ui_god_smoke.gd` adds Carve River to its modal edits; `tests/perf_3d_probe.gd`
+  adds river build and patch timings.
 - **Find a realm or settlement (`/` or the left-rail Find… button):** a new directory dialog
   searches living realms and settlements as you type. Realm results match the realm name,
   ruler name or culture; settlement results match the settlement name or realm name. Each row

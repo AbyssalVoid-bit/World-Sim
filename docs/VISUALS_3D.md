@@ -36,36 +36,57 @@ a fallback (`WorldMap.use_2d_fallback`) and as the overlay layer, but the normal
   biome colours.
 - Mesh density: High 4 m grid, Medium 5 m, Low 6.5 m (a standard world is 86k / 55k / 33k
   triangles; a large world is 128k / 82k / 49k triangles).
-- Build is staged (`begin_build` -> `step_heights` -> `step_flatten` -> `step_vertices` ->
-  `finish_mesh`) and `WorldView3D` runs it in ~6-7 ms slices per frame, so the game never
-  stalls for the whole build. A 1 m noise-texture detail layer adds close-up grain in the
-  shader. Heights are kept twice: raw (before town flattening) and final.
+- Build is staged (`begin_build` -> `step_heights` -> `step_flatten` -> `step_rivers` ->
+  `step_vertices` -> `finish_mesh`) and `WorldView3D` runs it in ~6-7 ms slices per frame, so
+  the game never stalls for the whole build. A 1 m noise-texture detail layer adds close-up
+  grain in the shader. Heights are kept three times: raw (before town flattening), flat
+  (after flattening, before rivers) and final (after river carving), plus a per-cell
+  `river_mask`.
+- **Rivers:** every river district from the simulation draws a carved water channel. A curve
+  runs from the district centre to the centre of its `flow_to` district, with the same bend
+  as the legacy 2D map; a district with no flow target falls back to the first neighbouring
+  non-lake sea district, or pools at its centre. The terrain is cut along the curve: the bed
+  lies 2.2 m below the local flat ground inside a 3.8 m core, easing back to the bank over
+  9.5 m, and a water ribbon 3.4 m wide sits 0.5 m above the bed, using a copy of the sea
+  water shader. Carved cells get a gravel colour in the terrain vertex colours and no
+  vegetation. Town sites stay dry: the channel fades out inside the flattened town footprint
+  and resumes beyond it. A river mesh holds all ribbon strips (12 quad segments and 13
+  points per river curve; 52 districts and 1,200 triangles on the large test world). The
+  simulation data is not changed.
 - **Live refresh after God Mode edits:** `GodMode.terraform` calls
   `WorldState.invalidate_terrain(rid)`, which bumps a terrain revision and lists the edited
   district. `WorldView3D` polls that revision every frame (also while the God Mode window
   pauses the world) and starts a patch with `TerrainKit3D.begin_patch`. A patch recomputes
   only the height rows and columns whose Gaussian blend samples an edited district (40 m
   cutoff plus a margin), flattens any town site that overlaps it again from the raw heights,
-  and then recomputes those vertices, normals and colours in `step_patch` (4.2 ms slices) and
-  uploads the mesh in `finish_patch`. On the large 50 x 30 test world one district next to
-  towns touches 1,410 of 64,584 vertex cells (676 height cells) and finished in 9 ms over two
-  slices (longest 4.0 ms). The view then rebuilds the touched towns one per frame, refreshes
-  vegetation on the new ground in 3.5 ms slices (20,326 instances in 492 chunks over 52
-  slices, longest 4.0 ms, in 188 ms total on the grown large world), reapplies the active map
-  layer in the same surface upload and drops its cached camera target so picking and the
-  camera use the new heights. During a multi-frame patch, picking, the camera and the crowd
-  keep using the pre-patch heights until the new mesh uploads. A development check compared
-  patched terrain with a fresh full rebuild after sinking a bay, raising land and lifting
-  mountains (including a district next to a town): heights, vertices and colours matched
+  rebuilds the river curves and their ribbon mesh, and then recomputes those vertices,
+  normals, colours and the carved river bed in `step_patch` (4.2 ms slices) and uploads the
+  terrain and river meshes in `finish_patch`. A patch also widens its recomputed rows to the
+  river carve reach around every flow target that touches the edited district. On the large
+  50 x 30 test world one district next to towns touches 2,280 of 64,584 vertex cells (676
+  height cells) and 3 towns, and took 19 ms over three slices (longest 8.0 ms on a loaded VM
+  run); a Carve River edit took 13 ms over two slices. The view then rebuilds the touched
+  towns one per frame, refreshes vegetation on the new ground (which now skips river
+  channels) in 3.5 ms slices (19,706 instances in 491 chunks over 62 slices, longest 4.0 ms,
+  in 229 ms total on the grown large world), reapplies the active map layer in the same
+  surface upload and drops its cached camera target so picking and the camera use the new
+  heights. During a multi-frame patch, picking, the camera and the crowd keep using the
+  pre-patch heights until the new mesh uploads. Development checks and `tests/world3d_smoke.gd`
+  compared patched terrain with a fresh full rebuild after sinking a bay, raising land,
+  lifting mountains, carving a river and flooding a river district (including a district next
+  to a town): heights, vertices, colours, river mask and river ribbon vertices matched
   exactly (0.0 difference).
 
 ## Water (`shaders/water.gdshader`)
 
-One subdivided plane at sea level with an animated procedural shader: scrolling noise
-normals, depth-tinted colour, a soft Fresnel sky reflection, moving sparkle and a gentle
-alpha. It fills the sea and every part of the heightfield below sea level (lakes, bays).
-District rivers from the simulation data are not carved or drawn as channels in 3D; they
-only appear on the legacy 2D map. Layers dim the sparkle so tinted land reads clearly.
+One subdivided sea plane at sea level plus one river ribbon mesh (`river_node`, own copy of
+the water shader) use the same animated procedural water: scrolling noise normals,
+depth-tinted colour, a soft Fresnel sky reflection, moving sparkle and a gentle alpha. The
+sea plane fills the sea and every part of the heightfield below sea level (lakes, bays);
+the river ribbon sits at local bed height along each river district's curve (see Rivers
+above), so highland channels carry water above sea level while lowland channels sit just
+below the bank and blend with the sea plane where the bed falls below sea level. Layers dim
+the sparkle so tinted land reads clearly.
 
 ## Vegetation (`nature_kit.gd`, `shaders/world_lit.gdshader`)
 
@@ -77,8 +98,9 @@ only appear on the legacy 2D map. Layers dim the sparkle so tinted land reads cl
   forest cover, fertility and biome.
 - Everything is drawn with `MultiMeshInstance3D` chunks (200 px cells) per kind and variant,
   with wind sway in the vertex shader, distance visibility ranges per quality preset, and
-  shadows only on full trees when shadows are enabled. A large world has about 20,000
-  vegetation instances (about 13,500 in the first build) in 492 chunk batches on High.
+  shadows only on full trees when shadows are enabled. A large world has 19,256
+  vegetation instances in the first build and 19,706 after 60 years of forest growth, in 491
+  chunk batches on High; river channels get no vegetation.
 - **Tree level of detail:** every chunk also holds a second MultiMesh of cheap tree meshes
   (`NatureKit3D.tree_lod_mesh`: 24 triangles for broadleaf, 42 for conifer, 12 for palm and
   acacia, against 153-233 triangles for the full trees). Full trees are shown within 320 m
@@ -235,10 +257,13 @@ specialisation). Contents follow the real settlement data:
   after all towns have their anchors).
 - Settlement rebuilds: 40 towns took about 100-150 ms total, worst single town 6-9 ms, in
   probe runs on the test VM.
-- God Mode terrain edits refresh in place: the heightfield patch for one district takes 9 ms
-  on the large test world in 4.2 ms slices (longest 4.0 ms), touched towns rebuild one per
-  frame, and the vegetation refresh runs in 3.5 ms slices (188 ms total over 52 slices for
-  20,326 instances on the grown large test world in the headless VM, longest slice 4.0 ms).
+- God Mode terrain edits refresh in place: the heightfield patch for one district takes
+  9-19 ms on the large test world in 4.2 ms slices (longest 4.0-8.0 ms on the headless VM),
+  touched towns rebuild one per frame, and the vegetation refresh runs in 3.5 ms slices
+  (229 ms total over 62 slices for 19,706 instances on the grown large test world, longest
+  slice 4.0 ms). A Carve River edit took 13 ms over two slices.
+- A large High terrain build costs about 375-455 ms total in the headless VM; the river
+  stage is 33-53 ms of that (21 ms Medium, 13 ms Low), still split into 6-7 ms frame slices.
 - Saves, loads and the simulation are unchanged from the previous pass.
 
 ## What was verified, and how
@@ -250,20 +275,29 @@ target Iris Xe laptop was possible, and that is not claimed. What was done:
    round trips, ground ray error under 0.03 px, zero zoom-anchor drift, citizen, building and
    region picking, click-to-inspect, camera rotation round trip, crowd walk and work poses,
    all map layers, Low/Medium/High/Custom presets, settings UI labels, and 36 months of world
-   growth with crowd and town rebuilds. It also sinks a free district, raises a sea district,
-   edits a town district (re-flattening the site and rebuilding the town mesh) and runs two
-   chained edits on the political layer with `GodMode.terraform`, checking that the 3D
+   growth with crowd and town rebuilds. River checks: the small test world draws its 16
+   river districts (372 ribbon triangles), a carved channel lowers the ground 2.26 m below
+   the bank and all ribbon triangles face upward; it sinks a free district, raises a sea
+   district, edits a town district (re-flattening the site and rebuilding the town mesh),
+   runs two chained edits on the political layer, carves a river (`Carve River`: a new curve,
+   channel and ribbon appear in place) and floods a river district, checking that the 3D
    heightfield, mesh vertices, colours, vegetation, active layer tint, ground picking and far
-   terrain respond correctly in place. `tests/ui_god_smoke.gd` presses Raise Mountains and
-   Grow Forest in the open God Mode window (time paused, political layer active) and checks
-   that both patches run and the 3D terrain height rises there too. Result: PASS.
+   terrain respond correctly in place and that a river district with a town keeps its town
+   centre dry. It also compares a patched terrain with river carve and flood removal against
+   a fresh full rebuild: vertices, colours, river mask and ribbon vertices match exactly.
+   `tests/ui_god_smoke.gd` presses Raise Mountains, Grow Forest and Carve River in the open
+   God Mode window (time paused, political layer active) and checks that the 3D terrain
+   height rises and the river count grows. Result: PASS.
 2. **CPU benchmark** `tests/perf_3d_probe.gd`: see `docs/PERF_REPORT.md`.
 3. **Real rendering in headless Chromium with software WebGL 2 (SwiftShader)** on the rebuilt
    web export at 1440 x 900: the title backdrop, a new world, Find focus, mouse-wheel zoom,
    close town views and camera rotation with Q/E. No script or shader errors. Screenshots
    saved as `docs/screenshots/3d-title.png`, `3d-settlement.png` and `3d-town-closeup.png`.
    At 1-3 FPS under the software rasterizer these screenshots are a paint check, not a
-   performance measurement.
+   performance measurement. Those screenshots predate the river channels: the 3D rivers
+   added in this pass have headless geometry and mesh checks only, because this VM has no
+   display or browser; a rendered look at the channels on hardware or in the web export is
+   still open.
 4. **Existing suites** after the 3D changes: `tests/run_tests.gd -- --no-soak` (914 passed),
    `tests/deep_sim_tests.gd` (233 passed), `tests/ui_smoke.gd` and `tests/ui_god_smoke.gd`
    (0 errors each).
@@ -287,17 +321,24 @@ fixed and re-checked in the browser:
   measured. The design targets it (low batch counts, one mesh per town, palette crowds,
   tree level of detail, render-scale governor, distance culling), but 60 FPS remains a goal
   to confirm on hardware.
-- **No district rivers in 3D**: rivers exist in the simulation and on the legacy 2D map, but
-  the 3D terrain does not carve or draw them.
+- **Rivers are district-to-district curves, not a water simulation**: each river district
+  draws one bent curve from its centre to its flow target's centre (a centre pool when it
+  has no target, or a neighbouring sea district); the terrain around it is carved to a
+  2.2 m deep bed with a 3.4 m water ribbon 0.5 m above the bed. Town sites stay dry, so a
+  river fades out inside a town footprint and resumes beyond it. There is no flow animation,
+  foam, bridge model or erosion; the ribbon shares the sea water shader, and where a channel
+  bed falls below sea level the sea plane covers the same water.
 - **God Mode terrain edits** refresh the 3D view in place: the districts whose blend samples
-  an edited district are recomputed in staged slices, overlapping town sites are flattened
-  again and rebuilt, and vegetation is scattered again on the new ground in staged slices
-  (188 ms total, longest slice 4.0 ms on the grown large test world in the headless VM).
-  The vegetation refresh replaces all vegetation chunks over about 52 frames, so new plants
-  appear in waves rather than all in one frame. A raised district becomes hills or mountains
-  and a sunk one becomes sea; district rivers still have no 3D channel (see above). Ownership
-  changes repaint the 3D terrain only when the layer is re-applied (layer buttons do this;
-  a God Mode ownership change alone does not repaint the 3D terrain immediately).
+  an edited district (and the river curves that touch it) are recomputed in staged slices,
+  overlapping town sites are flattened again and rebuilt, river channels and the ribbon mesh
+  are rebuilt, and vegetation is scattered again on the new ground in staged slices (229 ms
+  total, longest slice 4.0 ms on the grown large test world in the headless VM). The
+  vegetation refresh replaces all vegetation chunks over about 62 frames, so new plants
+  appear in waves rather than all in one frame. A raised district becomes hills or mountains,
+  a sunk one becomes sea, and carving a river draws a visible channel with a water ribbon
+  between district centres. Ownership changes repaint the 3D terrain only when the layer is
+  re-applied (layer buttons do this; a God Mode ownership change alone does not repaint the
+  3D terrain immediately).
 - **Palette limit**: 512 palette entries on the 4096 px strip; in very large worlds a few
   people beyond that share the nearest entry.
 - **Live preset changes**: terrain grid detail and town detail use the preset that was active

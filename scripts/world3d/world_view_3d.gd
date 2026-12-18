@@ -31,6 +31,7 @@ var camera: Camera3D = null
 var world_root: Node3D = null
 var terrain_node: MeshInstance3D = null
 var water_node: MeshInstance3D = null
+var river_node: MeshInstance3D = null
 var veg_root: Node3D = null
 var settle_root: Node3D = null
 var char_root: Node3D = null
@@ -64,6 +65,7 @@ var _preset_low: bool = false
 # Materials.
 var mat_terrain: ShaderMaterial = null
 var mat_water: ShaderMaterial = null
+var mat_river: ShaderMaterial = null
 var mat_world: ShaderMaterial = null
 var mat_veg: ShaderMaterial = null
 var mat_grass: ShaderMaterial = null
@@ -306,6 +308,14 @@ func _setup_materials() -> void:
 	mat_water.set_shader_parameter("wave_height", 0.3)
 	mat_water.set_shader_parameter("alpha", 0.86)
 	mat_water.set_shader_parameter("sparkle", 0.55)
+	mat_river = ShaderMaterial.new()
+	mat_river.shader = load(SHADER_WATER)
+	mat_river.set_shader_parameter("noise_tex", noise_tex)
+	mat_river.set_shader_parameter("wave_height", 0.035)
+	mat_river.set_shader_parameter("alpha", 0.9)
+	mat_river.set_shader_parameter("sparkle", 0.3)
+	mat_river.set_shader_parameter("deep_color", Color(0.05, 0.23, 0.30))
+	mat_river.set_shader_parameter("shallow_color", Color(0.20, 0.53, 0.57))
 	mat_world = ShaderMaterial.new()
 	mat_world.shader = load(SHADER_LIT)
 	mat_world.set_shader_parameter("wind_strength", 0.0)
@@ -710,6 +720,9 @@ func clear_world() -> void:
 	if water_node != null:
 		water_node.queue_free()
 		water_node = null
+	if river_node != null:
+		river_node.queue_free()
+		river_node = null
 	terrain = null
 	marker_node.visible = false
 	_c_terrain_id = 0
@@ -760,6 +773,12 @@ func _build_world_async(token: int) -> void:
 		await get_tree().process_frame
 		if token != _build_token or not is_inside_tree():
 			return
+	while not terrain.step_rivers(6000):
+		if not is_inside_tree():
+			return
+		await get_tree().process_frame
+		if token != _build_token or not is_inside_tree():
+			return
 	# Heights are final now: the camera and picking can use real terrain while
 	# the vertex colours and mesh surface are still being finished.
 	terrain_ready = true
@@ -782,6 +801,7 @@ func _build_world_async(token: int) -> void:
 	world_root.add_child(terrain_node)
 	world_root.move_child(terrain_node, 0)
 	_build_water()
+	_build_river_node()
 	_apply_layer_internal(_layer)
 	_c_terrain_id = 0
 	if not is_inside_tree():
@@ -840,6 +860,34 @@ func _build_water() -> void:
 	water_node.extra_cull_margin = 80.0
 	world_root.add_child(water_node)
 	world_root.move_child(water_node, 1)
+
+
+func _build_river_node() -> void:
+	if river_node != null:
+		river_node.queue_free()
+		river_node = null
+	if terrain == null or terrain.river_mesh == null or mat_river == null:
+		return
+	river_node = MeshInstance3D.new()
+	river_node.name = "Rivers"
+	river_node.mesh = terrain.river_mesh
+	river_node.material_override = mat_river
+	river_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	river_node.extra_cull_margin = 24.0
+	world_root.add_child(river_node)
+	world_root.move_child(river_node, 2)
+
+
+func _sync_river_node() -> void:
+	if terrain == null:
+		return
+	if terrain.river_mesh != null:
+		if river_node == null or not is_instance_valid(river_node):
+			_build_river_node()
+		else:
+			river_node.mesh = terrain.river_mesh
+	elif river_node != null and is_instance_valid(river_node):
+		river_node.mesh = null
 
 
 func set_layer(layer: String) -> void:
@@ -1106,6 +1154,8 @@ func _veg_scatter_region(r: RegionState, zones: Array, density: float, tree_buck
 			var ph: float = rng.randf()
 			if terrain.height_at(clampf(mx, 0.0, map_w), clampf(my, 0.0, map_h)) < 1.0:
 				continue
+			if terrain.river_strength_at(clampf(mx, 0.0, map_w), clampf(my, 0.0, map_h)) > 0.15:
+				continue
 			if _in_settlement_zone(mx, my, zones):
 				continue
 			var ck: Vector2i = _chunk_key(mx, my)
@@ -1128,6 +1178,8 @@ func _veg_scatter_region(r: RegionState, zones: Array, density: float, tree_buck
 				continue
 			if terrain.height_at(clampf(mx2, 0.0, map_w), clampf(my2, 0.0, map_h)) < 0.9:
 				continue
+			if terrain.river_strength_at(clampf(mx2, 0.0, map_w), clampf(my2, 0.0, map_h)) > 0.15:
+				continue
 			var ck2: Vector2i = _chunk_key(mx2, my2)
 			var k2: String = "bush|%d|%d|%d" % [rng.randi_range(0, 2), ck2.x, ck2.y]
 			if not bush_buckets.has(k2):
@@ -1142,6 +1194,8 @@ func _veg_scatter_region(r: RegionState, zones: Array, density: float, tree_buck
 			if _in_settlement_zone(mx3, my3, zones, 0.9):
 				continue
 			if terrain.height_at(clampf(mx3, 0.0, map_w), clampf(my3, 0.0, map_h)) < 0.5:
+				continue
+			if terrain.river_strength_at(clampf(mx3, 0.0, map_w), clampf(my3, 0.0, map_h)) > 0.15:
 				continue
 			var ck3: Vector2i = _chunk_key(mx3, my3)
 			var k3: String = "rock|%d|%d|%d" % [rng.randi_range(0, 2), ck3.x, ck3.y]
@@ -1159,6 +1213,8 @@ func _veg_scatter_region(r: RegionState, zones: Array, density: float, tree_buck
 				if _in_settlement_zone(mx4, my4, zones, 1.02):
 					continue
 				if terrain.height_at(clampf(mx4, 0.0, map_w), clampf(my4, 0.0, map_h)) < 1.1:
+					continue
+				if terrain.river_strength_at(clampf(mx4, 0.0, map_w), clampf(my4, 0.0, map_h)) > 0.15:
 					continue
 				var ck4: Vector2i = _chunk_key(mx4, my4)
 				if rng.randf() < 0.16:
@@ -1356,6 +1412,7 @@ func _finish_terrain_patch() -> void:
 		terrain_node.mesh = terrain.mesh
 		if _layer != "terrain":
 			_apply_layer_internal(_layer)
+	_sync_river_node()
 	# New heights: drop the cached camera target, and rebuild touched towns
 	# and vegetation on the new ground.
 	_c_terrain_id = 0
@@ -2211,4 +2268,6 @@ func stats() -> Dictionary:
 		"map_w": map_w, "map_h": map_h, "flags": _settle_nodes.size(),
 		"terrain_patch_active": _terrain_patch_active, "terrain_patches": _terrain_patch_count,
 		"vegetation_refresh_active": _veg_refresh_active,
+		"river_districts": terrain.river_path_count() if terrain != null else 0,
+		"river_mesh_tris": terrain.river_triangle_count() if terrain != null else 0,
 	}

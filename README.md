@@ -86,7 +86,8 @@ an internet connection. Keep the files together in one folder.
 - **A causal chronicle.** Every event states what happened, where, when, who was involved, why
   it happened (with clickable earlier entries), what happened at once, and what followed.
 - **A living 3D world.** The map is a real lit 3D scene: terrain built from district data
-  with hills, curved beaches, lakes and sea; instanced forests of broadleaf, conifer, palm
+  with hills, curved beaches, lakes, sea and carved water channels for the simulation's river
+  districts; instanced forests of broadleaf, conifer, palm
   and acacia trees, bushes, rocks, grass and flowers that sway in the wind, with low-detail
   tree meshes for distant views; and one merged mesh per settlement with distinct houses,
   workshops, temples, barns, mills with turning sails, chimney smoke, crop fields, fences,
@@ -94,8 +95,9 @@ an internet connection. Keep the files together in one folder.
   several hair styles, hats and beards, layered clothing and tools, dressed from their
   occupation, class, climate and culture, walking, working and gathering in real time. Q / E
   rotate the camera, Page Up / Page Down tilt it, and the wheel zooms from the world overview
-  down to individual people. God Mode terrain edits (mountains, bays, raised land, forests,
-  climate) refresh the affected 3D terrain, towns and vegetation in place. See
+  down to individual people. God Mode terrain edits (mountains, bays, raised land, rivers,
+  forests, climate) refresh the affected 3D terrain, river channels, towns and vegetation in
+  place. See
   [docs/VISUALS_3D.md](docs/VISUALS_3D.md).
 - **A living map overlay.** Over the 3D scene the overlay draws projected settlement labels,
   territory borders, army banners, selection and follow rings, tooltips and the twelve map

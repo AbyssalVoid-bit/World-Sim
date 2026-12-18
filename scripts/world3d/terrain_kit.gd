@@ -2,12 +2,13 @@ class_name TerrainKit3D
 extends RefCounted
 ## Smooth 3D terrain for the world view. Builds a heightfield from the real
 ## region data: elevation, biome, forest, lakes and coast, blends neighbouring
-## regions with a Gaussian kernel, flattens town sites and paints a per-vertex
-## biome colour that can be blended with any WorldMap layer colour.
+## regions with a Gaussian kernel, flattens town sites, carves river channels
+## along the simulation's river flow and paints a per-vertex biome colour that
+## can be blended with any WorldMap layer colour.
 ##
 ## The build is staged so the game can spread it over several frames:
 ##   begin_build(world, quality) -> step_heights(budget) -> step_flatten(budget)
-##   -> step_vertices(budget) -> finish_mesh()
+##   -> step_rivers(budget) -> step_vertices(budget) -> finish_mesh()
 ## build(world, quality) runs every stage at once for tests and tools.
 
 const HEX_R: float = 16.0
@@ -16,6 +17,15 @@ const SIGMA: float = 17.0
 const SIGMA2: float = SIGMA * SIGMA
 const W_CUT2: float = 1600.0
 const LUT_SCALE: float = 128.0 / SIGMA2
+# River channel cross-section (map px = metres): flat bed half-width, bank
+# half-width, bed depth below the pre-carve ground, water surface drop below
+# the pre-carve ground, and the half-width of the water ribbon mesh.
+const RIVER_SEGMENTS: int = 12
+const RIVER_CORE: float = 3.8
+const RIVER_BANK: float = 9.5
+const RIVER_DEPTH: float = 2.2
+const RIVER_WATER_DROP: float = 0.5
+const RIVER_RIBBON_HALF: float = 3.4
 
 const BIOME_RGB: Dictionary = {
 	"grassland": Color("86a84f"),
@@ -43,6 +53,18 @@ var heights: PackedFloat32Array = PackedFloat32Array()
 ## Pre-flatten heights. Town-site flattening always reads this array so a
 ## patch refresh gives the same result as a full rebuild.
 var raw_heights: PackedFloat32Array = PackedFloat32Array()
+## Flat pre-river heights: raw ground after town-site flattening. Both full
+## builds and patch refreshes carve rivers from this array, so a patched
+## terrain matches a fresh build exactly.
+var flat_heights: PackedFloat32Array = PackedFloat32Array()
+## River carve strength per grid cell (0 = dry land, 1 = channel bed).
+var river_mask: PackedFloat32Array = PackedFloat32Array()
+## River curves built from the simulation's river data: one curve per river
+## district, from its centre to its flow_to neighbour (or a coastal pool).
+var river_paths: Array = []
+var river_mesh: ArrayMesh = null
+var _river_tris: int = 0
+var _town_zones: Array = []
 ## Final heights from before the active patch, kept so picking, the camera
 ## and the crowd stay on the visible mesh until the patched surface uploads.
 var _pre_patch_heights: PackedFloat32Array = PackedFloat32Array()
@@ -76,6 +98,8 @@ var _b_land: PackedFloat32Array = PackedFloat32Array()
 var _b_row: int = 0
 var _b_vrow: int = 0
 var _b_flatten_i: int = 0
+var _b_rrow: int = 0
+var _b_rivers_begun: bool = false
 
 # Staged patch refresh (God Mode terrain edits while a world is loaded).
 var _p_active: bool = false
@@ -93,6 +117,11 @@ var _p_vy: int = 0
 var _p_flat_i: int = 0
 var _p_flat: Array[int] = []
 var _p_settle_ids: Array[int] = []
+var _p_cgx0: int = 0
+var _p_cgx1: int = 0
+var _p_cgy0: int = 0
+var _p_cgy1: int = 0
+var _p_cy: int = 0
 
 # Static fast-noise tables (deterministic, built once).
 static var _perm: PackedInt32Array = PackedInt32Array()
@@ -262,6 +291,14 @@ func begin_build(p_world: WorldState, quality: String = "high") -> void:
 	heights.fill(0.0)
 	raw_heights.resize(n_vert)
 	raw_heights.fill(0.0)
+	flat_heights.resize(n_vert)
+	flat_heights.fill(0.0)
+	river_mask.resize(n_vert)
+	river_mask.fill(0.0)
+	river_paths.clear()
+	river_mesh = null
+	_river_tris = 0
+	_town_zones.clear()
 	_pre_patch_heights.clear()
 	verts.resize(n_vert)
 	norms.resize(n_vert)
@@ -304,6 +341,8 @@ func begin_build(p_world: WorldState, quality: String = "high") -> void:
 	_b_row = 0
 	_b_vrow = 0
 	_b_flatten_i = 0
+	_b_rrow = 0
+	_b_rivers_begun = false
 	_p_active = false
 	_p_stage = 0
 	_p_flat.clear()
@@ -442,6 +481,7 @@ func _height_row_range(gy: int, gx0: int, gx1: int) -> void:
 		if sum_w <= 0.0:
 			heights[idx] = 0.0
 			raw_heights[idx] = 0.0
+			flat_heights[idx] = 0.0
 			_b_land[idx] = 0.0
 			_b_col_acc[idx] = Color(0.1235, 0.2196, 0.2667, 1.0)
 			var b4z: int = idx * 4
@@ -560,6 +600,7 @@ func _height_row_range(gy: int, gx0: int, gx1: int) -> void:
 			h = lerpf(hb, -0.2, st2)
 		heights[idx] = h
 		raw_heights[idx] = h
+		flat_heights[idx] = h
 
 
 func step_heights(budget_usec: int) -> bool:
@@ -601,7 +642,7 @@ func _flatten_one(s: SettlementState) -> void:
 			var t: float = clampf((d - sr * 1.0) / maxf(1.0, sr * 1.1), 0.0, 1.0)
 			var k: float = 1.0 - t * t * (3.0 - 2.0 * t)
 			var ix: int = row_off + gx
-			heights[ix] = lerpf(raw_heights[ix], hc, k)
+			flat_heights[ix] = lerpf(raw_heights[ix], hc, k)
 
 
 func step_flatten(budget_usec: int) -> bool:
@@ -613,6 +654,349 @@ func step_flatten(budget_usec: int) -> bool:
 		if Time.get_ticks_usec() - t0 >= budget_usec:
 			break
 	return _b_flatten_i >= n
+
+
+# --------------------------------------------------------------- RIVERS --
+
+## Town centres stay dry: rivers fade out inside the built-up footprint and
+## fields, then carve normally again outside it.
+func _build_town_zones() -> void:
+	_town_zones.clear()
+	if world == null:
+		return
+	for s: SettlementState in world.settlements:
+		var r_s: RegionState = world.region(s.region_id)
+		if r_s == null:
+			continue
+		var c: Vector2 = base_center(r_s)
+		var sr: float = settle_radius_px(s)
+		_town_zones.append(Vector4(c.x, c.y, sr * 1.12, sr * 1.45))
+
+
+## Builds one river curve per river district from the simulation data: a
+## quadratic curve from the district centre to its flow_to neighbour, with
+## the same sideways bend as the 2D map river. A district without a target
+## (or with no lower neighbour) gets a small pool at its centre.
+func _build_river_paths() -> void:
+	river_paths.clear()
+	if world == null or flat_heights.size() != cols * rows:
+		return
+	for r: RegionState in world.regions:
+		if not r.river:
+			continue
+		var c: Vector2 = base_center(r)
+		var target: Vector2 = c
+		if r.flow_to >= 0:
+			var n: RegionState = world.region(r.flow_to)
+			if n != null:
+				target = base_center(n)
+		else:
+			for nid: int in r.neighbors:
+				var n2: RegionState = world.region(nid)
+				if n2 != null and not n2.land and not n2.lake:
+					target = base_center(n2)
+					break
+		var pts: PackedVector2Array = PackedVector2Array()
+		var pool: bool = target.distance_squared_to(c) < 0.01
+		if pool:
+			pts.append(c)
+		else:
+			var delta: Vector2 = target - c
+			var side: Vector2 = delta.orthogonal().normalized()
+			var bend: float = sin(float(r.x) * 1.3 + float(r.y) * 0.7) * HEX_R * 0.34
+			var mid: Vector2 = c + delta * 0.5 + side * bend
+			for i: int in range(RIVER_SEGMENTS + 1):
+				var t: float = float(i) / float(RIVER_SEGMENTS)
+				pts.append(c.lerp(mid, t).lerp(mid.lerp(target, t), t))
+		var hs: PackedFloat32Array = PackedFloat32Array()
+		hs.resize(pts.size())
+		var x0: float = 1e9
+		var y0: float = 1e9
+		var x1: float = -1e9
+		var y1: float = -1e9
+		for i: int in range(pts.size()):
+			var p: Vector2 = pts[i]
+			hs[i] = flat_height_at(clampf(p.x, 0.0, map_w), clampf(p.y, 0.0, map_h))
+			x0 = minf(x0, p.x)
+			x1 = maxf(x1, p.x)
+			y0 = minf(y0, p.y)
+			y1 = maxf(y1, p.y)
+		x0 -= RIVER_BANK + 1.0
+		y0 -= RIVER_BANK + 1.0
+		x1 += RIVER_BANK + 1.0
+		y1 += RIVER_BANK + 1.0
+		river_paths.append({
+			"rid": r.id, "pts": pts, "hs": hs, "pool": pool,
+			"x0": x0, "y0": y0, "x1": x1, "y1": y1,
+			"gx0": maxi(0, int(floor(x0 / step))), "gx1": mini(cols - 1, int(ceil(x1 / step))),
+			"gy0": maxi(0, int(floor(y0 / step))), "gy1": mini(rows - 1, int(ceil(y1 / step))),
+		})
+
+
+## Bilinear height of the flat (post-town, pre-river) heightfield, used for
+## the water surface level along a river curve.
+func flat_height_at(mx: float, my: float) -> float:
+	if cols <= 0 or rows <= 0 or flat_heights.size() != cols * rows:
+		return 0.0
+	var fx: float = clampf(mx / step, 0.0, float(cols - 1))
+	var fy: float = clampf(my / step, 0.0, float(rows - 1))
+	var x0: int = mini(int(floor(fx)), cols - 2 if cols > 1 else 0)
+	var y0: int = mini(int(floor(fy)), rows - 2 if rows > 1 else 0)
+	var x1: int = mini(x0 + 1, cols - 1)
+	var y1: int = mini(y0 + 1, rows - 1)
+	var tx: float = clampf(fx - float(x0), 0.0, 1.0)
+	var ty: float = clampf(fy - float(y0), 0.0, 1.0)
+	var r0: int = y0 * cols
+	var r1: int = y1 * cols
+	return lerpf(lerpf(flat_heights[r0 + x0], flat_heights[r0 + x1], tx), lerpf(flat_heights[r1 + x0], flat_heights[r1 + x1], tx), ty)
+
+
+## Returns (distance to the curve, pre-carve ground height at the nearest
+## curve point) for a point in map pixels.
+func _nearest_on_path(path: Dictionary, mx: float, my: float) -> Vector2:
+	var pts: PackedVector2Array = path["pts"]
+	var hs: PackedFloat32Array = path["hs"]
+	if bool(path["pool"]):
+		var dx0: float = mx - pts[0].x
+		var dy0: float = my - pts[0].y
+		return Vector2(sqrt(dx0 * dx0 + dy0 * dy0), hs[0])
+	var best_d2: float = 1e20
+	var best_h: float = hs[0]
+	for i: int in range(pts.size() - 1):
+		var ax: float = pts[i].x
+		var ay: float = pts[i].y
+		var vx: float = pts[i + 1].x - ax
+		var vy: float = pts[i + 1].y - ay
+		var wx: float = mx - ax
+		var wy: float = my - ay
+		var seg2: float = vx * vx + vy * vy
+		var t: float = clampf((wx * vx + wy * vy) / seg2, 0.0, 1.0) if seg2 > 1e-9 else 0.0
+		var qx: float = ax + vx * t
+		var qy: float = ay + vy * t
+		var dx: float = mx - qx
+		var dy: float = my - qy
+		var d2: float = dx * dx + dy * dy
+		if d2 < best_d2:
+			best_d2 = d2
+			best_h = lerpf(hs[i], hs[i + 1], t)
+	return Vector2(sqrt(best_d2), best_h)
+
+
+## Carves one grid cell for the river curves active on its row. The channel
+## bed follows the pre-carve height at the nearest curve point, so the water
+## surface stays level across slopes. Town sites stay dry.
+func _carve_cell(idx: int, active: Array) -> void:
+	var gx: int = idx % cols
+	var gy: int = idx / cols
+	var mx: float = minf(float(gx) * step, map_w)
+	var my: float = minf(float(gy) * step, map_h)
+	var best_f: float = 0.0
+	var best_ch: float = 0.0
+	for p_v: Variant in active:
+		var p: Dictionary = p_v
+		if mx < float(p["x0"]) or mx > float(p["x1"]) or my < float(p["y0"]) or my > float(p["y1"]):
+			continue
+		var nh: Vector2 = _nearest_on_path(p, mx, my)
+		var d: float = nh.x
+		if d >= RIVER_BANK:
+			continue
+		var f: float = 1.0
+		if d > RIVER_CORE:
+			var t: float = clampf((d - RIVER_CORE) / (RIVER_BANK - RIVER_CORE), 0.0, 1.0)
+			f = 1.0 - t * t * (3.0 - 2.0 * t)
+		if f > best_f:
+			best_f = f
+			best_ch = nh.y
+	if best_f <= 0.0:
+		return
+	var sup: float = 1.0
+	for z_v: Variant in _town_zones:
+		var z: Vector4 = z_v
+		var dx: float = mx - z.x
+		var dy: float = my - z.y
+		if absf(dx) > z.w or absf(dy) > z.w:
+			continue
+		var d2: float = dx * dx + dy * dy
+		if d2 >= z.w * z.w:
+			continue
+		var dt: float = sqrt(d2)
+		if dt <= z.z:
+			sup = 0.0
+			break
+		var st: float = (dt - z.z) / maxf(0.001, z.w - z.z)
+		var ss: float = st * st * (3.0 - 2.0 * st)
+		if ss < sup:
+			sup = ss
+		if sup <= 0.0:
+			break
+	var fe: float = best_f * sup
+	if fe <= 0.0:
+		return
+	river_mask[idx] = fe
+	heights[idx] = lerpf(flat_heights[idx], best_ch - RIVER_DEPTH, fe)
+
+
+## Copies the flat heights for one row, then carves the river cells on it.
+func _carve_row(gy: int, gx0: int, gx1: int) -> void:
+	var row_off: int = gy * cols
+	for gx: int in range(gx0, gx1 + 1):
+		var idx: int = row_off + gx
+		heights[idx] = flat_heights[idx]
+		river_mask[idx] = 0.0
+	if river_paths.is_empty():
+		return
+	var active: Array = []
+	for p_v: Variant in river_paths:
+		var p: Dictionary = p_v
+		if gy >= int(p["gy0"]) and gy <= int(p["gy1"]):
+			active.append(p)
+	if active.is_empty():
+		return
+	var xs0: int = cols
+	var xs1: int = -1
+	for p_a: Variant in active:
+		var pa: Dictionary = p_a
+		xs0 = mini(xs0, int(pa["gx0"]))
+		xs1 = maxi(xs1, int(pa["gx1"]))
+	xs0 = maxi(xs0, gx0)
+	xs1 = mini(xs1, gx1)
+	if xs0 > xs1:
+		return
+	for gx2: int in range(xs0, xs1 + 1):
+		_carve_cell(row_off + gx2, active)
+
+
+## Final terrain stage: carves the river network into the flattened ground.
+func step_rivers(budget_usec: int) -> bool:
+	if not _b_rivers_begun:
+		_b_rivers_begun = true
+		_b_rrow = 0
+		_build_river_paths()
+		_build_town_zones()
+	var t0: int = Time.get_ticks_usec()
+	while _b_rrow < rows:
+		_carve_row(_b_rrow, 0, cols - 1)
+		_b_rrow += 1
+		if Time.get_ticks_usec() - t0 >= budget_usec:
+			break
+	return _b_rrow >= rows
+
+
+func _wpos(mx: float, my: float, y: float) -> Vector3:
+	return Vector3(origin.x + mx, y, origin.z + my)
+
+
+## Builds the translucent water ribbons that follow the river curves just
+## below the banks. Where carved ground rises above a ribbon (town sites and
+## banks), the opaque terrain hides it, which makes a natural shoreline.
+func _rebuild_river_mesh() -> void:
+	river_mesh = null
+	_river_tris = 0
+	if world == null or heights.size() != cols * rows:
+		return
+	var vs: PackedVector3Array = PackedVector3Array()
+	var ns: PackedVector3Array = PackedVector3Array()
+	var idxs: PackedInt32Array = PackedInt32Array()
+	for p_v: Variant in river_paths:
+		var path: Dictionary = p_v
+		var pts: PackedVector2Array = path["pts"]
+		var hs: PackedFloat32Array = path["hs"]
+		if bool(path["pool"]):
+			var c: Vector2 = pts[0]
+			var yw: float = hs[0] - RIVER_WATER_DROP
+			var base_p: int = vs.size()
+			vs.append(_wpos(c.x, c.y, yw))
+			ns.append(Vector3.UP)
+			var segs: int = 12
+			for i: int in range(segs):
+				var a: float = TAU * float(i) / float(segs)
+				var q: Vector2 = c + Vector2(cos(a), sin(a)) * RIVER_RIBBON_HALF
+				vs.append(_wpos(q.x, q.y, yw))
+				ns.append(Vector3.UP)
+			for i: int in range(segs):
+				idxs.append(base_p)
+				idxs.append(base_p + 1 + ((i + 1) % segs))
+				idxs.append(base_p + 1 + i)
+			continue
+		var n: int = pts.size()
+		if n < 2:
+			continue
+		var base: int = vs.size()
+		for i: int in range(n):
+			var p: Vector2 = pts[i]
+			var tang: Vector2
+			if i == 0:
+				tang = pts[1] - pts[0]
+			elif i == n - 1:
+				tang = pts[n - 1] - pts[n - 2]
+			else:
+				tang = pts[i + 1] - pts[i - 1]
+			if tang.length_squared() < 1e-9:
+				tang = Vector2.RIGHT
+			var td: Vector2 = tang.normalized()
+			var sd: Vector2 = Vector2(-td.y, td.x)
+			var yw2: float = hs[i] - RIVER_WATER_DROP
+			var pl: Vector2 = p - sd * RIVER_RIBBON_HALF
+			var pr: Vector2 = p + sd * RIVER_RIBBON_HALF
+			vs.append(_wpos(pl.x, pl.y, yw2))
+			ns.append(Vector3.UP)
+			vs.append(_wpos(pr.x, pr.y, yw2))
+			ns.append(Vector3.UP)
+		for i: int in range(n - 1):
+			var a_i: int = base + i * 2
+			var b_i: int = a_i + 1
+			var c_i: int = a_i + 2
+			var d_i: int = a_i + 3
+			idxs.append(a_i)
+			idxs.append(b_i)
+			idxs.append(c_i)
+			idxs.append(b_i)
+			idxs.append(d_i)
+			idxs.append(c_i)
+	if vs.is_empty():
+		return
+	var arr: Array = []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = vs
+	arr[Mesh.ARRAY_NORMAL] = ns
+	arr[Mesh.ARRAY_INDEX] = idxs
+	river_mesh = ArrayMesh.new()
+	river_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	_river_tris = idxs.size() / 3
+
+
+func river_path_count() -> int:
+	return river_paths.size()
+
+
+func river_triangle_count() -> int:
+	return _river_tris
+
+
+## Map points of the river curve of one district (empty when it is dry).
+func river_path_points(rid: int) -> PackedVector2Array:
+	for p_v: Variant in river_paths:
+		var p: Dictionary = p_v
+		if int(p["rid"]) == rid:
+			return p["pts"]
+	return PackedVector2Array()
+
+
+## Bilinear river carve strength (0 = dry land, 1 = channel bed).
+func river_strength_at(mx: float, my: float) -> float:
+	if cols <= 0 or rows <= 0 or river_mask.size() != cols * rows:
+		return 0.0
+	var fx: float = clampf(mx / step, 0.0, float(cols - 1))
+	var fy: float = clampf(my / step, 0.0, float(rows - 1))
+	var x0: int = mini(int(floor(fx)), cols - 2 if cols > 1 else 0)
+	var y0: int = mini(int(floor(fy)), rows - 2 if rows > 1 else 0)
+	var x1: int = mini(x0 + 1, cols - 1)
+	var y1: int = mini(y0 + 1, rows - 1)
+	var tx: float = clampf(fx - float(x0), 0.0, 1.0)
+	var ty: float = clampf(fy - float(y0), 0.0, 1.0)
+	var r0: int = y0 * cols
+	var r1: int = y1 * cols
+	return lerpf(lerpf(river_mask[r0 + x0], river_mask[r0 + x1], tx), lerpf(river_mask[r1 + x0], river_mask[r1 + x1], tx), ty)
 
 
 func _vertex_row(gy: int) -> void:
@@ -649,6 +1033,11 @@ func _vertex_row_range(gy: int, gx0: int, gx1: int) -> void:
 			base_col = base_col.lerp(Color("8f8c85"), rock_t * 0.75)
 			if h > 27.5:
 				base_col = base_col.lerp(Color("e8ecf0"), clampf((h - 27.5) / 6.0, 0.0, 0.8))
+		# River channel: wet gravel bed and pale sand/gravel banks.
+		var rmask: float = river_mask[idx]
+		if rmask > 0.01:
+			var gravel: Color = Color("b9aa84").lerp(Color("5f6b63"), clampf((rmask - 0.45) / 0.55, 0.0, 1.0))
+			base_col = base_col.lerp(gravel, clampf(rmask * 1.3, 0.0, 0.86))
 		# Per-vertex natural mottling so neighbouring cells never look identical.
 		var mott: float = 0.92 + 0.16 * _fast_vnoise(mx * 0.19, my * 0.19)
 		base_col = Color(base_col.r * mott, base_col.g * mott, base_col.b * mott, 1.0)
@@ -685,6 +1074,7 @@ func finish_mesh() -> void:
 			indices[ip + 5] = d
 			ip += 6
 	current_layer = "terrain"
+	_rebuild_river_mesh()
 	mesh = ArrayMesh.new()
 	_rebuild_surface(biome_cols)
 
@@ -694,6 +1084,8 @@ func build(p_world: WorldState, quality: String = "high") -> void:
 	while not step_heights(1 << 30):
 		pass
 	while not step_flatten(1 << 30):
+		pass
+	while not step_rivers(1 << 30):
 		pass
 	while not step_vertices(1 << 30):
 		pass
@@ -709,7 +1101,7 @@ func build(p_world: WorldState, quality: String = "high") -> void:
 func begin_patch(region_ids: Array) -> bool:
 	if _p_active or world == null or mesh == null or cols <= 0 or rows <= 0:
 		return false
-	if _b_rx.size() != world.regions.size() or heights.size() != cols * rows or raw_heights.size() != cols * rows:
+	if _b_rx.size() != world.regions.size() or heights.size() != cols * rows or raw_heights.size() != cols * rows or flat_heights.size() != cols * rows:
 		return false
 	_ensure_tables()
 	var hx0: int = cols - 1
@@ -737,19 +1129,18 @@ func begin_patch(region_ids: Array) -> bool:
 	_p_hgx1 = hx1
 	_p_hgy0 = hy0
 	_p_hgy1 = hy1
-	_pre_patch_heights = heights.duplicate()
-	_p_gx0 = maxi(0, hx0 - 1)
-	_p_gx1 = mini(cols - 1, hx1 + 1)
-	_p_gy0 = maxi(0, hy0 - 1)
-	_p_gy1 = mini(rows - 1, hy1 + 1)
-	# Town sites that touch the patch are flattened again from raw heights,
-	# and their whole footprint has its vertices and normals refreshed.
+	var px0: float = float(maxi(0, hx0 - 1)) * step
+	var px1: float = float(mini(cols - 1, hx1 + 1)) * step
+	var py0: float = float(maxi(0, hy0 - 1)) * step
+	var py1: float = float(mini(rows - 1, hy1 + 1)) * step
+	# Flat (pre-river) heights change on the patched rows and on the whole
+	# footprint of every town that is flattened again.
+	var fx0: int = hx0
+	var fx1: int = hx1
+	var fy0: int = hy0
+	var fy1: int = hy1
 	_p_flat.clear()
 	_p_settle_ids.clear()
-	var px0: float = float(_p_gx0) * step
-	var px1: float = float(_p_gx1) * step
-	var py0: float = float(_p_gy0) * step
-	var py1: float = float(_p_gy1) * step
 	for s: SettlementState in world.settlements:
 		var r_s: RegionState = world.region(s.region_id)
 		if r_s == null:
@@ -760,14 +1151,27 @@ func begin_patch(region_ids: Array) -> bool:
 			continue
 		_p_flat.append(s.id)
 		_p_settle_ids.append(s.id)
-		_p_gx0 = mini(_p_gx0, clampi(int(floor((c_s.x - reach) / step)) - 1, 0, cols - 1))
-		_p_gx1 = maxi(_p_gx1, clampi(int(ceil((c_s.x + reach) / step)) + 1, 0, cols - 1))
-		_p_gy0 = mini(_p_gy0, clampi(int(floor((c_s.y - reach) / step)) - 1, 0, rows - 1))
-		_p_gy1 = maxi(_p_gy1, clampi(int(ceil((c_s.y + reach) / step)) + 1, 0, rows - 1))
+		fx0 = mini(fx0, clampi(int(floor((c_s.x - reach) / step)), 0, cols - 1))
+		fx1 = maxi(fx1, clampi(int(ceil((c_s.x + reach) / step)), 0, cols - 1))
+		fy0 = mini(fy0, clampi(int(floor((c_s.y - reach) / step)), 0, rows - 1))
+		fy1 = maxi(fy1, clampi(int(ceil((c_s.y + reach) / step)), 0, rows - 1))
+	# River carving can reach from a changed flat cell to nearby river paths
+	# and from there to the channel banks: widen the carve and vertex rects.
+	var rm: int = int(ceil(RIVER_BANK / step)) + 2
+	_p_cgx0 = maxi(0, fx0 - rm)
+	_p_cgx1 = mini(cols - 1, fx1 + rm)
+	_p_cgy0 = maxi(0, fy0 - rm)
+	_p_cgy1 = mini(rows - 1, fy1 + rm)
+	_pre_patch_heights = heights.duplicate()
+	_p_gx0 = maxi(0, _p_cgx0 - 1)
+	_p_gx1 = mini(cols - 1, _p_cgx1 + 1)
+	_p_gy0 = maxi(0, _p_cgy0 - 1)
+	_p_gy1 = mini(rows - 1, _p_cgy1 + 1)
 	_p_stage = 0
 	_p_gy = _p_hgy0
 	_p_vy = _p_gy0
 	_p_flat_i = 0
+	_p_cy = _p_cgy0
 	_p_active = true
 	return true
 
@@ -792,13 +1196,22 @@ func step_patch(budget_usec: int) -> bool:
 				_p_flat_i = 0
 		elif _p_stage == 1:
 			if _p_flat_i >= _p_flat.size():
+				_build_river_paths()
+				_build_town_zones()
 				_p_stage = 2
-				_p_vy = _p_gy0
+				_p_cy = _p_cgy0
 				continue
 			var s: SettlementState = world.settlement(_p_flat[_p_flat_i]) if world != null else null
 			_p_flat_i += 1
 			if s != null:
 				_flatten_one(s)
+		elif _p_stage == 2:
+			if _p_cy > _p_cgy1:
+				_p_stage = 3
+				_p_vy = _p_gy0
+				continue
+			_carve_row(_p_cy, _p_cgx0, _p_cgx1)
+			_p_cy += 1
 		else:
 			if _p_vy > _p_gy1:
 				finish_patch()
@@ -814,6 +1227,7 @@ func finish_patch() -> void:
 	_p_active = false
 	_p_stage = 0
 	_pre_patch_heights = PackedFloat32Array()
+	_rebuild_river_mesh()
 	if current_layer == "terrain":
 		_rebuild_surface(biome_cols)
 	# On any other layer the caller re-applies its layer colours with

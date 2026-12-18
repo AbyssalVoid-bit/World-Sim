@@ -368,8 +368,46 @@ func _run() -> void:
 	for s: SettlementState in app.world.settlements:
 		if not view._settle_nodes.has(s.id):
 			_fail("settlement %d has no 3D node after refresh" % s.id)
-	# --- God Mode terrain edits refresh the 3D terrain in place. -------------
+	# --- Rivers: river districts draw a carved water channel. ---------------
 	var gm_world: WorldState = app.world
+	if view.terrain.river_path_count() <= 0 or view.terrain.river_mesh == null or view.terrain.river_triangle_count() <= 0:
+		_fail("initial terrain has no 3D river channel mesh")
+	if view.river_node == null or view.river_node.mesh == null:
+		_fail("3D view has no river water node")
+	var rm_arr: Array = view.terrain.river_mesh.surface_get_arrays(0)
+	var rm_idx: PackedInt32Array = rm_arr[Mesh.ARRAY_INDEX]
+	var rm_vs: PackedVector3Array = rm_arr[Mesh.ARRAY_VERTEX]
+	var rm_up: bool = rm_idx.size() > 0
+	for ri: int in range(0, rm_idx.size(), 3):
+		if (rm_vs[rm_idx[ri + 1]] - rm_vs[rm_idx[ri]]).cross(rm_vs[rm_idx[ri + 2]] - rm_vs[rm_idx[ri]]).y <= 0.0:
+			rm_up = false
+			break
+	if not rm_up:
+		_fail("river ribbon triangles do not face upward")
+	var river_probe_ok: bool = false
+	var river_probe_info: String = ""
+	for rv: RegionState in gm_world.regions:
+		if not rv.river or rv.settlement_id >= 0:
+			continue
+		var rp: PackedVector2Array = view.terrain.river_path_points(rv.id)
+		if rp.size() < 2:
+			continue
+		for pi: int in range(1, rp.size() - 1):
+			var pr: Vector2 = rp[pi]
+			var p_str: float = view.terrain.river_strength_at(pr.x, pr.y)
+			if p_str > 0.5:
+				var drop: float = view.terrain.flat_height_at(pr.x, pr.y) - view.terrain.height_at(pr.x, pr.y)
+				if drop > 1.0:
+					river_probe_ok = true
+					river_probe_info = "rid=%d strength=%.2f drop=%.2f" % [rv.id, p_str, drop]
+				break
+		if river_probe_ok:
+			break
+	if not river_probe_ok:
+		_fail("no river district has a carved 3D channel with a lowered bed")
+	else:
+		print("rivers: districts=", view.terrain.river_path_count(), " mesh_tris=", view.terrain.river_triangle_count(), " ", river_probe_info)
+	# --- God Mode terrain edits refresh the 3D terrain in place. -------------
 	var mode_before: String = str(gm_world.settings.get("mode", "observer"))
 	gm_world.settings["mode"] = "god"
 	var edit_r: RegionState = null
@@ -522,6 +560,115 @@ func _run() -> void:
 		await process_frame
 		if view.terrain.current_layer != "terrain":
 			_fail("terrain layer did not return after the chained edits")
+	# Carve River on a dry free district: a curve, a carved channel and a wider
+	# water mesh appear in place.
+	var dry_r: RegionState = null
+	for r4: RegionState in gm_world.regions:
+		if r4.land and r4.settlement_id < 0 and not r4.river:
+			dry_r = r4
+			break
+	if dry_r == null:
+		_fail("no dry free land district for the river carve test")
+	else:
+		var paths0: int = view.terrain.river_path_count()
+		var tris0: int = view.terrain.river_triangle_count()
+		var t_res4: Dictionary = GodMode.terraform(gm_world, dry_r.id, "river")
+		if not bool(t_res4.get("ok", false)) or not dry_r.river:
+			_fail("terraform river failed: " + str(t_res4.get("message", "")))
+		else:
+			app.world_map.refresh()
+			await _wait_terrain_patch(view)
+			await process_frame
+			var dpts: PackedVector2Array = view.terrain.river_path_points(dry_r.id)
+			var best_str: float = 0.0
+			var best_drop: float = 0.0
+			for pi2: int in range(dpts.size()):
+				var dp: Vector2 = dpts[pi2]
+				var ps: float = view.terrain.river_strength_at(dp.x, dp.y)
+				if ps > best_str:
+					best_str = ps
+					best_drop = view.terrain.flat_height_at(dp.x, dp.y) - view.terrain.height_at(dp.x, dp.y)
+			if dpts.size() < 2:
+				_fail("Carve River did not add a 3D river curve for the district")
+			if best_str <= 0.5 or best_drop <= 1.0:
+				_fail("Carve River did not carve the channel (strength %.2f, drop %.2f)" % [best_str, best_drop])
+			if view.terrain.river_path_count() <= paths0 or view.terrain.river_triangle_count() <= tris0:
+				_fail("river water mesh did not grow after Carve River")
+			if view.river_node == null or view.river_node.mesh == null:
+				_fail("river water node is missing after Carve River")
+			if view.terrain.river_path_count() != paths0 + 1:
+				_fail("Carve River added %d river curves instead of 1" % (view.terrain.river_path_count() - paths0))
+			print("terrain refresh (Carve River): rid=", dry_r.id, " strength=", snappedf(best_str, 0.01), " drop=", snappedf(best_drop, 0.01), " paths=", view.terrain.river_path_count(), " mesh_tris=", view.terrain.river_triangle_count())
+	# A river district that holds a town keeps the town centre dry.
+	if gm_world.settlements.size() > 0:
+		var town_r2: RegionState = gm_world.region(gm_world.settlements[0].region_id)
+		if town_r2 != null:
+			var tc2: Vector2 = TerrainKit3D.base_center(town_r2)
+			var tw_h0: float = view.terrain.height_at(tc2.x, tc2.y)
+			var t_res5: Dictionary = GodMode.terraform(gm_world, town_r2.id, "river")
+			if bool(t_res5.get("ok", false)):
+				app.world_map.refresh()
+				await _wait_terrain_patch(view)
+				await process_frame
+				var tw_h1: float = view.terrain.height_at(tc2.x, tc2.y)
+				if absf(tw_h1 - tw_h0) > 0.02:
+					_fail("river carved through the town centre (%.2f -> %.2f)" % [tw_h0, tw_h1])
+				if view.terrain.river_strength_at(tc2.x, tc2.y) > 0.05:
+					_fail("river channel mask is active on the town centre")
+				print("town river keeps centre dry: rid=", town_r2.id, " h=", snappedf(tw_h1, 0.01))
+	# A river carve and a flood removal patch must match a fresh full rebuild
+	# exactly (checked on a fresh world so grown town radii do not interfere).
+	var pw: WorldState = WorldGen.generate(424242, {"size": "small", "mode": "god"})
+	var pts_terrain: TerrainKit3D = TerrainKit3D.new()
+	pts_terrain.build(pw, "high")
+	var p_dry: int = -1
+	var p_river_free: int = -1
+	for p_rid: RegionState in pw.regions:
+		if p_rid.land and p_rid.settlement_id < 0 and not p_rid.river and p_dry < 0:
+			p_dry = p_rid.id
+		if p_rid.land and p_rid.settlement_id < 0 and p_rid.river and p_river_free < 0:
+			p_river_free = p_rid.id
+	if p_dry >= 0 and p_river_free >= 0:
+		var pf_ok: bool = bool(GodMode.terraform(pw, p_dry, "river").get("ok", false))
+		if pf_ok and pts_terrain.begin_patch([p_dry]):
+			while not pts_terrain.step_patch(1 << 30):
+				pass
+		var pf_ok2: bool = bool(GodMode.terraform(pw, p_river_free, "make_bay").get("ok", false))
+		if pf_ok2 and pts_terrain.begin_patch([p_river_free]):
+			while not pts_terrain.step_patch(1 << 30):
+				pass
+		var fresh_t: TerrainKit3D = TerrainKit3D.new()
+		fresh_t.build(pw, "high")
+		var max_dh: float = 0.0
+		var max_dv: float = 0.0
+		var max_dc: float = 0.0
+		var max_dm: float = 0.0
+		if fresh_t.heights.size() == pts_terrain.heights.size() and pts_terrain.verts.size() == fresh_t.verts.size():
+			for i_c: int in range(fresh_t.heights.size()):
+				max_dh = maxf(max_dh, absf(fresh_t.heights[i_c] - pts_terrain.heights[i_c]))
+				max_dv = maxf(max_dv, fresh_t.verts[i_c].distance_to(pts_terrain.verts[i_c]))
+				max_dc = maxf(max_dc, maxf(absf(fresh_t.biome_cols[i_c].r - pts_terrain.biome_cols[i_c].r), maxf(absf(fresh_t.biome_cols[i_c].g - pts_terrain.biome_cols[i_c].g), absf(fresh_t.biome_cols[i_c].b - pts_terrain.biome_cols[i_c].b))))
+				max_dm = maxf(max_dm, absf(fresh_t.river_mask[i_c] - pts_terrain.river_mask[i_c]))
+		else:
+			max_dh = 999.0
+		var max_dr: float = 0.0
+		if fresh_t.river_mesh != null and pts_terrain.river_mesh != null:
+			var fva: PackedVector3Array = fresh_t.river_mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+			var rva: PackedVector3Array = pts_terrain.river_mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+			if fva.size() != rva.size():
+				max_dr = 999.0
+			else:
+				for i_r: int in range(fva.size()):
+					max_dr = maxf(max_dr, fva[i_r].distance_to(rva[i_r]))
+		elif fresh_t.river_mesh != null or pts_terrain.river_mesh != null:
+			max_dr = 999.0
+		print("river patch vs fresh rebuild: max_h=", max_dh, " max_v=", max_dv, " max_c=", max_dc, " max_mask=", max_dm, " max_river_mesh=", max_dr)
+		if not pf_ok or not pf_ok2:
+			_fail("river patch equivalence edits failed")
+		if max_dh > 0.001 or max_dv > 0.001 or max_dc > 0.001 or max_dm > 0.001 or max_dr > 0.001:
+			_fail("river patch refresh differs from a fresh full rebuild")
+	else:
+		_fail("no dry and river free districts for the river patch equivalence test")
 	gm_world.settings["mode"] = mode_before
 	# --- CPU timings for the perf report. -------------------------------------
 	var n_proj: int = 3000

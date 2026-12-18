@@ -646,20 +646,38 @@ overlay positions and clicks match the picture in 3D and in headless tests.
 - Coordinates: 1 map pixel = 1 m; world X = map x - map_w/2, Z = map y - map_h/2, Y = height.
   `TerrainKit3D.height_at` interpolates the heightfield.
 - `terrain_kit.gd`: staged heightfield build (`begin_build`, `step_heights`, `step_flatten`,
-  `step_vertices`, `finish_mesh`, plus synchronous `build`). Per-district tables replace object
-  lookups in the hot loop, a 1024-entry exponential lookup table replaces `exp()` per neighbour,
-  and noise comes from a cached permutation table. Grid step is 4 / 5 / 6.5 m for High /
-  Medium / Low. `apply_layer_colors` blends biome colours with layer colours stored per vertex
-  as the four nearest districts and weights. Raw pre-flatten heights are kept in `raw_heights`
-  so town flattening is idempotent. God Mode edits use the staged patch path (`begin_patch`,
-  `step_patch`, `finish_patch`, `patch_settlement_ids`): `begin_patch` refreshes the
-  per-district tables for the edited districts, computes the height-cell box within the 40 m
-  blend cutoff (plus a margin) and unions the footprints of town sites whose flatten radius
-  overlaps it; `step_patch` recomputes those height cells, re-flattens the touched towns from
-  raw heights and recomputes vertices, normals and density colours; `finish_patch` uploads the
-  mesh. `WorldState.invalidate_terrain(rid)` (called by `GodMode.terraform`) bumps
-  `_terrain_rev` and records the district in `_terrain_dirty_regions` (or `_terrain_dirty_all`
-  when no district is named); `take_terrain_edits()` hands the list to the 3D view.
+  `step_rivers`, `step_vertices`, `finish_mesh`, plus synchronous `build`). Per-district tables
+  replace object lookups in the hot loop, a 1024-entry exponential lookup table replaces
+  `exp()` per neighbour, and noise comes from a cached permutation table. Grid step is 4 / 5 /
+  6.5 m for High / Medium / Low. `apply_layer_colors` blends biome colours with layer colours
+  stored per vertex as the four nearest districts and weights. Heights are kept in
+  `raw_heights` (before town flattening), `flat_heights` (after flattening, before rivers)
+  and `heights` (final carved ground), with a per-cell `river_mask`. `step_rivers` builds
+  `river_paths` from the simulation river districts (`RegionState.river`): one quadratic
+  Bezier curve per river district from its centre to its `flow_to` neighbour's centre with the
+  same bend as `WorldMap._draw_rivers` (12 segments, 13 sampled points; fallback to the first
+  non-lake sea neighbour, else a single-point centre pool), samples the flat ground along it
+  (`hs`), carves the channel (`RIVER_CORE` 3.8 m flat bed at `hs - 2.2 m`, `RIVER_BANK`
+  9.5 m falloff, stored in `river_mask` and collapsing to the bed colour in vertex colours)
+  and suppresses carving inside town flatten footprints. `_rebuild_river_mesh` builds
+  `river_mesh`: a ribbon `RIVER_RIBBON_HALF` 3.4 m wide at `hs - 0.5 m` with upward normals,
+  12 quads per curve. God Mode edits use the staged patch path (`begin_patch`, `step_patch`,
+  `finish_patch`, `patch_settlement_ids`): `begin_patch` refreshes the per-district tables for
+  the edited districts, computes the height-cell box within the 40 m blend cutoff (plus a
+  margin) and unions the footprints of town sites whose flatten radius overlaps it;
+  `step_patch` recomputes those height cells, re-flattens the touched towns from raw heights,
+  unions the river carve reach of every river path whose flow touches the patch
+  (`_p_cgx0.._p_cgy1`), resets and re-carves those rows, rebuilds the ribbon mesh, and
+  recomputes vertices, normals and density colours over the expanded rect
+  (`_p_gx0.._p_gy1`); `finish_patch` uploads both meshes. `WorldState.invalidate_terrain(rid)`
+  (called by `GodMode.terraform`) bumps `_terrain_rev` and records the district in
+  `_terrain_dirty_regions` (or `_terrain_dirty_all` when no district is named);
+  `take_terrain_edits()` hands the list to the 3D view.
+- River rendering: `WorldView3D` owns a `river_node` (`MeshInstance3D`) with `mat_river`, a
+  clone of the sea water shader (wave height 0.035, alpha 0.9, lighter tint), built and
+  synced from `TerrainKit3D.river_mesh` after each terrain build or patch; vegetation scatter
+  skips cells with `river_strength_at > 0.15`; stats report `river_districts` and
+  `river_mesh_tris`.
 - `nature_kit.gd`: tree (broadleaf, conifer, palm, acacia, two variants each), bush, rock,
   grass and flower meshes with vertex colours and wind weights in `UV2.x`, plus
   `tree_lod_mesh(kind)` (24 / 42 / 12 / 12 triangles) for distant trees.
@@ -705,18 +723,19 @@ overlay positions and clicks match the picture in 3D and in headless tests.
   rebuilds and moves the selection ring. `sync_world` compares settlement signatures and the
   crowd signature. `_poll_terrain_edits` runs in `_process` (before the paused branch) and in
   `sync_world`; when `world._terrain_rev` changes it starts a `TerrainKit3D` patch and advances
-  it with `_step_terrain_patch` in 4.2 ms slices. `_finish_terrain_patch` reassigns the mesh
-  (on a non-terrain layer it re-applies that layer's colours in the same upload), clears the
-  cached camera target, queues touched towns in `_settle_dirty`, starts `_start_vegetation_refresh`
-  once no more edits are pending and restarts the patch if more districts were queued
-  meanwhile. The vegetation refresh is also staged: `_step_vegetation(3500)` scatters regions
+  it with `_step_terrain_patch` in 4.2 ms slices.   `_finish_terrain_patch` reassigns the terrain mesh
+  (on a non-terrain layer it re-applies that layer's colours in the same upload), syncs the
+  river ribbon mesh, clears the cached camera target, queues touched towns in `_settle_dirty`,
+  starts `_start_vegetation_refresh` once no more edits are pending and restarts the patch if
+  more districts were queued meanwhile. The vegetation refresh is also staged: `_step_vegetation(3500)` scatters regions
   in slices, then builds the MultiMesh buckets one at a time; `_process` steps it before the
   paused branch, so it also runs while the God Mode window pauses the world. While a patch is
   active, `TerrainKit3D.height_at` keeps returning the pre-patch heights (a snapshot of the
   old grid) until `finish_patch` uploads the new mesh. `tests/world3d_smoke.gd` covers
   in-place heightfield, mesh, colour, vegetation, layer, picking and far-terrain checks,
-  plus a town-district edit and two chained edits on the political layer;
-  `tests/ui_god_smoke.gd` covers Raise Mountains and Grow Forest from the open God Mode
-  window while time is paused.
+  plus a town-district edit, two chained edits on the political layer, a Carve River edit,
+  a town river centre staying dry and a patched-with-rivers-vs-fresh-rebuild equality check;
+  `tests/ui_god_smoke.gd` covers Raise Mountains, Grow Forest and Carve River from the open
+  God Mode window while time is paused.
 - Verification: `tests/world3d_smoke.gd` and `tests/perf_3d_probe.gd`; software WebGL 2
   screenshots through the web export and headless Chromium. See `VISUALS_3D.md`.

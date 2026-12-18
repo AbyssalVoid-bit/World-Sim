@@ -91,9 +91,27 @@ func _run() -> void:
 	_p("grown_stats", view.stats())
 	# Direct component timings on the grown world.
 	var tk_hi: TerrainKit3D = TerrainKit3D.new()
+	tk_hi.begin_build(world, "high")
 	var t_t: int = Time.get_ticks_usec()
-	tk_hi.build(world, "high")
+	while not tk_hi.step_heights(1 << 30):
+		pass
+	var t_lh2: int = Time.get_ticks_usec()
+	while not tk_hi.step_flatten(1 << 30):
+		pass
+	var t_lf2: int = Time.get_ticks_usec()
+	while not tk_hi.step_rivers(1 << 30):
+		pass
+	var t_lr2: int = Time.get_ticks_usec()
+	while not tk_hi.step_vertices(1 << 30):
+		pass
+	var t_lv2: int = Time.get_ticks_usec()
+	tk_hi.finish_mesh()
 	_p("terrain_large_high_ms", snappedf(float(Time.get_ticks_usec() - t_t) / 1000.0, 0.1))
+	_p("terrain_large_high_heights_ms", snappedf(float(t_lh2 - t_t) / 1000.0, 0.1))
+	_p("terrain_large_high_flatten_ms", snappedf(float(t_lf2 - t_lh2) / 1000.0, 0.1))
+	_p("terrain_large_high_rivers_ms", snappedf(float(t_lr2 - t_lf2) / 1000.0, 0.1))
+	_p("terrain_large_high_vertices_ms", snappedf(float(t_lv2 - t_lr2) / 1000.0, 0.1))
+	_p("terrain_large_high_finish_ms", snappedf(float(Time.get_ticks_usec() - t_lv2) / 1000.0, 0.1))
 	_p("terrain_large_high_tris", tk_hi.triangle_count())
 	_p("terrain_large_high_verts", tk_hi.surface_vertex_count())
 	for q2: String in ["medium", "low"]:
@@ -164,6 +182,38 @@ func _run() -> void:
 			_p("terrain_patch_height_cells", (tk_hi._p_hgx1 - tk_hi._p_hgx0 + 1) * (tk_hi._p_hgy1 - tk_hi._p_hgy0 + 1))
 			_p("terrain_patch_touched_settlements", tk_hi.patch_settlement_ids().size())
 			_p("terrain_patch_total_cells", tk_hi.cols * tk_hi.rows)
+	# Carve River edit: adds one river curve and carves its channel in place.
+	var riv_rid: int = -1
+	for rv: RegionState in world.regions:
+		if rv.land and rv.settlement_id < 0 and not rv.river:
+			riv_rid = rv.id
+			break
+	if riv_rid >= 0:
+		var r_edit: Dictionary = GodMode.terraform(world, riv_rid, "river")
+		if bool(r_edit.get("ok", false)) and tk_hi.begin_patch([riv_rid]):
+			var t_rp: int = Time.get_ticks_usec()
+			var r_slices: int = 0
+			var r_max_slice: float = 0.0
+			while true:
+				var trs: int = Time.get_ticks_usec()
+				var r_done: bool = tk_hi.step_patch(4200)
+				r_max_slice = maxf(r_max_slice, float(Time.get_ticks_usec() - trs) / 1000.0)
+				r_slices += 1
+				if r_done:
+					break
+			_p("river_patch_total_ms", snappedf(float(Time.get_ticks_usec() - t_rp) / 1000.0, 1))
+			_p("river_patch_slices", r_slices)
+			_p("river_patch_max_slice_ms", snappedf(r_max_slice, 2))
+			_p("river_districts_after_edit", tk_hi.river_path_count())
+			_p("river_mesh_tris_after_edit", tk_hi.river_triangle_count())
+	var river_cells: int = 0
+	for rm_v: float in tk_hi.river_mask:
+		if rm_v > 0.01:
+			river_cells += 1
+	_p("river_districts", tk_hi.river_path_count())
+	_p("river_mesh_tris", tk_hi.river_triangle_count())
+	_p("river_carve_cells", river_cells)
+	_p("river_total_cells", tk_hi.cols * tk_hi.rows)
 	world.settings["mode"] = mode_was
 	world.take_terrain_edits()
 	# Character kit build costs.
