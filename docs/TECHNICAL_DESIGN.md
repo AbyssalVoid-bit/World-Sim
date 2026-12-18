@@ -650,7 +650,16 @@ overlay positions and clicks match the picture in 3D and in headless tests.
   lookups in the hot loop, a 1024-entry exponential lookup table replaces `exp()` per neighbour,
   and noise comes from a cached permutation table. Grid step is 4 / 5 / 6.5 m for High /
   Medium / Low. `apply_layer_colors` blends biome colours with layer colours stored per vertex
-  as the four nearest districts and weights.
+  as the four nearest districts and weights. Raw pre-flatten heights are kept in `raw_heights`
+  so town flattening is idempotent. God Mode edits use the staged patch path (`begin_patch`,
+  `step_patch`, `finish_patch`, `patch_settlement_ids`): `begin_patch` refreshes the
+  per-district tables for the edited districts, computes the height-cell box within the 40 m
+  blend cutoff (plus a margin) and unions the footprints of town sites whose flatten radius
+  overlaps it; `step_patch` recomputes those height cells, re-flattens the touched towns from
+  raw heights and recomputes vertices, normals and density colours; `finish_patch` uploads the
+  mesh. `WorldState.invalidate_terrain(rid)` (called by `GodMode.terraform`) bumps
+  `_terrain_rev` and records the district in `_terrain_dirty_regions` (or `_terrain_dirty_all`
+  when no district is named); `take_terrain_edits()` hands the list to the 3D view.
 - `nature_kit.gd`: tree (broadleaf, conifer, palm, acacia, two variants each), bush, rock,
   grass and flower meshes with vertex colours and wind weights in `UV2.x`, plus
   `tree_lod_mesh(kind)` (24 / 42 / 12 / 12 triangles) for distant trees.
@@ -694,6 +703,20 @@ overlay positions and clicks match the picture in 3D and in headless tests.
   most one dirty settlement per frame (`_settle_dirty`), then rebuilds the crowd once all towns
   have anchors. While a dialog pauses the world it still finishes pending settlement and crowd
   rebuilds and moves the selection ring. `sync_world` compares settlement signatures and the
-  crowd signature.
+  crowd signature. `_poll_terrain_edits` runs in `_process` (before the paused branch) and in
+  `sync_world`; when `world._terrain_rev` changes it starts a `TerrainKit3D` patch and advances
+  it with `_step_terrain_patch` in 4.2 ms slices. `_finish_terrain_patch` reassigns the mesh
+  (on a non-terrain layer it re-applies that layer's colours in the same upload), clears the
+  cached camera target, queues touched towns in `_settle_dirty`, starts `_start_vegetation_refresh`
+  once no more edits are pending and restarts the patch if more districts were queued
+  meanwhile. The vegetation refresh is also staged: `_step_vegetation(3500)` scatters regions
+  in slices, then builds the MultiMesh buckets one at a time; `_process` steps it before the
+  paused branch, so it also runs while the God Mode window pauses the world. While a patch is
+  active, `TerrainKit3D.height_at` keeps returning the pre-patch heights (a snapshot of the
+  old grid) until `finish_patch` uploads the new mesh. `tests/world3d_smoke.gd` covers
+  in-place heightfield, mesh, colour, vegetation, layer, picking and far-terrain checks,
+  plus a town-district edit and two chained edits on the political layer;
+  `tests/ui_god_smoke.gd` covers Raise Mountains and Grow Forest from the open God Mode
+  window while time is paused.
 - Verification: `tests/world3d_smoke.gd` and `tests/perf_3d_probe.gd`; software WebGL 2
   screenshots through the web export and headless Chromium. See `VISUALS_3D.md`.

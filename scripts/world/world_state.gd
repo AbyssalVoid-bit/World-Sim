@@ -65,6 +65,11 @@ var _border_counts_dirty: bool = true
 var _region_count_cache: Dictionary = {}
 var _settlement_plan_cache: Dictionary = {}
 var _owner_rev: int = 0
+# Terrain edits made while the game is running (God Mode terraforming). The 3D
+# view polls _terrain_rev and refreshes only the districts listed here.
+var _terrain_rev: int = 0
+var _terrain_dirty_regions: Array[int] = []
+var _terrain_dirty_all: bool = false
 var _reach_dist_cache: Dictionary = {}
 var _two_ring_cache: Dictionary = {}
 # Non-serialized lookup caches. Rebuilt lazily when the underlying lists change.
@@ -256,7 +261,7 @@ func land_distance_table(from_rid: int, max_depth: int) -> Dictionary:
 	return dist
 
 
-func invalidate_terrain() -> void:
+func invalidate_terrain(rid: int = -1) -> void:
 	# One place for every cache that depends on land shape, ownership, or
 	# settlement reach. Used by God Mode terraforming and other rare map edits.
 	_border_cache.clear()
@@ -273,6 +278,23 @@ func invalidate_terrain() -> void:
 	_land_distance_cache.clear()
 	_land_distance_depth.clear()
 	_army_path_cache.clear()
+	_terrain_rev += 1
+	if rid < 0:
+		# No district named: treat every district as changed.
+		_terrain_dirty_all = true
+		_terrain_dirty_regions.clear()
+	elif not _terrain_dirty_all and not _terrain_dirty_regions.has(rid):
+		_terrain_dirty_regions.append(rid)
+
+
+## Hands the terrain edits recorded since the last call to the caller (the 3D
+## view) so it can refresh just those districts. The simulation data is ready
+## to read at once; only the visuals are rebuilt.
+func take_terrain_edits() -> Dictionary:
+	var out: Dictionary = {"all": _terrain_dirty_all, "regions": _terrain_dirty_regions.duplicate()}
+	_terrain_dirty_all = false
+	_terrain_dirty_regions.clear()
+	return out
 
 
 func owned_reach_from(civ_id: int, from_rid: int) -> Dictionary:

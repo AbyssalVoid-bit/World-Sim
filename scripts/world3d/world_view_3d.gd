@@ -116,6 +116,34 @@ var _pending_char_rebuild: bool = false
 var _last_char_quality_low: bool = false
 var _layer: String = "terrain"
 
+# In-place terrain refresh for God Mode edits (staged from _process).
+var _terrain_rev_seen: int = -1
+var _terrain_patch_active: bool = false
+var _terrain_dirty_pending: Array[int] = []
+var _terrain_dirty_all_pending: bool = false
+var _terrain_touched_settle: Array[int] = []
+var _terrain_patch_count: int = 0
+
+# Staged vegetation refresh (terrain edit or foliage density change).
+var _veg_refresh_active: bool = false
+var _veg_ref_token: int = 0
+var _veg_ref_stage: int = 0
+var _veg_ref_i: int = 0
+var _veg_ref_build_i: int = 0
+var _veg_ref_density: float = 1.0
+var _veg_ref_zones: Array = []
+var _veg_tree_buckets: Dictionary = {}
+var _veg_tree_lod_buckets: Dictionary = {}
+var _veg_bush_buckets: Dictionary = {}
+var _veg_rock_buckets: Dictionary = {}
+var _veg_grass_buckets: Dictionary = {}
+var _veg_flower_buckets: Dictionary = {}
+var _veg_ref_build_list: Array = []
+var _veg_ref_tree_cache: Dictionary = {}
+var _veg_ref_lod_cache: Dictionary = {}
+var _veg_ref_grass_mesh: ArrayMesh = null
+var _veg_ref_flower_meshes: Array = []
+
 # Adaptive performance.
 var _gov_accum: float = 0.0
 var _gov_frames: int = 0
@@ -363,7 +391,7 @@ func apply_settings(settings: Dictionary) -> void:
 	if _active and _built:
 		# Foliage density and character extras depend on quality: rebuild lazily.
 		if veg_root != null and int(veg_root.get_meta("density_key", -1)) != int(round(foliage_density * 100.0)):
-			_rebuild_vegetation_deferred()
+			_start_vegetation_refresh()
 		if _last_char_quality_low != (quality == "low" or not rich_people):
 			_pending_char_rebuild = true
 
@@ -654,6 +682,13 @@ func clear_world() -> void:
 	_active = false
 	_built = false
 	terrain_ready = false
+	_terrain_patch_active = false
+	_terrain_dirty_pending.clear()
+	_terrain_dirty_all_pending = false
+	_terrain_touched_settle.clear()
+	_terrain_patch_count = 0
+	_terrain_rev_seen = -1
+	_stop_vegetation_refresh()
 	world = null
 	_chars.clear()
 	_char_mms.clear()
@@ -693,6 +728,7 @@ func set_world(new_world: WorldState) -> void:
 	if new_world == null:
 		return
 	world = new_world
+	_terrain_rev_seen = world._terrain_rev
 	_build_token += 1
 	var token: int = _build_token
 	_active = true
@@ -782,6 +818,8 @@ func _build_world_async(token: int) -> void:
 	_build_characters()
 	_built = true
 	_char_sig = _compute_char_sig()
+	# Pick up any terrain edit that landed while the world was building.
+	_poll_terrain_edits()
 	if host_map != null:
 		host_map.queue_redraw()
 
@@ -854,46 +892,179 @@ func _in_settlement_zone(mx: float, my: float, zones: Array, margin: float = 1.0
 	return false
 
 
-func _rebuild_vegetation_deferred() -> void:
-	if not _active or world == null or _build_token <= 0:
+func _veg_zones() -> Array:
+	# Settlement keep-out zones (town footprint plus its fields).
+	var zones: Array = []
+	if world == null:
+		return zones
+	for s: SettlementState in world.settlements:
+		var r_s: RegionState = world.region(s.region_id)
+		if r_s != null:
+			zones.append([TerrainKit3D.base_center(r_s), TerrainKit3D.settle_radius_px(s) * 1.5 + 3.0])
+	return zones
+
+
+## Time-sliced vegetation rebuild used after a terrain edit or a foliage
+## density change. Scatter runs through the regions in slices, then the new
+## MultiMesh nodes are created one bucket at a time, so no single frame does
+## the whole pass. _process steps it, also while a dialog pauses time.
+func _start_vegetation_refresh() -> void:
+	if not _active or not _built or world == null or terrain == null or _build_token <= 0:
 		return
-	var token: int = _build_token
-	call_deferred("_do_rebuild_vegetation", token)
+	_veg_refresh_active = true
+	_veg_ref_token = _build_token
+	_veg_ref_stage = 0
+	_veg_ref_i = 0
+	_veg_ref_build_i = 0
+	_veg_ref_density = foliage_density
+	if quality == "low":
+		_veg_ref_density *= 0.9
+	_veg_ref_zones = _veg_zones()
+	_veg_tree_buckets = {}
+	_veg_tree_lod_buckets = {}
+	_veg_bush_buckets = {}
+	_veg_rock_buckets = {}
+	_veg_grass_buckets = {}
+	_veg_flower_buckets = {}
+	_veg_ref_build_list.clear()
+	_veg_ref_tree_cache = {}
+	_veg_ref_lod_cache = {}
+	_veg_ref_grass_mesh = null
+	_veg_ref_flower_meshes.clear()
 
 
-func _do_rebuild_vegetation(token: int) -> void:
-	if token != _build_token or not _active or world == null:
+func _stop_vegetation_refresh() -> void:
+	_veg_refresh_active = false
+	_veg_ref_stage = 0
+	_veg_ref_i = 0
+	_veg_ref_build_i = 0
+	_veg_ref_zones.clear()
+	_veg_tree_buckets.clear()
+	_veg_tree_lod_buckets.clear()
+	_veg_bush_buckets.clear()
+	_veg_rock_buckets.clear()
+	_veg_grass_buckets.clear()
+	_veg_flower_buckets.clear()
+	_veg_ref_build_list.clear()
+	_veg_ref_tree_cache.clear()
+	_veg_ref_lod_cache.clear()
+	_veg_ref_grass_mesh = null
+	_veg_ref_flower_meshes.clear()
+
+
+func _step_vegetation(budget_usec: int) -> bool:
+	if not _veg_refresh_active:
+		return true
+	if _veg_ref_token != _build_token or not _active or world == null or terrain == null:
+		_stop_vegetation_refresh()
+		return true
+	var t0: int = Time.get_ticks_usec()
+	while _veg_refresh_active:
+		if _veg_ref_stage == 0:
+			while _veg_ref_i < world.regions.size():
+				var r: RegionState = world.regions[_veg_ref_i]
+				_veg_ref_i += 1
+				_veg_scatter_region(r, _veg_ref_zones, _veg_ref_density, _veg_tree_buckets, _veg_tree_lod_buckets, _veg_bush_buckets, _veg_rock_buckets, _veg_grass_buckets, _veg_flower_buckets)
+				if Time.get_ticks_usec() - t0 >= budget_usec:
+					return false
+			_veg_begin_nodes()
+			if _veg_ref_build_list.is_empty():
+				_stop_vegetation_refresh()
+				return true
+		else:
+			while _veg_ref_build_i < _veg_ref_build_list.size():
+				_veg_build_bucket(_veg_ref_build_i)
+				_veg_ref_build_i += 1
+				if Time.get_ticks_usec() - t0 >= budget_usec:
+					return false
+			_stop_vegetation_refresh()
+			return true
+	return true
+
+
+func _veg_begin_nodes() -> void:
+	_veg_ref_stage = 1
+	_veg_ref_build_i = 0
+	_veg_ref_build_list.clear()
+	if veg_root == null:
 		return
 	_free_children(veg_root)
-	_build_vegetation(token)
+	veg_root.set_meta("density_key", int(round(foliage_density * 100.0)))
+	for key_v: Variant in _veg_tree_buckets:
+		_veg_ref_build_list.append(["tree", str(key_v), _veg_tree_buckets[key_v]])
+	for lkey_v: Variant in _veg_tree_lod_buckets:
+		_veg_ref_build_list.append(["tree_lod", str(lkey_v), _veg_tree_lod_buckets[lkey_v]])
+	for key_v2: Variant in _veg_bush_buckets:
+		_veg_ref_build_list.append(["bush", str(key_v2), _veg_bush_buckets[key_v2]])
+	for key_v3: Variant in _veg_rock_buckets:
+		_veg_ref_build_list.append(["rock", str(key_v3), _veg_rock_buckets[key_v3]])
+	for key_v4: Variant in _veg_grass_buckets:
+		_veg_ref_build_list.append(["grass", str(key_v4), _veg_grass_buckets[key_v4]])
+	for key_v5: Variant in _veg_flower_buckets:
+		_veg_ref_build_list.append(["flower", str(key_v5), _veg_flower_buckets[key_v5]])
 
 
+func _veg_build_bucket(idx: int) -> void:
+	var entry: Array = _veg_ref_build_list[idx]
+	var tag: String = str(entry[0])
+	var key: String = str(entry[1])
+	var items: Array = entry[2]
+	var parts: PackedStringArray = key.split("|")
+	match tag:
+		"tree":
+			var kind: String = parts[0]
+			var variant: int = int(parts[1])
+			var mk: String = kind + "|" + str(variant)
+			if not _veg_ref_tree_cache.has(mk):
+				_veg_ref_tree_cache[mk] = NatureKit3D.tree_mesh(kind, variant)
+			_add_chunk_multimesh(items, _veg_ref_tree_cache[mk], mat_veg, true, 0.0, "tree")
+		"tree_lod":
+			var lkind: String = parts[0]
+			if not _veg_ref_lod_cache.has(lkind):
+				_veg_ref_lod_cache[lkind] = NatureKit3D.tree_lod_mesh(lkind)
+			_add_chunk_multimesh(items, _veg_ref_lod_cache[lkind], mat_veg, false, 0.0, "tree_lod")
+		"bush":
+			_add_chunk_multimesh(items, NatureKit3D.bush_mesh(int(parts[1])), mat_veg, false, 0.0, "bush")
+		"rock":
+			_add_chunk_multimesh(items, NatureKit3D.rock_mesh(int(parts[1])), mat_world, false, 0.0, "rock")
+		"grass":
+			if _veg_ref_grass_mesh == null:
+				_veg_ref_grass_mesh = NatureKit3D.grass_mesh()
+			_add_chunk_multimesh(items, _veg_ref_grass_mesh, mat_grass, false, 0.0, "grass")
+		"flower":
+			if _veg_ref_flower_meshes.is_empty():
+				var petals: Array = [Color(0.95, 0.93, 0.86), Color(0.96, 0.80, 0.32), Color(0.80, 0.58, 0.88)]
+				for petal: Color in petals:
+					_veg_ref_flower_meshes.append(NatureKit3D.flower_mesh(petal))
+			var variant5: int = clampi(int(parts[1]), 0, 2)
+			_add_chunk_multimesh(items, _veg_ref_flower_meshes[variant5], mat_grass, false, 0.0, "grass")
+
+
+## Full synchronous vegetation build for a fresh world (the first build).
 func _build_vegetation(token: int) -> void:
 	if veg_root == null or world == null or terrain == null:
 		return
+	_stop_vegetation_refresh()
 	_free_children(veg_root)
 	veg_root.set_meta("density_key", int(round(foliage_density * 100.0)))
 	var density: float = foliage_density
 	if quality == "low":
 		density *= 0.9
-	# Settlement keep-out zones (town footprint plus its fields).
-	var zones: Array = []
-	for s: SettlementState in world.settlements:
-		var r_s: RegionState = world.region(s.region_id)
-		if r_s != null:
-			zones.append([TerrainKit3D.base_center(r_s), TerrainKit3D.settle_radius_px(s) * 1.5 + 3.0])
-	# Cached tree meshes per kind and variant.
+	var zones: Array = _veg_zones()
 	var tree_buckets: Dictionary = {}   # "kind|variant|chunk" -> Array of [pos, rot, scale, tint, phase]
 	var tree_lod_buckets: Dictionary = {}   # "kind|chunk" -> same entries, for the distant low-detail trees
 	var bush_buckets: Dictionary = {}
 	var rock_buckets: Dictionary = {}
 	var grass_buckets: Dictionary = {}
 	var flower_buckets: Dictionary = {}
-	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
-	var o: Vector3 = _map_origin()
 	for r: RegionState in world.regions:
-		if not r.land:
-			continue
+		_veg_scatter_region(r, zones, density, tree_buckets, tree_lod_buckets, bush_buckets, rock_buckets, grass_buckets, flower_buckets)
+	_veg_build_nodes(tree_buckets, tree_lod_buckets, bush_buckets, rock_buckets, grass_buckets, flower_buckets)
+
+
+func _veg_scatter_region(r: RegionState, zones: Array, density: float, tree_buckets: Dictionary, tree_lod_buckets: Dictionary, bush_buckets: Dictionary, rock_buckets: Dictionary, grass_buckets: Dictionary, flower_buckets: Dictionary) -> void:
+	if r.land:
+		var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 		rng.seed = hash("wveg:%d:%d:%d" % [world.seed_value, r.x, r.y])
 		var c_map: Vector2 = TerrainKit3D.base_center(r)
 		var biome: String = r.biome
@@ -1000,6 +1171,9 @@ func _build_vegetation(token: int) -> void:
 					if not grass_buckets.has(gk):
 						grass_buckets[gk] = []
 					(grass_buckets[gk] as Array).append([mx4, my4, rng.randf_range(0.0, TAU), rng.randf_range(0.7, 1.45), rng.randf(), rng.randf()])
+
+
+func _veg_build_nodes(tree_buckets: Dictionary, tree_lod_buckets: Dictionary, bush_buckets: Dictionary, rock_buckets: Dictionary, grass_buckets: Dictionary, flower_buckets: Dictionary) -> void:
 	var tree_cache: Dictionary = {}
 	for key_v: Variant in tree_buckets:
 		var key: String = str(key_v)
@@ -1128,7 +1302,80 @@ func _settlement_signature(s: SettlementState) -> String:
 	return "%d:%d:%d:%s:%d:%d:%d:%d" % [s.civ_id, int(round(s.population / 30.0)), bh, s.tier, mh, int(round(s.infrastructure / 12.0)), int(round(s.wealth / 250.0)), s.specialization.hash() % 9973]
 
 
+func _poll_terrain_edits() -> void:
+	# God Mode terraforming bumps WorldState._terrain_rev and lists the
+	# districts it changed. Refresh only those patches instead of waiting for
+	# a save and load.
+	if not _active or world == null or not _built or terrain == null:
+		return
+	if world._terrain_rev == _terrain_rev_seen:
+		return
+	var edits: Dictionary = world.take_terrain_edits()
+	_terrain_rev_seen = world._terrain_rev
+	if bool(edits.get("all", false)):
+		_terrain_dirty_all_pending = true
+	for rid_v: Variant in edits.get("regions", []):
+		var rid_i: int = int(rid_v)
+		if not _terrain_dirty_pending.has(rid_i):
+			_terrain_dirty_pending.append(rid_i)
+	if not _terrain_patch_active:
+		_start_terrain_patch()
+
+
+func _start_terrain_patch() -> void:
+	if _terrain_patch_active or terrain == null or world == null or not _built:
+		return
+	var rids: Array[int] = []
+	if _terrain_dirty_all_pending:
+		_terrain_dirty_all_pending = false
+		_terrain_dirty_pending.clear()
+		for r: RegionState in world.regions:
+			rids.append(r.id)
+	else:
+		rids = _terrain_dirty_pending.duplicate()
+		_terrain_dirty_pending.clear()
+	if rids.is_empty():
+		return
+	if terrain.begin_patch(rids):
+		_terrain_patch_active = true
+
+
+func _step_terrain_patch() -> void:
+	if not _terrain_patch_active or terrain == null or world == null:
+		return
+	if terrain.step_patch(4200):
+		_finish_terrain_patch()
+
+
+func _finish_terrain_patch() -> void:
+	_terrain_patch_active = false
+	if terrain == null or world == null:
+		return
+	_terrain_patch_count += 1
+	if is_instance_valid(terrain_node):
+		terrain_node.mesh = terrain.mesh
+		if _layer != "terrain":
+			_apply_layer_internal(_layer)
+	# New heights: drop the cached camera target, and rebuild touched towns
+	# and vegetation on the new ground.
+	_c_terrain_id = 0
+	_c_pan = Vector2(99999.0, 99999.0)
+	for sid: int in terrain.patch_settlement_ids():
+		if not _terrain_touched_settle.has(sid):
+			_terrain_touched_settle.append(sid)
+	if not _terrain_dirty_pending.is_empty() or _terrain_dirty_all_pending:
+		_start_terrain_patch()
+	else:
+		for sid2: int in _terrain_touched_settle:
+			if _settle_nodes.has(sid2) and not _settle_dirty.has(sid2):
+				_settle_dirty.append(sid2)
+		_terrain_touched_settle.clear()
+		_start_vegetation_refresh()
+	_update_marker()
+
+
 func sync_world() -> void:
+	_poll_terrain_edits()
 	if not _active or world == null or not _built:
 		return
 	# New or removed settlements.
@@ -1739,6 +1986,12 @@ func _process(delta: float) -> void:
 	var paused: bool = host_map.live_paused
 	if not _built:
 		return
+	# God Mode terrain edits refresh in slices, also while a dialog pauses time.
+	_poll_terrain_edits()
+	if _terrain_patch_active:
+		_step_terrain_patch()
+	if _veg_refresh_active:
+		_step_vegetation(3500)
 	if paused:
 		# While a dialog pauses the simulation, still finish pending town and
 		# crowd rebuilds and keep the selection ring in step with the panel.
@@ -1956,4 +2209,6 @@ func stats() -> Dictionary:
 		"character_nodes": _char_nodes.size(), "char_variant_counts": _char_variant_counts.duplicate(), "quality": quality, "shadows": sun.shadow_enabled if sun != null else false,
 		"render_scale": viewport.scaling_3d_scale if viewport != null else 1.0, "dyn_scale": _dyn_scale,
 		"map_w": map_w, "map_h": map_h, "flags": _settle_nodes.size(),
+		"terrain_patch_active": _terrain_patch_active, "terrain_patches": _terrain_patch_count,
+		"vegetation_refresh_active": _veg_refresh_active,
 	}

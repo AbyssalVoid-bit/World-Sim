@@ -368,6 +368,161 @@ func _run() -> void:
 	for s: SettlementState in app.world.settlements:
 		if not view._settle_nodes.has(s.id):
 			_fail("settlement %d has no 3D node after refresh" % s.id)
+	# --- God Mode terrain edits refresh the 3D terrain in place. -------------
+	var gm_world: WorldState = app.world
+	var mode_before: String = str(gm_world.settings.get("mode", "observer"))
+	gm_world.settings["mode"] = "god"
+	var edit_r: RegionState = null
+	var sea_r: RegionState = null
+	for r: RegionState in gm_world.regions:
+		if r.land and r.settlement_id < 0 and edit_r == null:
+			edit_r = r
+		if not r.land and not r.lake and r.settlement_id < 0 and sea_r == null:
+			sea_r = r
+	if edit_r == null:
+		_fail("no free land district for the terrain refresh test")
+	else:
+		var edit_c: Vector2 = TerrainKit3D.base_center(edit_r)
+		var before_h: float = view.terrain.height_at(edit_c.x, edit_c.y)
+		var far_r: RegionState = null
+		for r2: RegionState in gm_world.regions:
+			if r2.id != edit_r.id and TerrainKit3D.base_center(r2).distance_to(edit_c) > 140.0:
+				far_r = r2
+				break
+		var far_h_before: float = view.terrain.height_at(TerrainKit3D.base_center(far_r).x, TerrainKit3D.base_center(far_r).y) if far_r != null else 0.0
+		var patch_n0: int = view._terrain_patch_count
+		var veg_id0: int = view.veg_root.get_child(0).get_instance_id() if view.veg_root.get_child_count() > 0 else 0
+		var t_res: Dictionary = GodMode.terraform(gm_world, edit_r.id, "make_bay")
+		if not bool(t_res.get("ok", false)):
+			_fail("terraform make_bay failed: " + str(t_res.get("message", "")))
+		app.world_map.refresh()
+		var wait_f: int = await _wait_terrain_patch(view)
+		for _i_w: int in range(3):
+			await process_frame
+		var after_h: float = view.terrain.height_at(edit_c.x, edit_c.y)
+		print("terrain refresh: rid=", edit_r.id, " h ", snappedf(before_h, 0.01), " -> ", snappedf(after_h, 0.01), " wait_frames=", wait_f, " patches=", view._terrain_patch_count)
+		if before_h < 0.5:
+			_fail("free land district was already low before the edit: %.2f" % before_h)
+		if after_h > 0.0:
+			_fail("sunk district is still above water in the 3D heightfield: %.2f" % after_h)
+		if view._terrain_patch_count <= patch_n0:
+			_fail("3D view did not run an in-place terrain patch")
+		var gx_e: int = clampi(int(round(edit_c.x / view.terrain.step)), 0, view.terrain.cols - 1)
+		var gy_e: int = clampi(int(round(edit_c.y / view.terrain.step)), 0, view.terrain.rows - 1)
+		var vi_e: int = gy_e * view.terrain.cols + gx_e
+		if absf(view.terrain.verts[vi_e].y - view.terrain.heights[vi_e]) > 0.001:
+			_fail("terrain vertex was not rebuilt at the edited district")
+		if absf(view.terrain.biome_cols[vi_e].b - view.terrain.biome_cols[vi_e].r) < 0.02:
+			_fail("terrain colour was not rebuilt to sea colour at the edited district")
+		if view.veg_root.get_child_count() > 0 and veg_id0 != 0 and view.veg_root.get_child(0).get_instance_id() == veg_id0:
+			_fail("vegetation was not rebuilt after the terrain edit")
+		if far_r != null:
+			var far_after: float = view.terrain.height_at(TerrainKit3D.base_center(far_r).x, TerrainKit3D.base_center(far_r).y)
+			if absf(far_after - far_h_before) > 0.0001:
+				_fail("far terrain changed during a patch refresh (%.3f -> %.3f)" % [far_h_before, far_after])
+		# A tinted layer must still blend correctly after the refresh.
+		app.set_layer("political")
+		await process_frame
+		if view.terrain.current_layer != "political":
+			_fail("layer tint lost after terrain refresh")
+		app.set_layer("terrain")
+		await process_frame
+		# Picking and camera follow the new heights.
+		_snap_camera_to(edit_c, app.world_map.fit_zoom * 5.0)
+		var sp_e: Vector2 = view.project_map(edit_c.x, edit_c.y, 0.0)
+		var back_e: Vector2 = view.ground_map_at(sp_e)
+		if back_e.distance_to(edit_c) > 4.0:
+			_fail("ground picking does not follow refreshed terrain: %.2f px" % back_e.distance_to(edit_c))
+		app.world_map.fit_view()
+	if sea_r != null:
+		var sea_c: Vector2 = TerrainKit3D.base_center(sea_r)
+		var sea_before: float = view.terrain.height_at(sea_c.x, sea_c.y)
+		var t_res2: Dictionary = GodMode.terraform(gm_world, sea_r.id, "make_land")
+		if bool(t_res2.get("ok", false)):
+			var patches_before_sea: int = view._terrain_patch_count
+			app.world_map.refresh()
+			await _wait_terrain_patch(view)
+			await process_frame
+			var sea_after: float = view.terrain.height_at(sea_c.x, sea_c.y)
+			print("terrain refresh (land rise): rid=", sea_r.id, " h ", snappedf(sea_before, 0.01), " -> ", snappedf(sea_after, 0.01))
+			if sea_before > 0.0 or sea_after < 0.2:
+				_fail("raised land did not appear in the 3D heightfield: %.2f -> %.2f" % [sea_before, sea_after])
+			if view._terrain_patch_count <= patches_before_sea:
+				_fail("no patch ran for the raised land edit")
+	# Editing a district that holds a town: the site is re-flattened and the
+	# town mesh is rebuilt on the new ground.
+	if gm_world.settlements.size() > 0:
+		var town_s: SettlementState = gm_world.settlements[0]
+		var town_r: RegionState = gm_world.region(town_s.region_id)
+		if town_r != null:
+			var tc: Vector2 = TerrainKit3D.base_center(town_r)
+			var th_before: float = view.terrain.height_at(tc.x, tc.y)
+			var town_op: String = "level" if town_r.elevation > 0.55 else "mountain"
+			var town_node_before: int = 0
+			if view._settle_nodes.has(town_s.id):
+				var tn0: Node = view._settle_nodes[town_s.id].get("node")
+				if tn0 != null and is_instance_valid(tn0):
+					town_node_before = tn0.get_instance_id()
+			var t_res3: Dictionary = GodMode.terraform(gm_world, town_r.id, town_op)
+			if not bool(t_res3.get("ok", false)):
+				_fail("terraform on a settled district failed: " + str(t_res3.get("message", "")))
+			else:
+				app.world_map.refresh()
+				await _wait_terrain_patch(view)
+				await process_frame
+				var th_after: float = view.terrain.height_at(tc.x, tc.y)
+				var town_node_after: int = 0
+				if view._settle_nodes.has(town_s.id):
+					var tn1: Node = view._settle_nodes[town_s.id].get("node")
+					if tn1 != null and is_instance_valid(tn1):
+						town_node_after = tn1.get_instance_id()
+				print("terrain refresh (town district, ", town_op, "): rid=", town_r.id, " h ", snappedf(th_before, 0.01), " -> ", snappedf(th_after, 0.01))
+				if town_op == "level" and th_after >= th_before - 0.05:
+					_fail("levelled town district did not drop in the 3D heightfield: %.2f -> %.2f" % [th_before, th_after])
+				if town_op == "mountain" and th_after <= th_before + 0.05:
+					_fail("raised town district did not lift in the 3D heightfield: %.2f -> %.2f" % [th_before, th_after])
+				if town_node_before != 0 and town_node_after == town_node_before:
+					_fail("town mesh was not rebuilt after its district terrain changed")
+				if town_node_after == 0:
+					_fail("settled district has no 3D town mesh after the terrain refresh")
+	# Two chained edits while the political layer is active: both patches run,
+	# one after the other, and the layer tint is re-applied in one upload.
+	var skip_id: int = edit_r.id if edit_r != null else -1
+	var chain_r: RegionState = null
+	for r3: RegionState in gm_world.regions:
+		if r3.land and r3.settlement_id < 0 and r3.id != skip_id:
+			chain_r = r3
+			break
+	if chain_r != null:
+		app.set_layer("political")
+		await process_frame
+		if view.terrain.current_layer != "political":
+			_fail("political layer did not apply before the chained terrain edits")
+		var cc: Vector2 = TerrainKit3D.base_center(chain_r)
+		var ch_before: float = view.terrain.height_at(cc.x, cc.y)
+		var ch_p0: int = view._terrain_patch_count
+		var tr_a: Dictionary = GodMode.terraform(gm_world, chain_r.id, "hills")
+		app.world_map.refresh()
+		var tr_b: Dictionary = GodMode.terraform(gm_world, chain_r.id, "mountain")
+		app.world_map.refresh()
+		if bool(tr_a.get("ok", false)) and bool(tr_b.get("ok", false)):
+			await _wait_terrain_patch(view)
+			await process_frame
+			var ch_after: float = view.terrain.height_at(cc.x, cc.y)
+			print("terrain refresh (chained edits on political layer): rid=", chain_r.id, " h ", snappedf(ch_before, 0.01), " -> ", snappedf(ch_after, 0.01), " patches=", view._terrain_patch_count - ch_p0)
+			if view._terrain_patch_count < ch_p0 + 2:
+				_fail("two chained edits did not run two terrain patches (%d)" % (view._terrain_patch_count - ch_p0))
+			if ch_after <= ch_before + 0.05:
+				_fail("chained terrain edits did not raise the 3D heightfield: %.2f -> %.2f" % [ch_before, ch_after])
+			if view.terrain.current_layer != "political" or view._layer != "political":
+				_fail("political layer tint was lost during the terrain refresh")
+		else:
+			_fail("chained terraform edits failed")
+		app.set_layer("terrain")
+		await process_frame
+		if view.terrain.current_layer != "terrain":
+			_fail("terrain layer did not return after the chained edits")
+	gm_world.settings["mode"] = mode_before
 	# --- CPU timings for the perf report. -------------------------------------
 	var n_proj: int = 3000
 	var t0: int = Time.get_ticks_usec()
@@ -405,6 +560,16 @@ func _run() -> void:
 	else:
 		print("world3d_smoke: FAIL ", errors.size(), " error(s)")
 		quit(1)
+
+
+func _wait_terrain_patch(v: WorldView3D, max_frames: int = 600) -> int:
+	var f: int = 0
+	while f < max_frames:
+		await process_frame
+		if not v._terrain_patch_active and v._terrain_dirty_pending.is_empty() and not v._terrain_dirty_all_pending and v._settle_dirty.is_empty() and not v._veg_refresh_active:
+			break
+		f += 1
+	return f
 
 
 func _text_present(node: Node, needle: String) -> bool:

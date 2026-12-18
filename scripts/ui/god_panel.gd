@@ -735,7 +735,7 @@ func _build_realm_tools(world: WorldState, civ: CivilizationState, s: Settlement
 
 
 func _build_terrain_tools(world: WorldState, r: RegionState) -> void:
-	var v: VBoxContainer = _add_card("Terrain and climate", "Reshape the selected district: raise mountains, carve rivers, sink bays, plant forests, bless soil or shift temperature and rainfall. Select any district on the map first.")
+	var v: VBoxContainer = _add_card("Terrain and climate", "Reshape the selected district: raise mountains, carve rivers, sink bays, plant forests, bless soil or shift temperature and rainfall. Select any district on the map first. The 3D map refreshes the changed district in place.")
 	var rid: int = _rid
 	var ops: Array = [
 		["Raise Mountains", "mountain", 0.0], ["Uplift Hills", "hills", 0.0], ["Level Land", "level", 0.0],

@@ -56,4 +56,6 @@ Workflow the user asked for:
 - `docs/PERF_REPORT.md` - simulation and 3D CPU measurements.
 - `scripts/world3d/` - renderer (`world_view_3d.gd`), kits (`terrain_kit.gd`,
   `nature_kit.gd`, `building_kit.gd`, `character_kit.gd`, `mesh_kit.gd`) and shaders.
+  God Mode terrain edits refresh the 3D heightfield patches, touched towns and vegetation
+  in place while the God Mode window is open (no save and load is needed).
 - `tests/world3d_smoke.gd`, `tests/perf_3d_probe.gd` - 3D correctness and CPU benchmark.

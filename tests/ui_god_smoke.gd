@@ -287,15 +287,59 @@ func _run() -> void:
 	if free_r == null:
 		_fail("no free land district to terraform")
 	else:
+		# Wait for the 3D view, then check the edit appears there while the God
+		# modal still pauses the simulation (no save/load needed).
+		var v3: WorldView3D = app.world_map.view3d
+		var wf3: int = 0
+		while v3 != null and not v3._built and wf3 < 900:
+			await process_frame
+			wf3 += 1
+		var c3: Vector2 = TerrainKit3D.base_center(free_r)
+		var h3_before: float = v3.terrain.height_at(c3.x, c3.y) if (v3 != null and v3.terrain != null) else 0.0
+		var p3_before: int = v3._terrain_patch_count if v3 != null else 0
+		# The political layer is active during the modal edits; it must stay
+		# tinted after the patch refreshes the ground.
+		app.set_layer("political")
+		await process_frame
+		if app.world_map.layer != "political":
+			_fail("could not switch to the political layer before the modal terrain edits")
+		var forest_before: float = free_r.forest
 		app.set_selection({"type": "region", "id": free_r.id})
 		app.open_modal("god")
 		await process_frame
+		if not app.world_map.live_paused:
+			_fail("God modal did not pause the live map")
 		_press("Raise Mountains")
 		await process_frame
 		if free_r.biome != "mountains":
 			_fail("Raise Mountains button did not change biome")
+		# A second edit in the same modal: both patches must run in order.
+		_press("Grow Forest")
+		var wf4: int = 0
+		while wf4 < 900:
+			await process_frame
+			if v3 == null or (not v3._terrain_patch_active and v3._terrain_dirty_pending.is_empty() and not v3._terrain_dirty_all_pending and v3._settle_dirty.is_empty() and not v3._veg_refresh_active):
+				break
+			wf4 += 1
+		if free_r.forest <= forest_before + 0.2:
+			_fail("Grow Forest button did not raise forest after Raise Mountains")
+		if v3 != null and v3.terrain != null:
+			var h3_after: float = v3.terrain.height_at(c3.x, c3.y)
+			if v3._terrain_patch_count < p3_before + 2:
+				_fail("two God modal terrain edits did not run two 3D terrain patches (%d)" % (v3._terrain_patch_count - p3_before))
+			if h3_after <= h3_before + 0.05:
+				_fail("Raise Mountains did not lift 3D terrain while the modal was open (%.2f -> %.2f)" % [h3_before, h3_after])
+			if v3.terrain.current_layer != "political" or v3._layer != "political":
+				_fail("political layer tint was lost after the modal terrain edits")
+			print("god modal 3D terrain refresh: h ", snappedf(h3_before, 0.01), " -> ", snappedf(h3_after, 0.01), " frames=", wf4, " patches=", v3._terrain_patch_count - p3_before)
 		app.close_modal()
 		await process_frame
+		app.set_layer("terrain")
+		await process_frame
+		if app.world_map.layer != "terrain":
+			_fail("could not restore the terrain layer after the modal terrain edits")
+		if v3 != null and v3.terrain != null and v3.terrain.current_layer != "terrain":
+			_fail("3D terrain layer did not return after the modal terrain edits")
 	# Inspector panels: citizen, building, religion, civ deep data.
 	var cz: Dictionary = cap.citizens[0]
 	app.set_selection({"type": "citizen", "sid": cap.id, "id": int(cz.get("id", -1))})

@@ -94,7 +94,9 @@ an internet connection. Keep the files together in one folder.
   several hair styles, hats and beards, layered clothing and tools, dressed from their
   occupation, class, climate and culture, walking, working and gathering in real time. Q / E
   rotate the camera, Page Up / Page Down tilt it, and the wheel zooms from the world overview
-  down to individual people. See [docs/VISUALS_3D.md](docs/VISUALS_3D.md).
+  down to individual people. God Mode terrain edits (mountains, bays, raised land, forests,
+  climate) refresh the affected 3D terrain, towns and vegetation in place. See
+  [docs/VISUALS_3D.md](docs/VISUALS_3D.md).
 - **A living map overlay.** Over the 3D scene the overlay draws projected settlement labels,
   territory borders, army banners, selection and follow rings, tooltips and the twelve map
   layers. The legacy 2D painted map (rivers, roads, bridges, animated caravans, boats and

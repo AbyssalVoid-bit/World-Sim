@@ -67,8 +67,23 @@ All notable changes to WORLDSEED are recorded here. The format follows
   dialog pauses the world; the adaptive governor limited to render scale and shadows (no
   foliage shedding with a synchronous rebuild hitch). Documentation corrected to match the
   code: no 3D rivers, exact hat/hair/tool lists, fixed Custom choices, 1,500-district
-  projection row, legacy Clouds option, and the real limits of live preset changes and God
-  Mode terrain edits.
+  projection row, legacy Clouds option, and the real limits of live preset changes (God Mode
+  terrain edits were limited at that point and are lifted by the next bullet).
+- **Live 3D terrain refresh after God Mode terraforming:** `WorldState.invalidate_terrain(rid)`
+  now records a terrain revision and the changed districts. `WorldView3D` picks them up every
+  frame (also while the God Mode window pauses the world) and `TerrainKit3D` patches only the
+  height, vertex and colour cells that blend an edited district, re-flattens overlapping
+  town sites from saved raw heights, and rebuilds touched towns, vegetation and the active
+  layer tint in place. Sinking a bay, raising land, lifting mountains, planting forests and
+  changing climate now show up in the 3D view in place instead of after a save and load. A
+  patched heightfield matches a fresh full rebuild; one district next to towns on the large
+  test world takes 9 ms in two 4.2 ms slices (1,410 of 64,584 cells, 3 towns touched), and
+  the vegetation refresh is time-sliced too: 188 ms total over 52 slices, longest 4.0 ms, for
+  20,326 instances in the headless VM. While a patch runs, picking and the camera stay on the
+  old heights until the new mesh uploads. Covered by checks in `tests/world3d_smoke.gd`
+  (including a town district, two chained edits and the political layer) and
+  `tests/ui_god_smoke.gd` (two edits in the open modal); `tests/perf_3d_probe.gd` measures
+  the patch and the staged vegetation refresh.
 - **Find a realm or settlement (`/` or the left-rail Find… button):** a new directory dialog
   searches living realms and settlements as you type. Realm results match the realm name,
   ruler name or culture; settlement results match the settlement name or realm name. Each row

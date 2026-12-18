@@ -99,7 +99,8 @@ toasts the result. With nothing selected, cards that need a target show a hint i
   selected realm's gold.
 - **Terrain and climate** — with a district selected: raise mountains, level land, sink a bay,
   raise land, carve a river, plant a forest, bless soil, shift temperature or rainfall, or clear
-  an anomaly.
+  an anomaly. The 3D map refreshes the changed district in place, while the God Tools window
+  stays open; no save or load is needed.
 - **Faith and culture** — plant a new faith (name, deity, doctrine, prophet, converted share, as
   minority or state religion), reform the majority faith (new doctrine, tolerance, secular turn),
   or transform the realm's culture (name, architecture, language).

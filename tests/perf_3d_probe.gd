@@ -126,6 +126,46 @@ func _run() -> void:
 	_p("settlement_build_max_ms", snappedf(max_ms, 0.1))
 	_p("settlement_tris_total", total_tris)
 	_p("settlement_footprints_total", total_fp)
+	# God Mode terrain edit: one district refreshed in place (4.2 ms slices).
+	var mode_was: String = str(world.settings.get("mode", "observer"))
+	world.settings["mode"] = "god"
+	var patch_rid: int = -1
+	var patch_any: int = -1
+	var patch_near_town: int = -1
+	for pr: RegionState in world.regions:
+		if pr.land and pr.settlement_id < 0:
+			if patch_any < 0:
+				patch_any = pr.id
+			for nid: int in pr.neighbors:
+				var pn: RegionState = world.region(nid)
+				if pn != null and pn.settlement_id >= 0:
+					patch_near_town = pr.id
+					break
+			if patch_near_town >= 0:
+				break
+	patch_rid = patch_near_town if patch_near_town >= 0 else patch_any
+	if patch_rid >= 0:
+		var p_edit: Dictionary = GodMode.terraform(world, patch_rid, "make_bay")
+		if bool(p_edit.get("ok", false)) and tk_hi.begin_patch([patch_rid]):
+			var t_patch: int = Time.get_ticks_usec()
+			var patch_slices: int = 0
+			var patch_max_slice: float = 0.0
+			while true:
+				var ts: int = Time.get_ticks_usec()
+				var p_done: bool = tk_hi.step_patch(4200)
+				patch_max_slice = maxf(patch_max_slice, float(Time.get_ticks_usec() - ts) / 1000.0)
+				patch_slices += 1
+				if p_done:
+					break
+			_p("terrain_patch_total_ms", snappedf(float(Time.get_ticks_usec() - t_patch) / 1000.0, 1))
+			_p("terrain_patch_slices", patch_slices)
+			_p("terrain_patch_max_slice_ms", snappedf(patch_max_slice, 2))
+			_p("terrain_patch_vertex_cells", (tk_hi._p_gx1 - tk_hi._p_gx0 + 1) * (tk_hi._p_gy1 - tk_hi._p_gy0 + 1))
+			_p("terrain_patch_height_cells", (tk_hi._p_hgx1 - tk_hi._p_hgx0 + 1) * (tk_hi._p_hgy1 - tk_hi._p_hgy0 + 1))
+			_p("terrain_patch_touched_settlements", tk_hi.patch_settlement_ids().size())
+			_p("terrain_patch_total_cells", tk_hi.cols * tk_hi.rows)
+	world.settings["mode"] = mode_was
+	world.take_terrain_edits()
 	# Character kit build costs.
 	var t_ck: int = Time.get_ticks_usec()
 	var char_tris: int = 0
@@ -207,4 +247,22 @@ func _run() -> void:
 	_p("batches_smoke_particles", fx_n)
 	_p("batches_estimated_total", 1 + 1 + veg_batches + settle_nodes + char_nodes + fx_n + 1)
 	_p("stats_grown", view.stats())
+	# Staged vegetation refresh, as run after a terrain edit refreshes ground
+	# (3.5 ms budget per frame, stepped from _process).
+	view._start_vegetation_refresh()
+	if view._veg_refresh_active:
+		var t_v: int = Time.get_ticks_usec()
+		var veg_slices: int = 0
+		var veg_max_slice: float = 0.0
+		while view._veg_refresh_active:
+			var tv0: int = Time.get_ticks_usec()
+			var v_done: bool = view._step_vegetation(3500)
+			veg_max_slice = maxf(veg_max_slice, float(Time.get_ticks_usec() - tv0) / 1000.0)
+			veg_slices += 1
+			if v_done:
+				break
+		_p("vegetation_refresh_total_ms", snappedf(float(Time.get_ticks_usec() - t_v) / 1000.0, 1))
+		_p("vegetation_refresh_slices", veg_slices)
+		_p("vegetation_refresh_max_slice_ms", snappedf(veg_max_slice, 2))
+		_p("vegetation_refresh_instances", int(view.stats().get("vegetation_instances", 0)))
 	quit(0)

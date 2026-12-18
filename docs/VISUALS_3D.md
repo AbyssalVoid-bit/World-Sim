@@ -39,7 +39,25 @@ a fallback (`WorldMap.use_2d_fallback`) and as the overlay layer, but the normal
 - Build is staged (`begin_build` -> `step_heights` -> `step_flatten` -> `step_vertices` ->
   `finish_mesh`) and `WorldView3D` runs it in ~6-7 ms slices per frame, so the game never
   stalls for the whole build. A 1 m noise-texture detail layer adds close-up grain in the
-  shader.
+  shader. Heights are kept twice: raw (before town flattening) and final.
+- **Live refresh after God Mode edits:** `GodMode.terraform` calls
+  `WorldState.invalidate_terrain(rid)`, which bumps a terrain revision and lists the edited
+  district. `WorldView3D` polls that revision every frame (also while the God Mode window
+  pauses the world) and starts a patch with `TerrainKit3D.begin_patch`. A patch recomputes
+  only the height rows and columns whose Gaussian blend samples an edited district (40 m
+  cutoff plus a margin), flattens any town site that overlaps it again from the raw heights,
+  and then recomputes those vertices, normals and colours in `step_patch` (4.2 ms slices) and
+  uploads the mesh in `finish_patch`. On the large 50 x 30 test world one district next to
+  towns touches 1,410 of 64,584 vertex cells (676 height cells) and finished in 9 ms over two
+  slices (longest 4.0 ms). The view then rebuilds the touched towns one per frame, refreshes
+  vegetation on the new ground in 3.5 ms slices (20,326 instances in 492 chunks over 52
+  slices, longest 4.0 ms, in 188 ms total on the grown large world), reapplies the active map
+  layer in the same surface upload and drops its cached camera target so picking and the
+  camera use the new heights. During a multi-frame patch, picking, the camera and the crowd
+  keep using the pre-patch heights until the new mesh uploads. A development check compared
+  patched terrain with a fresh full rebuild after sinking a bay, raising land and lifting
+  mountains (including a district next to a town): heights, vertices and colours matched
+  exactly (0.0 difference).
 
 ## Water (`shaders/water.gdshader`)
 
@@ -215,7 +233,12 @@ specialisation). Contents follow the real settlement data:
 - Terrain, vegetation, settlements and people are built over successive frames (terrain in
   6-7 ms slices, two towns per frame, one settlement rebuild per frame, crowds rebuilt once
   after all towns have their anchors).
-- Settlement rebuilds: 40 towns took 150 ms total, worst single town 8.9 ms on the test VM.
+- Settlement rebuilds: 40 towns took about 100-150 ms total, worst single town 6-9 ms, in
+  probe runs on the test VM.
+- God Mode terrain edits refresh in place: the heightfield patch for one district takes 9 ms
+  on the large test world in 4.2 ms slices (longest 4.0 ms), touched towns rebuild one per
+  frame, and the vegetation refresh runs in 3.5 ms slices (188 ms total over 52 slices for
+  20,326 instances on the grown large test world in the headless VM, longest slice 4.0 ms).
 - Saves, loads and the simulation are unchanged from the previous pass.
 
 ## What was verified, and how
@@ -227,7 +250,13 @@ target Iris Xe laptop was possible, and that is not claimed. What was done:
    round trips, ground ray error under 0.03 px, zero zoom-anchor drift, citizen, building and
    region picking, click-to-inspect, camera rotation round trip, crowd walk and work poses,
    all map layers, Low/Medium/High/Custom presets, settings UI labels, and 36 months of world
-   growth with crowd and town rebuilds. Result: PASS.
+   growth with crowd and town rebuilds. It also sinks a free district, raises a sea district,
+   edits a town district (re-flattening the site and rebuilding the town mesh) and runs two
+   chained edits on the political layer with `GodMode.terraform`, checking that the 3D
+   heightfield, mesh vertices, colours, vegetation, active layer tint, ground picking and far
+   terrain respond correctly in place. `tests/ui_god_smoke.gd` presses Raise Mountains and
+   Grow Forest in the open God Mode window (time paused, political layer active) and checks
+   that both patches run and the 3D terrain height rises there too. Result: PASS.
 2. **CPU benchmark** `tests/perf_3d_probe.gd`: see `docs/PERF_REPORT.md`.
 3. **Real rendering in headless Chromium with software WebGL 2 (SwiftShader)** on the rebuilt
    web export at 1440 x 900: the title backdrop, a new world, Find focus, mouse-wheel zoom,
@@ -260,12 +289,15 @@ fixed and re-checked in the browser:
   to confirm on hardware.
 - **No district rivers in 3D**: rivers exist in the simulation and on the legacy 2D map, but
   the 3D terrain does not carve or draw them.
-- **God Mode terrain edits** (raise mountains, sink a bay, carve a river, plant a forest) change
-  the simulation and the 2D map at once, but the 3D heightfield and vegetation are built once
-  per world load and are not regenerated, so the 3D relief does not change until the world
-  is saved and loaded again. Ownership and layer changes only update terrain colours when the
-  layer is re-applied (layer buttons and world sync refresh it; a God Mode ownership change
-  alone does not repaint the 3D terrain immediately).
+- **God Mode terrain edits** refresh the 3D view in place: the districts whose blend samples
+  an edited district are recomputed in staged slices, overlapping town sites are flattened
+  again and rebuilt, and vegetation is scattered again on the new ground in staged slices
+  (188 ms total, longest slice 4.0 ms on the grown large test world in the headless VM).
+  The vegetation refresh replaces all vegetation chunks over about 52 frames, so new plants
+  appear in waves rather than all in one frame. A raised district becomes hills or mountains
+  and a sunk one becomes sea; district rivers still have no 3D channel (see above). Ownership
+  changes repaint the 3D terrain only when the layer is re-applied (layer buttons do this;
+  a God Mode ownership change alone does not repaint the 3D terrain immediately).
 - **Palette limit**: 512 palette entries on the 4096 px strip; in very large worlds a few
   people beyond that share the nearest entry.
 - **Live preset changes**: terrain grid detail and town detail use the preset that was active
@@ -275,8 +307,9 @@ fixed and re-checked in the browser:
   2D map only.
 - The screenshots in this document come from software WebGL 2; shadows, glow and fog may
   look somewhat different on real GPUs.
-- The title backdrop build takes about 60 frame slices; on a software rasterizer (1-3 FPS)
-  the backdrop appears after tens of seconds, while on a normal GPU it is about one second.
+- The title backdrop build takes about 40-65 frame slices depending on VM load; on a
+  software rasterizer (1-3 FPS) the backdrop appears after tens of seconds, while on a normal
+  GPU it is about one second.
 - Terrain is 4-6.5 m resolution; very close to the ground individual grid faces can be seen.
 - Characters are stylised, low-poly humans with painted materials, not photorealistic people;
   faces are modeled in geometry but have no textures or facial animation.

@@ -40,6 +40,12 @@ var step: float = 4.0
 var cols: int = 0
 var rows: int = 0
 var heights: PackedFloat32Array = PackedFloat32Array()
+## Pre-flatten heights. Town-site flattening always reads this array so a
+## patch refresh gives the same result as a full rebuild.
+var raw_heights: PackedFloat32Array = PackedFloat32Array()
+## Final heights from before the active patch, kept so picking, the camera
+## and the crowd stay on the visible mesh until the patched surface uploads.
+var _pre_patch_heights: PackedFloat32Array = PackedFloat32Array()
 var verts: PackedVector3Array = PackedVector3Array()
 var norms: PackedVector3Array = PackedVector3Array()
 var uvs: PackedVector2Array = PackedVector2Array()
@@ -70,6 +76,23 @@ var _b_land: PackedFloat32Array = PackedFloat32Array()
 var _b_row: int = 0
 var _b_vrow: int = 0
 var _b_flatten_i: int = 0
+
+# Staged patch refresh (God Mode terrain edits while a world is loaded).
+var _p_active: bool = false
+var _p_stage: int = 0
+var _p_hgx0: int = 0
+var _p_hgx1: int = 0
+var _p_hgy0: int = 0
+var _p_hgy1: int = 0
+var _p_gx0: int = 0
+var _p_gx1: int = 0
+var _p_gy0: int = 0
+var _p_gy1: int = 0
+var _p_gy: int = 0
+var _p_vy: int = 0
+var _p_flat_i: int = 0
+var _p_flat: Array[int] = []
+var _p_settle_ids: Array[int] = []
 
 # Static fast-noise tables (deterministic, built once).
 static var _perm: PackedInt32Array = PackedInt32Array()
@@ -237,6 +260,9 @@ func begin_build(p_world: WorldState, quality: String = "high") -> void:
 	var n_vert: int = cols * rows
 	heights.resize(n_vert)
 	heights.fill(0.0)
+	raw_heights.resize(n_vert)
+	raw_heights.fill(0.0)
+	_pre_patch_heights.clear()
 	verts.resize(n_vert)
 	norms.resize(n_vert)
 	uvs.resize(n_vert)
@@ -260,40 +286,9 @@ func begin_build(p_world: WorldState, quality: String = "high") -> void:
 	_b_grid_rid.resize(world.width * world.height)
 	_b_grid_rid.fill(-1)
 	for r: RegionState in world.regions:
-		var col: Color = BIOME_RGB.get(r.biome, Color("86a84f"))
-		if not r.land:
-			col = BIOME_RGB.get("lake" if r.lake else "ocean", Color("123845"))
-		var e: float = r.elevation
-		var h: float = 1.05 + pow(clampf((e - 0.22) / 0.72, 0.0, 1.0), 1.5) * 20.0
-		if r.land and r.biome == "mountains":
-			h += 5.0 + 5.0 * hash01(r.x, r.y, 71)
-		elif r.land and r.biome == "tundra":
-			h += 1.6
-		if not r.land:
-			h = -5.2 if not r.lake else -2.3
-		# Climate tint: colder land shifts toward pale olive, hot dry toward sand.
-		if r.land:
-			var temp: float = r.temperature
-			if temp < 2.0:
-				col = col.lerp(Color("9aa6a2"), clampf((2.0 - temp) / 14.0, 0.0, 0.55))
-			elif temp > 26.0 and r.rainfall < 500.0:
-				col = col.lerp(Color("d2b273"), 0.35)
-			if r.forest > 0.55 and r.biome in ["grassland", "temperate_forest", "tropical_rainforest", "taiga", "wetland"]:
-				col = col.darkened(0.08 + 0.10 * r.forest)
-		else:
-			col = col.lerp(Color("0d3444"), 0.35 if not r.lake else 0.1)
-		var c: Vector2 = base_center(r)
-		var rid: int = r.id
-		_b_rx[rid] = c.x
-		_b_ry[rid] = c.y
-		_b_rh[rid] = h
-		_b_rland[rid] = 1.0 if r.land else 0.0
-		_b_rcold[rid] = clampf((r.temperature + 5.0) / 15.0, 0.0, 1.0)
-		_b_rr[rid] = col.r
-		_b_rg[rid] = col.g
-		_b_rb[rid] = col.b
+		_set_region_tables(r)
 		if r.x >= 0 and r.x < world.width and r.y >= 0 and r.y < world.height:
-			_b_grid_rid[r.y * world.width + r.x] = rid
+			_b_grid_rid[r.y * world.width + r.x] = r.id
 	# Column -> base hex column for even and odd region rows.
 	_b_xo_even.resize(cols)
 	_b_xo_odd.resize(cols)
@@ -309,11 +304,59 @@ func begin_build(p_world: WorldState, quality: String = "high") -> void:
 	_b_row = 0
 	_b_vrow = 0
 	_b_flatten_i = 0
+	_p_active = false
+	_p_stage = 0
+	_p_flat.clear()
+	_p_settle_ids.clear()
 	current_layer = "terrain"
 	mesh = null
 
 
+## Fills the per-district tables for one district: blended height, land flag,
+## climate factor and biome colour. Called for every district by begin_build
+## and again for an edited district by begin_patch.
+func _set_region_tables(r: RegionState) -> void:
+	var rid: int = r.id
+	if rid < 0 or rid >= _b_rx.size():
+		return
+	var col: Color = BIOME_RGB.get(r.biome, Color("86a84f"))
+	if not r.land:
+		col = BIOME_RGB.get("lake" if r.lake else "ocean", Color("123845"))
+	var e: float = r.elevation
+	var h: float = 1.05 + pow(clampf((e - 0.22) / 0.72, 0.0, 1.0), 1.5) * 20.0
+	if r.land and r.biome == "mountains":
+		h += 5.0 + 5.0 * hash01(r.x, r.y, 71)
+	elif r.land and r.biome == "tundra":
+		h += 1.6
+	if not r.land:
+		h = -5.2 if not r.lake else -2.3
+	# Climate tint: colder land shifts toward pale olive, hot dry toward sand.
+	if r.land:
+		var temp: float = r.temperature
+		if temp < 2.0:
+			col = col.lerp(Color("9aa6a2"), clampf((2.0 - temp) / 14.0, 0.0, 0.55))
+		elif temp > 26.0 and r.rainfall < 500.0:
+			col = col.lerp(Color("d2b273"), 0.35)
+		if r.forest > 0.55 and r.biome in ["grassland", "temperate_forest", "tropical_rainforest", "taiga", "wetland"]:
+			col = col.darkened(0.08 + 0.10 * r.forest)
+	else:
+		col = col.lerp(Color("0d3444"), 0.35 if not r.lake else 0.1)
+	var c: Vector2 = base_center(r)
+	_b_rx[rid] = c.x
+	_b_ry[rid] = c.y
+	_b_rh[rid] = h
+	_b_rland[rid] = 1.0 if r.land else 0.0
+	_b_rcold[rid] = clampf((r.temperature + 5.0) / 15.0, 0.0, 1.0)
+	_b_rr[rid] = col.r
+	_b_rg[rid] = col.g
+	_b_rb[rid] = col.b
+
+
 func _height_row(gy: int) -> void:
+	_height_row_range(gy, 0, cols - 1)
+
+
+func _height_row_range(gy: int, gx0: int, gx1: int) -> void:
 	var ww: int = world.width
 	var wh: int = world.height
 	var yc: int = _b_yc[gy]
@@ -323,7 +366,7 @@ func _height_row(gy: int) -> void:
 	var lx: PackedFloat32Array = _exp_lut
 	var pr: PackedInt32Array = _perm
 	var va: PackedFloat32Array = _vals
-	for gx: int in range(cols):
+	for gx: int in range(gx0, gx1 + 1):
 		var mx: float = minf(float(gx) * step, map_w)
 		var sum_w: float = 0.0
 		var sum_h: float = 0.0
@@ -398,8 +441,18 @@ func _height_row(gy: int) -> void:
 		var idx: int = row_off + gx
 		if sum_w <= 0.0:
 			heights[idx] = 0.0
+			raw_heights[idx] = 0.0
 			_b_land[idx] = 0.0
 			_b_col_acc[idx] = Color(0.1235, 0.2196, 0.2667, 1.0)
+			var b4z: int = idx * 4
+			region_ids[b4z] = -1
+			region_ids[b4z + 1] = -1
+			region_ids[b4z + 2] = -1
+			region_ids[b4z + 3] = -1
+			region_w[b4z] = 0.0
+			region_w[b4z + 1] = 0.0
+			region_w[b4z + 2] = 0.0
+			region_w[b4z + 3] = 0.0
 			continue
 		var inv_w: float = 1.0 / sum_w
 		var land_frac: float = sum_land * inv_w
@@ -506,6 +559,7 @@ func _height_row(gy: int) -> void:
 			var st2: float = shelf_t * shelf_t * (3.0 - 2.0 * shelf_t)
 			h = lerpf(hb, -0.2, st2)
 		heights[idx] = h
+		raw_heights[idx] = h
 
 
 func step_heights(budget_usec: int) -> bool:
@@ -518,6 +572,12 @@ func step_heights(budget_usec: int) -> bool:
 	return _b_row >= rows
 
 
+## Distance from a town centre where flattening fades to zero. Shared by the
+## full build and patch refresh so both give the same ground.
+func flatten_reach(s: SettlementState) -> float:
+	return settle_radius_px(s) * 2.1 + step * 2.0
+
+
 func _flatten_one(s: SettlementState) -> void:
 	var r_s: RegionState = world.region(s.region_id)
 	if r_s == null:
@@ -525,7 +585,7 @@ func _flatten_one(s: SettlementState) -> void:
 	var c: Vector2 = base_center(r_s)
 	var sr: float = settle_radius_px(s)
 	var hc: float = maxf(0.85, height_at(c.x, c.y, true))
-	var reach: float = sr * 2.1 + step * 2.0
+	var reach: float = flatten_reach(s)
 	var gx0: int = maxi(0, int(floor((c.x - reach) / step)))
 	var gx1: int = mini(cols - 1, int(ceil((c.x + reach) / step)))
 	var gy0: int = maxi(0, int(floor((c.y - reach) / step)))
@@ -541,7 +601,7 @@ func _flatten_one(s: SettlementState) -> void:
 			var t: float = clampf((d - sr * 1.0) / maxf(1.0, sr * 1.1), 0.0, 1.0)
 			var k: float = 1.0 - t * t * (3.0 - 2.0 * t)
 			var ix: int = row_off + gx
-			heights[ix] = lerpf(heights[ix], hc, k)
+			heights[ix] = lerpf(raw_heights[ix], hc, k)
 
 
 func step_flatten(budget_usec: int) -> bool:
@@ -556,11 +616,15 @@ func step_flatten(budget_usec: int) -> bool:
 
 
 func _vertex_row(gy: int) -> void:
+	_vertex_row_range(gy, 0, cols - 1)
+
+
+func _vertex_row_range(gy: int, gx0: int, gx1: int) -> void:
 	var my: float = minf(float(gy) * step, map_h)
 	var row_off: int = gy * cols
 	var row_u: int = maxi(0, gy - 1) * cols
 	var row_d: int = mini(rows - 1, gy + 1) * cols
-	for gx: int in range(cols):
+	for gx: int in range(gx0, gx1 + 1):
 		var mx: float = minf(float(gx) * step, map_w)
 		var idx: int = row_off + gx
 		var h: float = heights[idx]
@@ -636,6 +700,126 @@ func build(p_world: WorldState, quality: String = "high") -> void:
 	finish_mesh()
 
 
+# ------------------------------------------------------------ PATCH REFRESH --
+
+## Starts a partial rebuild for the districts in region_ids after a God Mode
+## terrain edit. Only cells whose blend samples an edited district are
+## recomputed, plus any town site that overlaps them, so the result matches a
+## full build without rebuilding the whole world.
+func begin_patch(region_ids: Array) -> bool:
+	if _p_active or world == null or mesh == null or cols <= 0 or rows <= 0:
+		return false
+	if _b_rx.size() != world.regions.size() or heights.size() != cols * rows or raw_heights.size() != cols * rows:
+		return false
+	_ensure_tables()
+	var hx0: int = cols - 1
+	var hx1: int = 0
+	var hy0: int = rows - 1
+	var hy1: int = 0
+	var any: bool = false
+	# A vertex height blends districts within sqrt(W_CUT2) = 40 m of their
+	# centre; two extra cells leave room for slopes and neighbour lookups.
+	var rad: float = sqrt(W_CUT2) + step * 2.0
+	for rid_v: Variant in region_ids:
+		var r: RegionState = world.region(int(rid_v))
+		if r == null:
+			continue
+		_set_region_tables(r)
+		var c: Vector2 = base_center(r)
+		hx0 = mini(hx0, clampi(int(floor((c.x - rad) / step)), 0, cols - 1))
+		hx1 = maxi(hx1, clampi(int(ceil((c.x + rad) / step)), 0, cols - 1))
+		hy0 = mini(hy0, clampi(int(floor((c.y - rad) / step)), 0, rows - 1))
+		hy1 = maxi(hy1, clampi(int(ceil((c.y + rad) / step)), 0, rows - 1))
+		any = true
+	if not any:
+		return false
+	_p_hgx0 = hx0
+	_p_hgx1 = hx1
+	_p_hgy0 = hy0
+	_p_hgy1 = hy1
+	_pre_patch_heights = heights.duplicate()
+	_p_gx0 = maxi(0, hx0 - 1)
+	_p_gx1 = mini(cols - 1, hx1 + 1)
+	_p_gy0 = maxi(0, hy0 - 1)
+	_p_gy1 = mini(rows - 1, hy1 + 1)
+	# Town sites that touch the patch are flattened again from raw heights,
+	# and their whole footprint has its vertices and normals refreshed.
+	_p_flat.clear()
+	_p_settle_ids.clear()
+	var px0: float = float(_p_gx0) * step
+	var px1: float = float(_p_gx1) * step
+	var py0: float = float(_p_gy0) * step
+	var py1: float = float(_p_gy1) * step
+	for s: SettlementState in world.settlements:
+		var r_s: RegionState = world.region(s.region_id)
+		if r_s == null:
+			continue
+		var c_s: Vector2 = base_center(r_s)
+		var reach: float = flatten_reach(s)
+		if c_s.x + reach < px0 or c_s.x - reach > px1 or c_s.y + reach < py0 or c_s.y - reach > py1:
+			continue
+		_p_flat.append(s.id)
+		_p_settle_ids.append(s.id)
+		_p_gx0 = mini(_p_gx0, clampi(int(floor((c_s.x - reach) / step)) - 1, 0, cols - 1))
+		_p_gx1 = maxi(_p_gx1, clampi(int(ceil((c_s.x + reach) / step)) + 1, 0, cols - 1))
+		_p_gy0 = mini(_p_gy0, clampi(int(floor((c_s.y - reach) / step)) - 1, 0, rows - 1))
+		_p_gy1 = maxi(_p_gy1, clampi(int(ceil((c_s.y + reach) / step)) + 1, 0, rows - 1))
+	_p_stage = 0
+	_p_gy = _p_hgy0
+	_p_vy = _p_gy0
+	_p_flat_i = 0
+	_p_active = true
+	return true
+
+
+## Settlement ids whose flattened site overlaps the current (or latest)
+## patch. The 3D view rebuilds these towns once the patch finishes.
+func patch_settlement_ids() -> Array[int]:
+	return _p_settle_ids.duplicate()
+
+
+## Advances the staged patch; returns true when the mesh is up to date.
+func step_patch(budget_usec: int) -> bool:
+	if not _p_active:
+		return true
+	var t0: int = Time.get_ticks_usec()
+	while _p_active:
+		if _p_stage == 0:
+			_height_row_range(_p_gy, _p_hgx0, _p_hgx1)
+			_p_gy += 1
+			if _p_gy > _p_hgy1:
+				_p_stage = 1
+				_p_flat_i = 0
+		elif _p_stage == 1:
+			if _p_flat_i >= _p_flat.size():
+				_p_stage = 2
+				_p_vy = _p_gy0
+				continue
+			var s: SettlementState = world.settlement(_p_flat[_p_flat_i]) if world != null else null
+			_p_flat_i += 1
+			if s != null:
+				_flatten_one(s)
+		else:
+			if _p_vy > _p_gy1:
+				finish_patch()
+				return true
+			_vertex_row_range(_p_vy, _p_gx0, _p_gx1)
+			_p_vy += 1
+		if Time.get_ticks_usec() - t0 >= budget_usec:
+			return false
+	return true
+
+
+func finish_patch() -> void:
+	_p_active = false
+	_p_stage = 0
+	_pre_patch_heights = PackedFloat32Array()
+	if current_layer == "terrain":
+		_rebuild_surface(biome_cols)
+	# On any other layer the caller re-applies its layer colours with
+	# apply_layer_colors, which rebuilds the surface once with those colours.
+
+
 func _rebuild_surface(cols_arr: PackedColorArray) -> void:
 	mesh.clear_surfaces()
 	var arr: Array = []
@@ -673,6 +857,18 @@ func height_at(mx: float, my: float, raw_grid: bool = false) -> float:
 	var ty: float = clampf(fy - float(y0), 0.0, 1.0)
 	var r0: int = y0 * cols
 	var r1: int = y1 * cols
+	if raw_grid and raw_heights.size() == heights.size():
+		var r00: float = raw_heights[r0 + x0]
+		var r10: float = raw_heights[r0 + x1]
+		var r01: float = raw_heights[r1 + x0]
+		var r11: float = raw_heights[r1 + x1]
+		return lerpf(lerpf(r00, r10, tx), lerpf(r01, r11, tx), ty)
+	if not raw_grid and _p_active and _pre_patch_heights.size() == heights.size():
+		var p00: float = _pre_patch_heights[r0 + x0]
+		var p10: float = _pre_patch_heights[r0 + x1]
+		var p01: float = _pre_patch_heights[r1 + x0]
+		var p11: float = _pre_patch_heights[r1 + x1]
+		return lerpf(lerpf(p00, p10, tx), lerpf(p01, p11, tx), ty)
 	var h00: float = heights[r0 + x0]
 	var h10: float = heights[r0 + x1]
 	var h01: float = heights[r1 + x0]

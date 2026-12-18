@@ -375,8 +375,8 @@ static func edit_resource(world: WorldState, civ_id: int, sid: int, resource_id:
 	return {"ok": true, "message": "%s now holds %s %s." % [s.name, _fmt_num(next), GameData.resource_name(resource_id)]}
 
 
-static func _clear_geo_caches(world: WorldState) -> void:
-	world.invalidate_terrain()
+static func _clear_geo_caches(world: WorldState, rid: int = -1) -> void:
+	world.invalidate_terrain(rid)
 
 
 static func terraform(world: WorldState, rid: int, op: String, value: float = 0.0) -> Dictionary:
@@ -537,7 +537,7 @@ static func terraform(world: WorldState, rid: int, op: String, value: float = 0.
 	if not r.land:
 		r.temperature = 14.0
 		r.rainfall = 1000.0
-	_clear_geo_caches(world)
+	_clear_geo_caches(world, r.id)
 	world.record_event("environment", "%s: %s" % [r.biome_display() + " District %d,%d" % [r.x + 1, r.y + 1], label.capitalize()],
 		"A divine act reshapes the district: %s. Climate, neighbours, wildlife and the people who live nearby will feel the change." % label,
 		2, {"region_id": r.id, "settlement_id": r.settlement_id, "civ_ids": [r.owner] if r.owner >= 0 else [], "location": "District %d,%d" % [r.x + 1, r.y + 1],
