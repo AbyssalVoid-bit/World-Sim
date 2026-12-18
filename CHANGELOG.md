@@ -15,10 +15,15 @@ All notable changes to WORLDSEED are recorded here. The format follows
   message. Choose **Show** (or press Enter for the first match) to close the dialog, select the
   result, release any camera follow and move the camera to the settlement or realm capital. Each
   group lists at most 50 rows and adds a hint to narrow the search when it cuts the list. The
-  last query stays selected when the dialog reopens, and Escape closes it. `tests/ui_smoke.gd`
-  checks opening, live filtering, no-match and empty-query counts, settlement and realm jumps,
-  follow release and the camera zoom target. The web build was checked in the browser
-  (`docs/screenshots/find-dialog.png`).
+  last query stays selected when the dialog reopens, and one Escape closes the dialog even
+  while the search field has focus (this also lets one Escape close other dialogs with a
+  focused field). The saved query clears when the world closes or another opens. Long row
+  titles are clipped with hover tooltips, a stale capital falls back to the realm's first
+  settlement, and Enter reuses the listed matches. `tests/ui_smoke.gd` sends `/` and Escape key
+  events and checks focus, single-Escape close, query select-all on reopen, live filtering,
+  no-match and empty-query counts, the Show buttons for a settlement and a realm, follow
+  release, the camera zoom target, Enter selecting the first match, and query reset. The web
+  build was checked in the browser (`docs/screenshots/find-dialog.png`).
 - **Download and play on Windows:** the repository root now holds
   `Worldseed-Windows-x64.zip` (about 37 MiB), a complete single-file Windows 64-bit build of
   0.11.0 with its embedded game data, `Play Worldseed.bat`, `README.txt`, `USER-GUIDE.md`,

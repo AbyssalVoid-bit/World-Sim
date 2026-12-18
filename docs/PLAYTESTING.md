@@ -1500,6 +1500,7 @@ comes later" lists the larger modelling gaps (individual demography, evidence-fi
 wages and credit, knowledge loss, climate-driven hazards, war-weariness depth). No human
 playtest was done for this pass, and no new roadmap feature was started.
 
+
 ## 12. 0.12 Find dialog verification
 
 **Feature.** The left rail now has a **Find…** button above **Fit Map**, and `/` opens the same
@@ -1509,35 +1510,64 @@ name or culture; settlement rows match settlement name or owning realm name. Eac
 colour dot and a summary (government, ruler and people for realms; realm and people for
 settlements). **Show** or Enter on the first match closes the dialog, clears camera follow,
 selects the result and focuses the camera on the settlement or realm capital. Result counts and
-a no-match message update live; each group stops at 50 rows and prints a narrowing hint; the
-last query is kept selected when the dialog reopens. Escape closes the modal as before.
+a no-match message update live; each group stops at 50 rows and prints a narrowing hint; long
+row titles are clipped with hover tooltips. The last query is kept selected when the dialog
+reopens and clears when the world closes or another opens. One Escape closes the dialog even
+while the search field has focus; the same rule now closes any modal with a focused text field.
 
-**Files.** `scripts/ui/overlays.gd` (Find state, modal builder, filter and jump helpers),
-`scripts/ui/main.gd` (`jump_to_selection`, `/` key), `scripts/ui/hud.gd` (rail button and hint),
-Help text in `scripts/ui/overlays.gd`, `tests/ui_smoke.gd` (`_check_find` and the modal loop now
-includes `find`), README, `docs/USER_GUIDE.md` and `release/README.txt`.
+**Files.** `scripts/ui/overlays.gd` (Find state, modal builder, filter and jump helpers, query
+reset and close cleanup), `scripts/ui/main.gd` (`jump_to_selection` with stale-capital fallback,
+`/` key, one-Escape close with a focused field, query reset on world entry and menu return),
+`scripts/ui/hud.gd` (rail button and hint), Help text in `scripts/ui/overlays.gd`,
+`tests/ui_smoke.gd` (`_check_find` and the modal loop now includes `find`), README,
+`docs/USER_GUIDE.md`, `docs/ROADMAP.md`, CHANGELOG and `release/README.txt`.
 
 **Automated checks.** `tests/ui_smoke.gd` exits 0 with `UI SMOKE DONE errors=0` and prints
-`find dialog checked: settlement=Ulfi realm=Vikoborg all=4 realms · 4 settlements`; it checks the
-dialog opens, query filtering, the no-match count, the empty-query count, a settlement jump
-(selection, dialog closed, follow released, zoom target at least 2.2x fit zoom), a realm jump
-and nine unchanged Manage actions. `tests/ui_god_smoke.gd` exits 0 with `errors=0 year=3
-civs=6`. The main scene runs 300 headless frames with exit 0 and no script errors. The fast
-suite `tests/run_tests.gd -- --no-soak` passes 914 checks with 0 failures. The simulation code,
-data packs and save format did not change.
+`find dialog checked: settlement=Ulfi realm=Vikoborg all=4 realms · 4 settlements keys=/ escape
+show enter`. The test sends `/` and Escape key events through `app._input`, checks that the
+field takes keyboard focus, that one Escape with the field focused closes the dialog and clears
+its control references, that the previous query stays selected on reopen, live filtering,
+no-match and empty-query counts, the Show buttons for a settlement and a realm (selection,
+dialog closed, follow released, zoom target at least 2.2x fit zoom), Enter submitting the first
+match, query reset, and nine unchanged Manage actions. `tests/ui_god_smoke.gd` exits 0 with
+`errors=0 year=3 civs=6`. The main scene runs 300 headless frames with exit 0 and no script
+errors. The fast suite `tests/run_tests.gd -- --no-soak` passes 914 checks with 0 failures, and
+`tests/deep_sim_tests.gd` passes 233 checks with 0 failures. The rebuilt Windows exe's embedded
+PCK was extracted and `ui_smoke.gd` and `ui_god_smoke.gd` both pass against it. Simulation code,
+data packs and the save format did not change.
 
 **Browser verification.** The Web export was rebuilt and served on port 3000, then opened in
 the cloud browser at 992x659. A Small world (Ormarch, seed 844996) was created from New World.
-`/` opened the dialog, typing `dro` listed 2 results (realm Thurmrock and settlement Dromark),
+`/` opened the dialog; typing `dro` listed 2 results (realm Thurmrock and settlement Dromark),
 and clicking **Show** on Dromark closed the dialog, opened Dromark's inspector and centred the
 camera on it. After **Fit Map**, the rail **Find…** button opened the dialog again. This first
-browser pass found a usability bug: the old query was restored with the caret at the start, so
-typing `m` produced `mdro` and a no-match state. The fix selects the restored query on open.
-After re-export and reload, Continue loaded the autosaved world; Escape closed the dialog, `/`
-reopened it with `dro` highlighted, and typing `m` replaced the query and listed 4 results
-(realms Elaara and Thurmrock; settlements Faemamir and Dromark). Clicking **Show** on Elaara
-opened the realm inspector and moved the camera to its capital Faemamir. The browser console
-showed no errors, only four WebGL `GPU stall due to ReadPixels` warnings caused by the
-screenshots. The dialog and result list are saved in `docs/screenshots/find-dialog.png`.
-Limits: the headless smoke sets LineEdit text directly and does not prove real keyboard focus;
-the browser pass covers that path once. No Windows launch was possible here.
+pass found two usability bugs: the old query was restored with the caret at the start, so
+typing prepended text (`mdro`), and Escape while the search field held focus only released
+focus, so a second Escape was needed to close the dialog. The fixes select the restored query
+on open and close the modal on the first Escape. After re-export and reload, Continue loaded
+the autosaved world (year 16). `/` and typing `dro` listed one settlement (Dromark; Thurmrock
+no longer matched because its ruler and culture had changed since founding); one Escape closed
+the dialog with the field focused. `/` reopened it with `dro` highlighted; typing `m` replaced
+the query and listed 4 results (realms Elaara and Thurmrock; settlements Faemamir and Dromark).
+Clicking **Show** on Elaara opened the realm inspector and moved the camera to its capital
+Faemamir. The browser console showed no errors, only four WebGL `GPU stall due to ReadPixels`
+warnings caused by screenshots. The clean dialog result list is saved in
+`docs/screenshots/find-dialog.png`.
+
+**Audit follow-ups.** An independent audit of commit `20be782` scored spec 7/10, design 5/10,
+correctness 6/10 and quality 5/10. Fixed the top findings: single-Escape close with a focused
+text field (affects every modal), stale query across worlds (`reset_find` on world entry and
+menu return), empty modal when no world exists, stale capital fallback to the realm's first
+settlement, cached matches for Enter, clipped row labels with tooltips, clearing freed Find
+references and cache on modal close, real key-event regression tests as listed above, a
+standalone README screenshot instead of an empty gallery cell, the ROADMAP marker, and earlier
+overstatements in this log about Escape. Left as a design note: Find stays in `overlays.gd`
+beside every other modal (project convention rather than a new controller file), and each
+keystroke rebuilds at most 50+50 result cards on the UI thread; this was smooth on the Small
+test world but was not profiled in a crowded late-game world. The fixes were not re-audited.
+
+**Limits.** The headless smoke now sends real `/` and Escape key events and checks focus, but
+Show is triggered through each button's `pressed` signal and Enter through `text_submitted`
+rather than OS-level mouse and keyboard events; the browser pass covers real mouse clicks,
+typing and Escape. Escape closing a New World or Settings dialog with a focused field was not
+replayed in the browser. No Windows launch was possible here.

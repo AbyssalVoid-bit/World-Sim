@@ -179,6 +179,7 @@ func show_main_menu() -> void:
 	if hud != null:
 		hud.visible = false
 	if overlays != null:
+		overlays.reset_find()
 		overlays.show_menu()
 
 
@@ -219,6 +220,7 @@ func _enter_game(new_world: WorldState) -> void:
 	world_map.set_layer(layer)
 	world_map.set_world(world)
 	world_map.set_selection(selection)
+	overlays.reset_find()
 	overlays.hide_all()
 	hud.visible = true
 	hud.refresh_all()
@@ -614,10 +616,19 @@ func jump_to_selection(sel: Dictionary) -> void:
 	var t: String = str(sel.get("type", ""))
 	if t == "settlement":
 		sid = int(sel.get("id", -1))
+		if world.settlement(sid) == null:
+			sid = -1
 	elif t == "civ":
 		var c: CivilizationState = world.civ(int(sel.get("id", -1)))
 		if c != null:
 			sid = c.capital_id
+			if sid < 0 or world.settlement(sid) == null:
+				# Fallback when a capital id is stale: focus the realm's first settlement.
+				sid = -1
+				for s: SettlementState in world.settlements:
+					if s.civ_id == c.id:
+						sid = s.id
+						break
 	if sid >= 0:
 		world_map.focus_on_settlement(sid)
 	world_map.queue_redraw()
@@ -830,7 +841,12 @@ func _input(event: InputEvent) -> void:
 		var focus: Control = get_viewport().gui_get_focus_owner()
 		if focus is LineEdit or focus is TextEdit:
 			if ke.keycode == KEY_ESCAPE:
-				focus.release_focus()
+				if modal != "":
+					# Escape closes the open dialog even while a search or seed field has focus.
+					close_modal()
+					get_viewport().set_input_as_handled()
+				else:
+					focus.release_focus()
 			return
 		if ke.keycode == KEY_ESCAPE:
 			if modal != "":

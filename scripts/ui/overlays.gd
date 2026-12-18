@@ -39,11 +39,12 @@ var _chron_selected: int = 0
 # God Mode tools keep their typed values across modal rebuilds.
 var _god_draft: Dictionary = {}
 
-# Find dialog state.
+# Find dialog state. The query lasts while a world is open; reset_find clears it between worlds.
 var _find_query: String = ""
 var _find_edit: LineEdit = null
 var _find_list: VBoxContainer = null
 var _find_status: Label = null
+var _find_last_matches: Dictionary = {}
 
 
 func _ready() -> void:
@@ -67,9 +68,22 @@ func _ensure_roots() -> void:
 
 
 func clear_modal() -> void:
+	_find_edit = null
+	_find_list = null
+	_find_status = null
+	_find_last_matches = {}
 	if _modal_root != null:
 		UIKit.clear(_modal_root)
 		_modal_root.visible = false
+
+
+func reset_find() -> void:
+	# Clear the saved search when a world closes or a different world opens.
+	_find_query = ""
+	_find_edit = null
+	_find_list = null
+	_find_status = null
+	_find_last_matches = {}
 
 
 func hide_all() -> void:
@@ -1654,10 +1668,18 @@ func _pause_action(action: String) -> void:
 
 func _build_find() -> void:
 	var world: WorldState = app.world if app != null else null
-	if world == null:
-		return
 	var shell: Dictionary = _modal_shell("Directory", "Find realm or settlement", "Type part of a realm, settlement, ruler or culture name, then choose a result to select it and move the map there.", 640, 660)
 	var v: VBoxContainer = shell["v"]
+	if world == null:
+		v.add_child(UIKit.wrapped("Start or load a world to search for realms and settlements.", 12, UITheme.faint()))
+		var empty_foot: HBoxContainer = UIKit.hbox(8)
+		empty_foot.alignment = BoxContainer.ALIGNMENT_END
+		var empty_close: Button = UIKit.small_button("Close", "secondary", 12)
+		empty_close.pressed.connect(func() -> void: app.close_modal())
+		empty_foot.add_child(empty_close)
+		v.add_child(empty_foot)
+		return
+	_find_last_matches = {}
 	_find_edit = LineEdit.new()
 	_find_edit.placeholder_text = "Search realms, settlements, rulers, cultures"
 	_find_edit.text = _find_query
@@ -1738,10 +1760,12 @@ func _find_matches(world: WorldState) -> Dictionary:
 
 
 func _find_first_match() -> Array:
-	var world: WorldState = app.world if app != null else null
-	if world == null:
-		return []
-	var found: Dictionary = _find_matches(world)
+	var found: Dictionary = _find_last_matches
+	if found.is_empty():
+		var world: WorldState = app.world if app != null else null
+		if world == null:
+			return []
+		found = _find_matches(world)
 	var realms: Array = found["realms"]
 	if not realms.is_empty():
 		return ["civ", (realms[0] as CivilizationState).id]
@@ -1759,6 +1783,7 @@ func _find_rebuild_results() -> void:
 	if world == null:
 		return
 	var found: Dictionary = _find_matches(world)
+	_find_last_matches = found
 	var realms: Array = found["realms"]
 	var settlements: Array = found["settlements"]
 	var realm_names: Dictionary = found["realm_names"]
@@ -1809,9 +1834,13 @@ func _find_add_row(parent: Control, type_name: String, id: int, title: String, d
 	row.add_child(dot)
 	var tv: VBoxContainer = UIKit.vbox(1)
 	tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	tv.add_child(UIKit.label(title, 13, UITheme.text()))
+	var tl: Label = UIKit.label(title, 13, UITheme.text())
+	tl.clip_text = true
+	tl.tooltip_text = title
+	tv.add_child(tl)
 	var dl: Label = UIKit.label(detail, 10, UITheme.faint())
 	dl.clip_text = true
+	dl.tooltip_text = detail
 	tv.add_child(dl)
 	row.add_child(tv)
 	var go: Button = UIKit.small_button("Show", "secondary", 11)

@@ -144,61 +144,180 @@ func _run() -> void:
 	quit(0 if errors.is_empty() else 1)
 
 
+func _press_key(app: WorldseedApp, keycode: int) -> void:
+	var ev: InputEventKey = InputEventKey.new()
+	ev.keycode = keycode
+	ev.pressed = true
+	app._input(ev)
+
+
+func _find_show_button_for(node: Node, title: String) -> Button:
+	if node is Label and (node as Label).text == title:
+		var row: Node = node.get_parent().get_parent()
+		for sib: Node in row.get_children():
+			if sib is Button and (sib as Button).text == "Show":
+				return sib as Button
+	for ch: Node in node.get_children():
+		var found: Button = _find_show_button_for(ch, title)
+		if found != null:
+			return found
+	return null
+
+
 func _check_find(app: WorldseedApp) -> void:
 	var world: WorldState = app.world
 	if world == null or app.overlays == null:
 		_fail("find check has no world or overlays")
 		return
 	var target: SettlementState = world.settlements[0]
-	var query: String = target.name.substr(0, maxi(3, target.name.length() / 2)).to_lower()
+	var realm: CivilizationState = world.alive_civs()[0]
+	app.overlays.reset_find()
+	# 1. '/' opens Find and the search field takes keyboard focus.
+	_press_key(app, KEY_SLASH)
+	await process_frame
+	await process_frame
+	if str(app.modal) != "find":
+		_fail("/ did not open Find")
+		return
+	var edit: LineEdit = app.overlays._find_edit
+	if edit == null or app.overlays._find_status == null or app.overlays._find_list == null:
+		_fail("find dialog controls missing")
+		return
+	edit.grab_focus()
+	await process_frame
+	if app.get_viewport().gui_get_focus_owner() != edit:
+		_fail("find field did not take keyboard focus")
+	# 2. One Escape closes the dialog while the search field has focus.
+	_press_key(app, KEY_ESCAPE)
+	await process_frame
+	if str(app.modal) != "":
+		_fail("Escape with the focused find field did not close the dialog")
+		return
+	if app.overlays._find_edit != null:
+		_fail("find field reference was not cleared when the dialog closed")
+	# 3. The query survives closing and reopening, with its text selected.
 	app.open_modal("find")
 	await process_frame
 	await process_frame
-	if app.overlays._find_edit == null or app.overlays._find_status == null or app.overlays._find_list == null:
-		_fail("find dialog controls missing")
+	edit = app.overlays._find_edit
+	if edit == null:
+		_fail("find field missing on reopen")
 		return
-	if str(app.modal) != "find":
-		_fail("find dialog did not open")
-	app.overlays._find_edit.text = query
-	app.overlays._find_edit.text_changed.emit(query)
+	edit.grab_focus()
+	await process_frame
+	edit.text = "old-query"
+	edit.text_changed.emit("old-query")
+	await process_frame
+	_press_key(app, KEY_ESCAPE)
+	await process_frame
+	if str(app.modal) != "":
+		_fail("Escape did not close Find after typing a query")
+		return
+	app.open_modal("find")
+	await process_frame
+	await process_frame
+	edit = app.overlays._find_edit
+	if edit == null:
+		_fail("find field missing on second reopen")
+		return
+	if edit.text != "old-query":
+		_fail("find did not keep the previous query while the world stays open")
+	if not edit.has_selection() or edit.get_selected_text() != "old-query":
+		_fail("find did not select the restored query on reopen")
+	edit.grab_focus()
+	await process_frame
+	# 4. Live filtering, counts, no-match and empty-query states.
+	var query: String = target.name.substr(0, maxi(3, target.name.length() / 2)).to_lower()
+	edit.text = query
+	edit.text_changed.emit(query)
 	await process_frame
 	var status: String = app.overlays._find_status.text
 	if not status.contains("result") and not status.contains("results"):
 		_fail("find status did not report results for query %s: %s" % [query, status])
-	app.overlays._on_find_changed("zzzz-no-such-place")
+	edit.text = "zzzz-no-such-place"
+	edit.text_changed.emit("zzzz-no-such-place")
 	await process_frame
 	if not app.overlays._find_status.text.begins_with("0 results"):
 		_fail("find no-match status wrong: " + app.overlays._find_status.text)
-	app.overlays._on_find_changed("")
+	edit.text = ""
+	edit.text_changed.emit("")
 	await process_frame
 	if not app.overlays._find_status.text.contains("realms") or not app.overlays._find_status.text.contains("settlements"):
 		_fail("find empty-query status wrong: " + app.overlays._find_status.text)
 	var all_status: String = app.overlays._find_status.text
-	app.toggle_follow({"type": "settlement", "id": target.id})
-	app.overlays._find_pick("settlement", target.id)
+	# 5. Settlement jump through the row's Show button clears follow and moves the camera.
+	edit.text = target.name
+	edit.text_changed.emit(target.name)
 	await process_frame
-	await process_frame
-	if str(app.modal) != "":
-		_fail("find pick did not close the dialog")
-	if str(app.selection.get("type", "")) != "settlement" or int(app.selection.get("id", -1)) != target.id:
-		_fail("find pick did not select settlement %s" % target.name)
-	if not app.follow_target.is_empty():
-		_fail("find jump did not release camera follow")
-	if app.world_map._cam_target_zoom < app.world_map.fit_zoom * 2.2 - 0.01:
-		_fail("find jump did not move the camera target to the settlement")
-	var realm: CivilizationState = world.alive_civs()[0]
+	var show_btn: Button = _find_show_button_for(app.overlays._find_list, target.name)
+	if show_btn == null:
+		_fail("find list has no Show button for settlement %s" % target.name)
+	else:
+		app.toggle_follow({"type": "settlement", "id": target.id})
+		show_btn.pressed.emit()
+		await process_frame
+		await process_frame
+		if str(app.modal) != "":
+			_fail("find settlement Show did not close the dialog")
+		if str(app.selection.get("type", "")) != "settlement" or int(app.selection.get("id", -1)) != target.id:
+			_fail("find settlement Show did not select %s" % target.name)
+		if not app.follow_target.is_empty():
+			_fail("find settlement jump did not release camera follow")
+		if app.world_map._cam_target_zoom < app.world_map.fit_zoom * 2.2 - 0.01:
+			_fail("find settlement jump did not move the camera target")
+	# 6. Realm row and Show button jump to the realm capital.
 	app.open_modal("find")
 	await process_frame
-	app.overlays._on_find_changed(realm.name)
 	await process_frame
-	app.overlays._find_pick("civ", realm.id)
+	edit = app.overlays._find_edit
+	if edit == null:
+		_fail("find field missing before realm check")
+		return
+	edit.text = realm.name
+	edit.text_changed.emit(realm.name)
+	await process_frame
+	var realm_btn: Button = _find_show_button_for(app.overlays._find_list, realm.name)
+	if realm_btn == null:
+		_fail("find list has no realm row for %s" % realm.name)
+	else:
+		realm_btn.pressed.emit()
+		await process_frame
+		await process_frame
+		if str(app.modal) != "":
+			_fail("find realm Show did not close the dialog")
+		if str(app.selection.get("type", "")) != "civ" or int(app.selection.get("id", -1)) != realm.id:
+			_fail("find realm Show did not select %s" % realm.name)
+		if app.world_map._cam_target_zoom < app.world_map.fit_zoom * 2.2 - 0.01:
+			_fail("find realm jump did not move the camera target")
+	# 7. Enter submits the first match.
+	app.open_modal("find")
 	await process_frame
 	await process_frame
-	if str(app.selection.get("type", "")) != "civ" or int(app.selection.get("id", -1)) != realm.id:
-		_fail("find pick did not select realm %s" % realm.name)
-	if app.world_map._cam_target_zoom < app.world_map.fit_zoom * 2.2 - 0.01:
-		_fail("find realm jump did not move the camera target")
-	print("find dialog checked: settlement=", target.name, " realm=", realm.name, " all=", all_status)
+	edit = app.overlays._find_edit
+	if edit == null:
+		_fail("find field missing before Enter check")
+		return
+	edit.text = realm.name
+	edit.text_changed.emit(realm.name)
+	await process_frame
+	var first: Array = app.overlays._find_first_match()
+	if first.is_empty():
+		_fail("find first match is empty for realm %s" % realm.name)
+	else:
+		edit.text_submitted.emit(realm.name)
+		await process_frame
+		await process_frame
+		if str(app.modal) != "":
+			_fail("Enter did not close Find")
+		if str(app.selection.get("type", "")) != str(first[0]) or int(app.selection.get("id", -1)) != int(first[1]):
+			_fail("Enter did not pick the first find match")
+	# 8. A new world clears the saved query.
+	if str(app.overlays._find_query) == "":
+		_fail("find query did not persist while the world stayed open")
+	app.overlays.reset_find()
+	if str(app.overlays._find_query) != "":
+		_fail("reset_find did not clear the saved query")
+	print("find dialog checked: settlement=", target.name, " realm=", realm.name, " all=", all_status, " keys=/ escape show enter")
 
 
 func _check_manage_actions(app: WorldseedApp, pc: CivilizationState) -> void:

@@ -168,9 +168,9 @@ settlements. Type part of a realm, ruler or culture name to find realms, or part
 or realm name to find settlements. Choose **Show** (or press Enter for the first match) to close
 the dialog, select that result, release any camera follow and move the camera to the settlement
 or realm capital. Live counts show the matches, a no-match message names the query, and the last
-query is selected when you reopen the dialog so typing replaces it. **Fit Map** (below the rail)
-recentres the view; drag to pan and use the wheel to zoom around the pointer. The lower-left hint
-lists the controls. The map itself is a painted, living view:
+query is selected when you reopen the dialog so typing replaces it, and one Escape closes the
+dialog even while the search field has focus. **Fit Map** (below the rail) recentres the view;
+drag to pan and use the wheel to zoom around the pointer. The lower-left hint lists the controls. The map itself is a painted, living view:
 organic coastlines, textured biomes, individual trees, mountain relief, animated rivers, roads,
 bridges, trade routes, caravans, boats, birds, smoke, fields, ports and settlement buildings that
 grow with population, tier and culture. Completed Great Works stand above their capital as

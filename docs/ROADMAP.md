@@ -85,6 +85,12 @@ Delivered in the 0.12 passes:
   inspector lists standing monuments under **Great Works**. Saves backfill monuments for
   completed works once, and God Tools can raise an unfinished Great Work by divine will from the
   **Great Works and monuments** card. Completion events, history and tests record the raising.
+- **Find realm or settlement (part of Map readability):** the left-rail **Find…** button and
+  `/` open a live-filtered directory of living realms and settlements. Realm rows match realm
+  name, ruler name or culture; settlement rows match settlement name or owning realm name.
+  Choosing **Show** (or Enter for the first match) selects the result, releases camera follow
+  and moves the camera to the settlement or realm capital; live counts, a no-match message and
+  a 50-row cap per group keep the list readable, and the last query is selected on reopen.
 - **Crown ambitions (part of Better AI narratives):** every ruler adopts a defining aim for the
   realm from their persona and the realm's needs (a land of plenty, a full treasury, a wider
   realm, a lamp of learning, a monument for the ages, or a name for the age). Realm and ruler
@@ -109,8 +115,8 @@ Remaining for 0.12:
 - **Better AI narratives (partly delivered with crown ambitions):** still open are an explicit
   avenge-a-defeat aim, spreading the faith as a crown ambition, and ambitions that directly
   steer AI priorities rather than only display goals.
-- **Map readability:** settlement label decluttering at low zoom, optional icon toggles, search
-  for realm/settlement, clickable trade routes and war arrows.
+- **Map readability:** settlement label decluttering at low zoom, optional icon toggles and
+  clickable trade routes and war arrows.
 
 ## 0.9.x — Hardening the first release
 
@@ -145,8 +151,8 @@ Remaining for 0.12:
   overfishing, soil exhaustion and conservation laws, migration driven by environmental change.
 - **Better AI narratives:** rulers with ambitions (unify a region, build a wonder, avenge a
   defeat), realm goals shown in the inspector, and AI decisions that reference those goals.
-- **Map readability:** settlement label decluttering at low zoom, optional icon toggles, search
-  for realm/settlement, clickable trade routes and war arrows.
+- **Map readability:** settlement label decluttering at low zoom, optional icon toggles and
+  clickable trade routes and war arrows (Find, delivered in 0.12, covers search).
 
 ## 0.13 — Interface, onboarding, and accessibility
 

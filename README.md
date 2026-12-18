@@ -132,7 +132,8 @@ an internet connection. Keep the files together in one folder.
 | Settlement management | Settings |
 | --- | --- |
 | ![Settlement management](docs/screenshots/settlement-actions.png) | ![Settings](docs/screenshots/settings.png) |
-| ![Find realm or settlement dialog](docs/screenshots/find-dialog.png) | |
+
+![Find realm or settlement dialog](docs/screenshots/find-dialog.png)
 
 ## Quick start
 
