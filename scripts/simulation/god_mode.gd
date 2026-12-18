@@ -10,6 +10,13 @@ static func _fmt_num(v: float) -> String:
 	return str(int(round(v)))
 
 
+## Keeps stored moisture in step with mean annual rainfall after a God edit.
+static func _refresh_region_moisture(r: RegionState) -> void:
+	if r == null or not r.land:
+		return
+	r.moisture = EnvironmentSim.moisture_equilibrium_for(r.rainfall / 12.0, r.temp_current, r.river, r.forest)
+
+
 static func _require_god(world: WorldState) -> Dictionary:
 	if world == null:
 		return {"ok": false, "message": "No world is loaded."}
@@ -502,9 +509,13 @@ static func terraform(world: WorldState, rid: int, op: String, value: float = 0.
 		"forest_fire":
 			if not r.land:
 				return {"ok": false, "message": "Only land can burn."}
-			r.forest = maxf(0.02, r.forest - 0.5)
+			var fire_res: Dictionary = EnvironmentSim.ignite_wildfire(world, r, 0.72)
+			if not bool(fire_res.get("ok", false)):
+				return fire_res
 			r.soil_health = maxf(0.55, r.soil_health - 0.15)
-			label = "wildfire sweeps the district"
+			_refresh_region_moisture(r)
+			label = "wildfire sweeps the district and may spread to dry neighbours"
+			return {"ok": true, "message": "District reshaped: %s." % label}
 		"clear_anomaly":
 			r.anomaly = ""
 			r.anomaly_months = 0
@@ -535,6 +546,7 @@ static func terraform(world: WorldState, rid: int, op: String, value: float = 0.
 	if not r.land:
 		r.temperature = 14.0
 		r.rainfall = 1000.0
+	_refresh_region_moisture(r)
 	_clear_geo_caches(world, r.id)
 	world.record_event("environment", "%s: %s" % [r.biome_display() + " District %d,%d" % [r.x + 1, r.y + 1], label.capitalize()],
 		"A divine act reshapes the district: %s. Climate, neighbours, wildlife and the people who live nearby will feel the change." % label,

@@ -166,6 +166,24 @@ disease (McNeill, 1976; Omran, 1971).
   costs `0.00025 × (1 − clamp(0.35 × forest_recovery, 0, 0.45))` forest. Mining takes 0.00016
   from a district deposit per output unit (floor 0.03). Smelters, forges, smithies, and kilns
   add 0.0003 pollution per output unit; mines, quarries, and masons add 0.00012.
+- **Ground moisture.** Each land district stores a 0–1 moisture index that survives saves.
+  Every quarter it moves toward
+  `clamp(rain_current / max(1, 60.0 + max(0, temp_current) × 2.5) + river_bonus + 0.08 × clamp(forest, 0, 1), 0.05, 1.0)`
+  and moves 35% of the gap each quarter, where river_bonus is 0.18 for river districts and
+  rain_current is the seasonal monthly rainfall. Drought checks multiply their chance by
+  `0.7 + 0.55 × (1 − moisture)`, flood checks by `0.55 + 0.65 × moisture`, and wildfire checks by
+  `0.55 + 0.7 × (1 − moisture)`. The Environment tooltip maps that wildfire multiplier to a
+  bounded 0–1 index by dividing by its maximum 1.25, shown as `fire danger %d%%`. Floods also
+  add silt to wet districts as before.
+- **Wildfire spread.** Wind-borne embers can ignite neighbouring dry woodland. Each adjacent
+  land district with enough fuel is tested once, even if several burning districts border it,
+  in queue order with chance
+  `0.6 × clamp((forest − 0.16) / 0.5, 0, 1) × clamp(1.4 − moisture, 0.1, 1.0)`.
+  A fire spreads to at most 3 new ignitions and 2 district borders. Each new burn sets a
+  district wildfire for one month with an 8-month cooldown, loses `0.18 + 0.3 × severity` of
+  its forest cover, and deals reduced deaths and damage if a settlement stands there. Every
+  spread event links to the fire that threw the embers; wildland fires also record a linked
+  `eases in the wildlands` recovery entry when they end.
 - **Disasters.** A settlement of 30 or more people faces one disaster check per quarter, with
   an 8-month cooldown after any disaster. Base chances per eligible quarter come from
   `data/events/world_events.json`: drought 0.012 (6–24 months, 0.35–0.9), flood 0.008
@@ -182,13 +200,13 @@ disease (McNeill, 1976; Omran, 1971).
 **Honest deviations.** Forest and soil recover much faster here (13.5–15.25 years for forest
 and 14.5 years for soil at base rate; 4.25–4.5 years for forest and 4.5 years for soil at the
 maximum bonus) than the roughly 66-year tropical-forest median reported by Poorter et al.
-(2016); this is a deliberate pacing choice for a game whose centuries pass in minutes. Disasters are independent
-per-quarter hazards with a cooldown, not driven by a physical climate model. Pollution is a
-single 0–1 index.
+(2016); this is a deliberate pacing choice for a game whose centuries pass in minutes. Moisture
+is a single per-district index driven by seasonal rain, temperature, rivers, and tree cover,
+not a physical water table. Disasters remain stochastic per-quarter hazards with a cooldown,
+though their chances now follow stored moisture. Pollution is a single 0–1 index.
 
-**Later.** Erosion and salinisation from continuous cropping; fallow cycles; droughts and
-floods arising from the climate state itself; fire spread across districts; recovery times
-tied to measured biomass curves.
+**Later.** Erosion and salinisation from continuous cropping; fallow cycles; multi-year
+groundwater stores and seasonal forecasting; recovery times tied to measured biomass curves.
 
 ## 4. Knowledge, technology, and diffusion
 
@@ -278,6 +296,8 @@ weigh the cost of continuing; veterans and war memory shaping later politics.
   names, climate, events, ai, diplomacy, war, technology, culture, economy, population,
   politics, disasters, trade, misc) from the world seed with an FNV-style mix. Streams never
   draw from each other, so a change to one system does not shift another system's sequence.
+  Ember spread rolls use the `climate` stream (wind and fuel luck), while the main drought,
+  flood, storm, wildfire, and earthquake rolls use `disasters`.
 - **Saves.** The outer format is `worldseed_save`, `SAVE_VERSION = 1`, and the world state
   carries `SIM_VERSION = 1`. A save holds readable JSON plus a base64 copy of the exact binary
   world with a SHA-256 hash. Loading prefers the exact binary copy when its hash matches and
@@ -344,6 +364,7 @@ constants.
 | `flood_base_chance` | 0.008 |
 | `storm_base_chance` | 0.01 |
 | `wildfire_base_chance` | 0.006 |
+| `wildfire_spread_base` | 0.6 |
 | `earthquake_base_chance` | 0.002 |
 | `epidemic_base_chance` | 0.0012 |
 | `epidemic_crowding_threshold` | 260 |
@@ -389,6 +410,10 @@ every line to the live code; changing a formula or a stored result fails the che
 {"fn":"soil_step_flood","args":[1.06,0.0,true],"expected":1.09482},
 {"fn":"pollution_decay","args":[1000.0],"expected":0.05},
 {"fn":"pollution_decay_rain","args":[1200.0],"expected":0.075},
+{"fn":"moisture_step","args":[0.4,70.0,18.0,true,0.5],"expected":0.570333},
+{"fn":"moisture_step_dry","args":[0.25,12.0,32.0,false,0.1],"expected":0.1953},
+{"fn":"wildfire_spread_chance","args":[0.5,0.35],"expected":0.408},
+{"fn":"wildfire_danger","args":[0.35],"expected":0.804},
 {"fn":"disaster_deaths","args":["storm",1000.0,0.5],"expected":1.25},
 {"fn":"disaster_deaths","args":["wildfire",1000.0,0.5],"expected":3.0},
 {"fn":"disaster_deaths","args":["earthquake",1000.0,0.5],"expected":6.0},
@@ -445,13 +470,14 @@ with an exact match; profile 0 also runs a chronicle-compaction reference check.
 
 | Profile | Seed | Size | Land fraction | Volatility | Measured end population | Cities | Techs at year 100 | Wars declared / concluded | Works | Treaties | Events |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Small harsh frontiers | 4242 | small | 0.36 | 1.4 | 43,264 | 5 | 22/37 | 21 / 21 | 19/19 | 34 | 5,757 |
-| Small gentle basin | 777 | small | 0.42 | 0.6 | 32,567 | 2 | 23/37 | 33 / 33 | 24/24 | 82 | 5,266 |
-| Large volatile continents | 2027 | large | 0.34 | 1.15 | 29,306 | 1 | 24/37 | 33 / 33 | 24/24 | 56 | 6,411 |
+| Small harsh frontiers | 4242 | small | 0.36 | 1.4 | 41,974 | 5 | 21/37 | 21 / 21 | 20 / 14 | 23 | 6,312 |
+| Small gentle basin | 777 | small | 0.42 | 0.6 | 27,078 | 2 | 21/37 | 42 / 42 | 26 / 26 | 90 | 5,400 |
+| Large volatile continents | 2027 | large | 0.34 | 1.15 | 29,189 | 3 | 23/37 | 32 / 32 | 25 / 23 | 70 | 6,448 |
 
 Numbers above are the observed results of the full test suite on the final code of this pass
-(Godot 4.8 Stable, Linux; see `docs/PLAYTESTING.md` section 11). The soak checks stay green
-when these counts are unchanged.
+(Godot 4.8 Stable, Linux; see `docs/PLAYTESTING.md` section 13). In the Works column the first
+number is completions during the run and the second is works held at the end. The soak checks
+stay green when these counts are unchanged.
 
 ## 10. What comes later
 
@@ -462,8 +488,8 @@ when these counts are unchanged.
 - **A living economy.** Wages, rents, credit, household budgets, and price transmission.
 - **Knowledge that can be lost.** Techniques that fade when no one carries them and no school
   or archive preserves them.
-- **Climate-driven hazards.** Droughts and floods that emerge from the climate state and
-  spread fire and disease across districts.
+- **Deeper climate hazards.** Multi-year groundwater and reservoir stores, storm surges,
+  and seasonal forecasts that let rulers prepare for drought and flood.
 - **War and peace depth.** Weariness driven by casualties and aims, negotiated terms,
   and post-war memory.
 

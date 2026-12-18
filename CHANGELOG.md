@@ -8,6 +8,17 @@ All notable changes to WORLDSEED are recorded here. The format follows
 
 ### Added
 
+- **Climate moisture and spreading wildfire:** every land district stores a 0–1 ground-moisture
+  index updated each quarter toward an equilibrium set by seasonal rain, temperature, rivers,
+  and forest cover, and kept in saves. Drought, flood, and wildfire chances now scale with
+  stored moisture. Wildfire can throw embers into dry neighbouring woodland, burning up to
+  3 further districts across 2 borders with linked causal events, reduced severity, and shared
+  cooldowns. The Environment layer tints dry and wet ground and its tooltip shows ground
+  moisture and a bounded fire-danger index. Burning districts raise 3D flame and smoke columns, and the God
+  Mode **Wildfire** tool now starts a real fire that can spread. `docs/REALISM.md` gains a
+  47th checked number, four new formula samples (67 total) and generated prose guards (98
+  checks); the full suite passes 1021 checks (983 fast plus 38 soak checks).
+
 - **Real 3D world renderer (`scripts/world3d/`):** the flat map is replaced by a lit 3D scene
   drawn in a `SubViewport` behind the existing map overlay, so clicks, zoom anchoring, focus,
   follow, tools and every overlay keep working. A heightfield terrain is built from the real

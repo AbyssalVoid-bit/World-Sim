@@ -120,6 +120,8 @@ var _layer: String = "terrain"
 
 # In-place terrain refresh for God Mode edits (staged from _process).
 var _terrain_rev_seen: int = -1
+var _disaster_fx_timer: float = 0.0
+var _disaster_fx_sig: String = ""
 var _terrain_patch_active: bool = false
 var _terrain_dirty_pending: Array[int] = []
 var _terrain_dirty_all_pending: bool = false
@@ -730,6 +732,8 @@ func clear_world() -> void:
 	_settle_sigs.clear()
 	_settle_dirty.clear()
 	_flags.clear()
+	_disaster_fx_sig = ""
+	_disaster_fx_timer = 0.0
 	_palette_tex = null
 	_free_children(veg_root)
 	_free_children(settle_root)
@@ -1617,6 +1621,146 @@ func _make_sail_mesh(radius: float) -> ArrayMesh:
 
 ## CPU particles keep chimney smoke working on every renderer, including
 ## GL Compatibility on Windows and WebGL 2 where GPU particles are limited.
+func _disaster_fx_signature() -> String:
+	if world == null:
+		return ""
+	var parts: PackedStringArray = PackedStringArray()
+	for r: RegionState in world.regions:
+		if r.anomaly == "wildfire":
+			parts.append("%d:%d" % [r.id, int(round(r.anomaly_severity * 10.0))])
+	return ",".join(parts)
+
+
+## Rebuilds simple fire and smoke columns when burning districts change.
+func _refresh_disaster_fx() -> void:
+	if fx_root == null or world == null or terrain == null:
+		return
+	var sig: String = _disaster_fx_signature()
+	if sig == _disaster_fx_sig:
+		return
+	_disaster_fx_sig = sig
+	for n: Node in fx_root.get_children():
+		if str(n.name).begins_with("Disaster_"):
+			fx_root.remove_child(n)
+			n.queue_free()
+	if sig == "":
+		return
+	var fx_on: bool = not reduced_motion and quality != "low"
+	var origin: Vector3 = _map_origin()
+	for r: RegionState in world.regions:
+		if r.anomaly != "wildfire":
+			continue
+		var c_map: Vector2 = TerrainKit3D.base_center(r)
+		var base_pos: Vector3 = Vector3(origin.x + c_map.x, maxf(0.85, terrain.height_at(c_map.x, c_map.y)), origin.z + c_map.y)
+		var smoke: CPUParticles3D = _make_wildfire_smoke_particles(base_pos + Vector3(0.0, 2.4, 0.0))
+		smoke.name = "Disaster_Smoke_%d" % r.id
+		smoke.emitting = fx_on
+		smoke.visible = fx_on
+		fx_root.add_child(smoke)
+		var flame: CPUParticles3D = _make_wildfire_flame_particles(base_pos + Vector3(0.0, 1.0, 0.0))
+		flame.name = "Disaster_Flame_%d" % r.id
+		flame.emitting = fx_on
+		flame.visible = fx_on
+		fx_root.add_child(flame)
+
+
+func _make_wildfire_flame_particles(pos: Vector3) -> CPUParticles3D:
+	var p: CPUParticles3D = CPUParticles3D.new()
+	p.amount = 26
+	p.lifetime = 1.6
+	p.preprocess = 1.0
+	p.randomness = 0.5
+	p.explosiveness = 0.0
+	p.fixed_fps = 30
+	p.position = pos
+	p.local_coords = false
+	p.visibility_aabb = AABB(Vector3(-20.0, -2.0, -20.0), Vector3(40.0, 30.0, 40.0))
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	p.emission_sphere_radius = 5.5
+	p.direction = Vector3(0.1, 1.0, 0.05)
+	p.spread = 24.0
+	p.initial_velocity_min = 1.8
+	p.initial_velocity_max = 3.2
+	p.gravity = Vector3(0.35, 0.8, 0.2)
+	p.scale_amount_min = 1.2
+	p.scale_amount_max = 2.6
+	p.angle_min = -180.0
+	p.angle_max = 180.0
+	var curve: Curve = Curve.new()
+	curve.add_point(Vector2(0.0, 0.55))
+	curve.add_point(Vector2(0.3, 1.0))
+	curve.add_point(Vector2(1.0, 0.15))
+	p.scale_amount_curve = curve
+	var grad: Gradient = Gradient.new()
+	grad.set_color(0, Color(1.0, 0.86, 0.36, 0.95))
+	grad.set_color(1, Color(0.7, 0.12, 0.03, 0.0))
+	p.color_ramp = grad
+	p.color = Color(1.0, 1.0, 1.0, 1.0)
+	var qm: QuadMesh = QuadMesh.new()
+	qm.size = Vector2(2.4, 2.4)
+	var fm: StandardMaterial3D = StandardMaterial3D.new()
+	fm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	fm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	fm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	fm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	fm.vertex_color_use_as_albedo = true
+	fm.albedo_texture = soft_dot_tex
+	fm.albedo_color = Color(1.0, 0.6, 0.22, 0.9)
+	fm.disable_receive_shadows = true
+	qm.material = fm
+	p.mesh = qm
+	return p
+
+
+func _make_wildfire_smoke_particles(pos: Vector3) -> CPUParticles3D:
+	var p: CPUParticles3D = CPUParticles3D.new()
+	p.amount = 28
+	p.lifetime = 7.5
+	p.preprocess = 3.0
+	p.randomness = 0.7
+	p.explosiveness = 0.0
+	p.fixed_fps = 24
+	p.position = pos
+	p.local_coords = false
+	p.visibility_aabb = AABB(Vector3(-26.0, -2.0, -26.0), Vector3(52.0, 60.0, 52.0))
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	p.emission_sphere_radius = 5.0
+	p.direction = Vector3(0.24, 1.0, 0.12)
+	p.spread = 10.0
+	p.initial_velocity_min = 1.6
+	p.initial_velocity_max = 2.8
+	p.gravity = Vector3(0.35, 0.22, 0.15)
+	p.scale_amount_min = 1.3
+	p.scale_amount_max = 2.4
+	p.angle_min = -180.0
+	p.angle_max = 180.0
+	var curve: Curve = Curve.new()
+	curve.add_point(Vector2(0.0, 0.35))
+	curve.add_point(Vector2(0.35, 1.0))
+	curve.add_point(Vector2(1.0, 2.6))
+	p.scale_amount_curve = curve
+	var grad: Gradient = Gradient.new()
+	grad.set_color(0, Color(1.0, 1.0, 1.0, 0.85))
+	grad.set_color(1, Color(1.0, 1.0, 1.0, 0.0))
+	p.color_ramp = grad
+	p.color = Color(0.22, 0.19, 0.17, 0.95)
+	var qm: QuadMesh = QuadMesh.new()
+	qm.size = Vector2(4.0, 4.0)
+	var sm: StandardMaterial3D = StandardMaterial3D.new()
+	sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	sm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	sm.vertex_color_use_as_albedo = true
+	sm.albedo_texture = soft_dot_tex
+	sm.albedo_color = Color(0.85, 0.82, 0.78, 0.8)
+	sm.disable_receive_shadows = true
+	qm.material = sm
+	p.mesh = qm
+	return p
+
+
 func _make_smoke_particles(pos: Vector3) -> CPUParticles3D:
 	var p: CPUParticles3D = CPUParticles3D.new()
 	p.name = "Smoke"
@@ -2063,6 +2207,11 @@ func _process(delta: float) -> void:
 	var paused: bool = host_map.live_paused
 	if not _built:
 		return
+	# Wildfire smoke and flames follow the districts that are burning now.
+	_disaster_fx_timer -= delta
+	if _disaster_fx_timer <= 0.0:
+		_refresh_disaster_fx()
+		_disaster_fx_timer = 0.5
 	# God Mode terrain edits refresh in slices, also while a dialog pauses time.
 	_poll_terrain_edits()
 	if _terrain_patch_active:

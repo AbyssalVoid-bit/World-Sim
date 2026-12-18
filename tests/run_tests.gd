@@ -41,6 +41,7 @@ func _init() -> void:
 		["long-run invariants and events", Callable(self, "_test_long_run")],
 		["production and prices", Callable(self, "_test_economy")],
 		["drought, scarcity, and migration", Callable(self, "_test_drought_migration")],
+		["climate moisture and wildfire spread", Callable(self, "_test_climate_hazards")],
 		["technology and diffusion", Callable(self, "_test_technology")],
 		["late-game Great Works", Callable(self, "_test_great_works")],
 		["Great Work tradition rules", Callable(self, "_test_great_work_traditions")],
@@ -756,6 +757,134 @@ func _test_drought_migration() -> void:
 		print("   migration probe: %s (hungry) moved_out=%.1f, destinations grew: %s" % [src.name, src.migration_out, ", ".join(grew)])
 		_ok(src.migration_out > 0.0 and in_after > in_before, "hardship pushes migrants toward more attractive connected settlements")
 		_ok(src.population < src_pop and grew.size() >= 1, "migration moves real people between settlements")
+
+
+func _test_climate_hazards() -> void:
+	# Moisture follows rain and heat; risk helpers point in the right direction.
+	var wet: float = EnvironmentSim.moisture_step_for(0.3, 140.0, 14.0, true, 0.8)
+	var dry: float = EnvironmentSim.moisture_step_for(0.3, 5.0, 30.0, false, 0.1)
+	_ok(wet > 0.5 and dry < 0.3 and wet > dry + 0.25, "rain, cool air, rivers, and trees raise ground moisture (wet %.3f, dry %.3f)" % [wet, dry])
+	_ok(EnvironmentSim.drought_risk_for(0.2) > EnvironmentSim.drought_risk_for(0.8), "dry ground raises drought risk")
+	_ok(EnvironmentSim.flood_risk_for(0.8) > EnvironmentSim.flood_risk_for(0.2), "wet ground raises flood risk")
+	_ok(EnvironmentSim.wildfire_risk_for(0.2) > EnvironmentSim.wildfire_risk_for(0.8), "dry ground raises wildfire risk")
+	_ok(EnvironmentSim.wildfire_spread_chance_for(0.8, 0.2) > EnvironmentSim.wildfire_spread_chance_for(0.2, 0.8), "dense dry forest is most likely to carry fire to a neighbour")
+	_ok(EnvironmentSim.wildfire_danger_for(0.0) <= 1.0 and EnvironmentSim.wildfire_danger_for(0.0) > EnvironmentSim.wildfire_danger_for(1.0) and EnvironmentSim.wildfire_danger_for(0.0) >= 0.0, "fire-danger index stays bounded between 0 and 1 while rising as ground dries")
+	# Moisture survives a save round trip and old records get a sane default.
+	var round_trip: RegionState = RegionState.from_dict({"id": 7, "rainfall": 1100.0, "moisture": 0.42})
+	_ok(absf(round_trip.moisture - 0.42) < 0.0001 and absf(float(round_trip.to_dict().get("moisture", -1.0)) - 0.42) < 0.0001, "region moisture survives serialization")
+	var legacy: RegionState = RegionState.from_dict({"id": 8, "rainfall": 550.0})
+	_ok(legacy.moisture > 0.2 and legacy.moisture < 0.6, "older saves derive ground moisture from rainfall (%.2f)" % legacy.moisture)
+	# Generated worlds start with varied moisture by climate.
+	var w: WorldState = WorldGen.generate(4321, {"size": "small"})
+	var m_min: float = 1.0
+	var m_max: float = 0.0
+	for r: RegionState in w.regions:
+		if r.land:
+			m_min = minf(m_min, r.moisture)
+			m_max = maxf(m_max, r.moisture)
+	_ok(m_min >= 0.0 and m_max <= 1.0 and m_max - m_min > 0.25, "world generation spreads moisture across climates (%.2f–%.2f)" % [m_min, m_max])
+	# A wildfire can throw embers into dry neighbouring woods.
+	var origin: RegionState = null
+	for r: RegionState in w.regions:
+		if not r.land:
+			continue
+		var land_neighbors: int = 0
+		for nid: int in r.neighbors:
+			var n: RegionState = w.region(nid)
+			if n != null and n.land:
+				land_neighbors += 1
+		if land_neighbors >= 2 and (origin == null or r.forest > origin.forest):
+			origin = r
+	_ok(origin != null, "test world has a forested district with land neighbours")
+	var spread_found: bool = false
+	if origin != null:
+		for attempt: int in range(12):
+			var cand: RegionState = w.regions[(origin.id + attempt * 3) % w.regions.size()]
+			var cand_land: int = 0
+			for nid2: int in cand.neighbors:
+				var n2: RegionState = w.region(nid2)
+				if n2 != null and n2.land:
+					cand_land += 1
+			if not cand.land or cand_land < 1:
+				continue
+			cand.anomaly = ""
+			cand.anomaly_months = 0
+			cand.disaster_cooldown = 0
+			cand.moisture = 0.0
+			cand.forest = 0.9
+			for nid3: int in cand.neighbors:
+				var n3: RegionState = w.region(nid3)
+				if n3 != null and n3.land:
+					n3.anomaly = ""
+					n3.anomaly_months = 0
+					n3.disaster_cooldown = 0
+					n3.moisture = 0.0
+					n3.forest = 0.9
+			var parent_id: int = w.record_event("disaster", "Test blaze", "A test wildfire is burning dry woods.", 2, {"region_id": cand.id, "icon": "flame"})
+			EnvironmentSim._spread_wildfire(w, cand, "Test Fire", parent_id, 0.8)
+			var burning: Array[RegionState] = []
+			for r2: RegionState in w.regions:
+				if r2.anomaly == "wildfire":
+					burning.append(r2)
+			if burning.is_empty():
+				continue
+			spread_found = true
+			_ok(burning.size() >= 1 and burning.size() <= 3, "wildfire spreads to at most three neighbouring districts (%d)" % burning.size())
+			var linked: bool = true
+			var burned_ok: bool = true
+			for br: RegionState in burning:
+				if br.anomaly_event <= 0 or absf(br.forest - 0.9) < 0.01 or br.disaster_cooldown <= 0 or br.anomaly_months != 1:
+					burned_ok = false
+				var found_event: bool = false
+				for ev: Dictionary in w.events:
+					if int(ev.get("id", -1)) == br.anomaly_event:
+						found_event = true
+						if (ev.get("cause_ids", []) as Array).is_empty() or str(ev.get("type", "")) != "disaster":
+							linked = false
+						break
+				if not found_event:
+					linked = false
+			_ok(burned_ok, "spread fires burn forest, set a cooldown, and mark the district")
+			_ok(linked, "each spread fire records a disaster event linked to its source")
+			var any_cross_link: bool = false
+			for br2: RegionState in burning:
+				for ev2: Dictionary in w.events:
+					if int(ev2.get("id", -1)) == br2.anomaly_event and (ev2.get("cause_ids", []) as Array).has(parent_id):
+						any_cross_link = true
+			_ok(any_cross_link, "first spread fires point back to the original blaze")
+			break
+	_ok(spread_found, "dry windy forest carries fire into a neighbouring district")
+	# Wildland fires also get a linked recovery entry when they burn out.
+	var wild_fire: RegionState = null
+	for wr: RegionState in w.regions:
+		if wr.anomaly == "wildfire" and wr.settlement_id < 0:
+			wild_fire = wr
+			break
+	_ok(wild_fire != null, "spread fire reached an unsettled wild district")
+	if wild_fire != null:
+		var wild_eid: int = wild_fire.anomaly_event
+		wild_fire.anomaly_months = 1
+		var keep_month: int = w.month
+		w.month = 0
+		EnvironmentSim.monthly_step(w)
+		w.month = keep_month
+		var eased_ok: bool = wild_fire.anomaly == ""
+		for ev3: Dictionary in w.events:
+			if int(ev3.get("settlement_id", -2)) == -1 and int(ev3.get("region_id", -2)) == wild_fire.id and (ev3.get("cause_ids", []) as Array).has(wild_eid) and str(ev3.get("title", "")).contains("eases in the wildlands"):
+				eased_ok = eased_ok and true
+				break
+		_ok(eased_ok, "wildland wildfire ends with a linked recovery event")
+	# The God Mode Wildfire tool starts a real fire that can spread.
+	var gw: WorldState = WorldGen.generate(24680, {"size": "small", "mode": "god"})
+	var gr: RegionState = null
+	for cand_r: RegionState in gw.regions:
+		if cand_r.land and cand_r.forest >= 0.3:
+			gr = cand_r
+			break
+	_ok(gr != null, "God Mode test world has woodland to ignite")
+	if gr != null:
+		var fg_res: Dictionary = GodMode.terraform(gw, gr.id, "forest_fire")
+		_ok(bool(fg_res.get("ok", false)) and gr.anomaly == "wildfire" and gr.anomaly_event > 0 and gr.disaster_cooldown > 0, "God Mode Wildfire tool starts a real fire that can spread")
 
 
 func _find_connected_settlement_pair(world: WorldState) -> Array:
@@ -2917,6 +3046,12 @@ func _realism_formula_result(fn_name: String, a: Array) -> Variant:
 			return EnvironmentSim.soil_step_for(float(a[0]), float(a[1]), bool(a[2]))
 		"pollution_decay", "pollution_decay_rain":
 			return EnvironmentSim.pollution_decay_for(float(a[0]))
+		"moisture_step", "moisture_step_dry":
+			return EnvironmentSim.moisture_step_for(float(a[0]), float(a[1]), float(a[2]), bool(a[3]), float(a[4]))
+		"wildfire_spread_chance":
+			return EnvironmentSim.wildfire_spread_chance_for(float(a[0]), float(a[1]))
+		"wildfire_danger":
+			return EnvironmentSim.wildfire_danger_for(float(a[0]))
 		"disaster_deaths":
 			return EnvironmentSim.disaster_deaths_for(str(a[0]), float(a[1]), float(a[2]))
 		"epidemic_chance":
@@ -3068,6 +3203,7 @@ func _test_realism_docs() -> void:
 	}
 	for dkind: String in ["drought", "flood", "storm", "wildfire", "earthquake"]:
 		actual["%s_base_chance" % dkind] = float(GameData.disasters.get(dkind, {}).get("base_chance", -1.0))
+	actual["wildfire_spread_base"] = float(EnvironmentSim.HAZARDS["fire_spread_base"])
 	var bad_rows: Array[String] = []
 	for key: String in actual:
 		if not doc_values.has(key):
@@ -3144,7 +3280,8 @@ func _test_realism_docs() -> void:
 		"spoilage_food", "spoilage_durable", "spoilage_other", "price_target", "price_target_no_supply",
 		"price_target_no_demand", "price_update", "effective_tax_rate", "effective_tax_rate_cap", "government_costs",
 		"climate_cycle", "season_weather", "season_weather_hot", "forest_step", "forest_step_max", "soil_step",
-		"soil_step_flood", "pollution_decay", "pollution_decay_rain", "disaster_deaths", "epidemic_chance",
+		"soil_step_flood", "pollution_decay", "pollution_decay_rain", "moisture_step", "moisture_step_dry",
+		"wildfire_spread_chance", "wildfire_danger", "disaster_deaths", "epidemic_chance",
 		"research_points", "diffusion_contact", "diffusion_relation", "diffusion_relation_clamp", "diffusion_factor",
 		"diffusion_gain", "age_index", "age_index_high", "final_age_unlocked", "final_age_locked", "work_progress",
 		"work_progress_capstone", "next_exhaustion_trailing", "next_exhaustion_leading", "next_exhaustion_edge",
@@ -3172,10 +3309,10 @@ func _test_realism_docs() -> void:
 	var readme_claims: Array[String] = [
 		"%d-row number table" % actual.size(),
 		"%d stored formula samples" % samples_parsed.size(),
-		"94-check realism-doc group",
-		"# 998 data",
-		"**998 passed, 0 failed**",
-		"960 fast checks plus 38",
+		"98-check realism-doc group",
+		"# 1021 data",
+		"**1021 passed, 0 failed**",
+		"983 fast checks plus 38",
 		"**233 checks**",
 	]
 	var readme_missing: Array[String] = []
@@ -3195,6 +3332,7 @@ func _test_realism_docs() -> void:
 	var RG: Dictionary = EnvironmentSim.REGROWTH
 	var DS: Dictionary = EnvironmentSim.DISASTERS
 	var EP: Dictionary = EnvironmentSim.EPIDEMIC
+	var HA: Dictionary = EnvironmentSim.HAZARDS
 	var RS: Dictionary = TechnologySim.RESEARCH
 	var DF: Dictionary = TechnologySim.DIFFUSION
 	var WA: Dictionary = TechnologySim.WORLD_AGE
@@ -3293,6 +3431,15 @@ func _test_realism_docs() -> void:
 	prose.append({"name": "soil growth formula", "text": "`%s + %s × soil_recovery` of the gap plus 0.0015 per quarter (clamped to %s–%s; floods add %s, capped at %s)" % [rf.call(float(RG["soil_base"])), rf.call(float(RG["soil_mod"])), rf.call(float(RG["soil_floor"])), rf.call(float(RG["soil_ceil"])), rf.call(float(RG["flood_soil_bonus"])), rf.call(float(RG["flood_soil_ceil"]))]})
 	prose.append({"name": "soil recovery years", "text": "closes 90%% of its gap in %s years at base rate and %s years at the maximum bonus" % [rp.call(_realism_soil_years(0.0)), rp.call(_realism_soil_years(1.0))]})
 	prose.append({"name": "pollution decay", "text": "Pollution decays %s%% a quarter, or %s%% when rainfall is above %s mm" % [rpp.call(float(RG["pollution_decay"])), rpp.call(float(RG["pollution_decay"]) + float(RG["rain_decay_bonus"])), rf.call(float(RG["rain_decay_threshold"]))]})
+	prose.append({"name": "moisture equilibrium", "text": "toward `clamp(rain_current / max(1, %s + max(0, temp_current) × %s) + river_bonus + %s × clamp(forest, 0, 1), %s, %s)`" % [rf.call(float(HA["moisture_et_base"])), rf.call(float(HA["moisture_et_temp"])), rf.call(float(HA["moisture_forest_bonus"])), rf.call(float(HA["moisture_floor"])), rf.call(float(HA["moisture_ceil"]))]})
+	prose.append({"name": "moisture step", "text": "moves %s%% of the gap each quarter" % rpp.call(float(HA["moisture_step"]))})
+	prose.append({"name": "moisture river bonus", "text": "river_bonus is %s for river districts" % rf.call(float(HA["moisture_river_bonus"]))})
+	prose.append({"name": "drought moisture risk", "text": "Drought checks multiply their chance by `%s + %s × (1 − moisture)`" % [rf.call(float(HA["drought_dry_base"])), rf.call(float(HA["drought_dry_weight"]))]})
+	prose.append({"name": "flood moisture risk", "text": "flood checks by `%s + %s × moisture`" % [rf.call(float(HA["flood_wet_base"])), rf.call(float(HA["flood_wet_weight"]))]})
+	prose.append({"name": "wildfire moisture risk", "text": "and wildfire checks by `%s + %s × (1 − moisture)`" % [rf.call(float(HA["wildfire_dry_base"])), rf.call(float(HA["wildfire_dry_weight"]))]})
+	prose.append({"name": "wildfire spread chance", "text": "with chance `%s × clamp((forest − %s) / %s, 0, 1) × clamp(%s − moisture, 0.1, 1.0)`" % [rf.call(float(HA["fire_spread_base"])), rf.call(float(HA["fire_spread_forest_min"])), rf.call(float(HA["fire_spread_forest_span"])), rf.call(float(HA["fire_spread_dry_base"]))]})
+	prose.append({"name": "wildfire spread limits", "text": "at most %s new ignitions and %s district borders" % [rp.call(float(HA["fire_spread_max_new"])), rp.call(float(HA["fire_spread_max_depth"]))]})
+	prose.append({"name": "wildfire spread loss", "text": "loses `%s + %s × severity` of its forest cover" % [rf.call(float(HA["fire_spread_loss"])), rf.call(float(HA["fire_spread_loss_severity"]))]})
 	prose.append({"name": "crop land use", "text": "`%s × (1 − clamp(%s × soil_recovery, 0, %s))` soil health" % [rf.call(float(LU["crop_soil_cost"])), rf.call(float(LU["soil_recovery_scale"])), rf.call(float(LU["soil_recovery_cap"]))]})
 	prose.append({"name": "lumber land use", "text": "`%s × (1 − clamp(%s × forest_recovery, 0, %s))` forest" % [rf.call(float(LU["lumber_forest_cost"])), rf.call(float(LU["forest_recovery_scale"])), rf.call(float(LU["forest_recovery_cap"]))]})
 	prose.append({"name": "mining land use", "text": "Mining takes %s from a district deposit per output unit (floor %s)" % [rf.call(float(LU["mine_deposit_cost"])), rf.call(float(LU["deposit_floor"]))]})

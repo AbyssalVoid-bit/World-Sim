@@ -1571,3 +1571,97 @@ Show is triggered through each button's `pressed` signal and Enter through `text
 rather than OS-level mouse and keyboard events; the browser pass covers real mouse clicks,
 typing and Escape. Escape closing a New World or Settings dialog with a focused field was not
 replayed in the browser. No Windows launch was possible here.
+
+
+## 13. 0.12 climate moisture and wildfire spread verification
+
+**Feature.** Every land district stores a 0–1 ground-moisture index in `RegionState` (serialized
+in saves; older saves derive it from annual rainfall). Each quarter it moves 35% of the way
+toward an equilibrium set by seasonal rain, temperature, rivers, and forest cover. Stored
+moisture multiplies the per-quarter chance of drought, flood, and wildfire. A wildfire can
+throw embers into adjacent dry woodland: each eligible neighbour is tested once, at most
+3 new districts ignite across 2 district borders, each with reduced severity, a one-month
+wildfire anomaly, an 8-month cooldown, forest loss, settlement damage or deaths if populated,
+and a disaster event whose `cause_ids` link to the source fire. The Environment map layer tints
+dry ground ochre and wet ground blue-green, its tooltip reports ground moisture and a bounded
+fire-danger index, and burning districts show dark smoke and orange flame particle columns in the 3D view.
+The God Mode **Wildfire** tool now calls `EnvironmentSim.ignite_wildfire`, so it starts a real
+spreading fire and records causal events instead of only lowering forest and soil values.
+
+**Files.** `scripts/world/region_state.gd` (`moisture` field and save round-trip),
+`scripts/world/world_gen.gd` (initial moisture by climate), `scripts/simulation/environment_sim.gd`
+(`HAZARDS` constants, moisture and risk helpers, moisture update, hazard chance scaling,
+`ignite_wildfire` and `_spread_wildfire`), `scripts/simulation/god_mode.gd` (Wildfire tool and
+moisture refresh after climate edits), `scripts/map/world_map.gd` (Environment layer tint, bake
+signature, tooltip), `scripts/world3d/world_view_3d.gd` (fire and smoke particle columns refreshed
+from burning districts), `tests/run_tests.gd` (new climate group, four formula samples, prose
+and table guards), `tests/world3d_smoke.gd` (disaster FX nodes created and cleared),
+`docs/REALISM.md`, README, `docs/GAME_DESIGN.md`, `docs/ROADMAP.md`, `docs/TECHNICAL_DESIGN.md`,
+`docs/MASTER_DIRECTIVE.md`, CHANGELOG.
+
+**Automated checks.** `tests/run_tests.gd -- --no-soak`: **983 passed, 0 failed** in 8.3 s
+(climate group 19 checks; realism/doc group 98 checks). Full `tests/run_tests.gd`:
+
+```text
+     [small_harsh] seed=4242 years=400 time=44.8s pop=41974 cities=5 techY100=21/37 wars=21/21(maxpair=11) works=20/14 treaties=23 events=6312
+     [small_gentle] seed=777 years=400 time=46.9s pop=27078 cities=2 techY100=21/37 wars=42/42(maxpair=8) works=26/26 treaties=90 events=5400
+     [large_harsh] seed=2027 years=400 time=49.8s pop=29189 cities=3 techY100=23/37 wars=32/32(maxpair=7) works=25/23 treaties=70 events=6448
+     checks: 38 total, 0 failed, wall=51.1s
+   -> 38 checks passed, 0 failed
+
+TOTAL: 1021 passed, 0 failed in 59.4s
+```
+
+  The soak above ran after the audit fixes. `tests/world3d_smoke.gd` exits 0 with
+  `world3d_smoke: PASS` and checks that a burning district creates two `Disaster_*` FX nodes and
+  clearing the fire removes them. `tests/deep_sim_tests.gd` passes 233 checks, `tests/ui_smoke.gd`
+  exits 0 (`UI SMOKE DONE errors=0`), and `tests/ui_god_smoke.gd` exits 0
+  (`UI GOD SMOKE DONE errors=0 year=3 civs=6`).
+
+**Audit follow-ups and final export.** The browser export and Windows ZIP were rebuilt after
+the audit fixes: each neighbouring district is tested once per fire, the spread cause uses
+pre-burn woodland cover, wildland fire expiry records a linked recovery event, God Mode fire
+and natural fire share `ignite_wildfire`, God climate edits refresh moisture from mean annual
+rainfall through one helper, and the tooltip shows a bounded fire-danger index (wildfire
+multiplier divided by its 1.25 maximum) instead of a raw multiplier above 100%. The `climate`
+stream owns ember spread rolls and is documented in `docs/REALISM.md`.
+
+**Browser verification (final export).** The Web export from Dec 18 18:34 was served on port
+3000 and opened in the cloud browser at 992x659. A fresh God Mode world (Thalemnar) was created,
+paused, and the Environment layer selected. Hovering zoomed Temperate Forest District 26,9
+(forest 75%, moisture 100%) showed `Ground moisture 100% · fire danger 44%` beside soil,
+forest and pollution. God Tools -> Terrain and climate -> **Wildfire** showed the toast
+`District reshaped: wildfire sweeps the district and may spread to dry neighbours.`; the
+inspector showed `Wildfire`, `Months remaining 1`, `Severity 72%`, and the Chronicle held one
+`Wildfire sweeps a wild district` entry without a duplicate generic environment entry. After
+repeated **Less Rain -25%** actions, rainfall fell from 1317 to 313 mm a year, the district
+became Desert, and the tooltip read `Ground moisture 46% · fire danger 77%`, showing that God
+climate edits refresh moisture and that the index stays bounded. A second **Wildfire** click
+spread into three neighbouring wild districts. The Chronicle listed three
+`Disaster — Wildfire spreads beyond the wild desert district` entries; selecting one for
+District 25,11 showed `Spot fires carried by the wind ignited woodland in the neighbouring
+wild district.`, the cause `Woodland here was 70% covered and ground moisture was 100%.`
+(pre-burn cover) with `The woods lost 31% of their cover.`, and a clickable chain in
+`CAUSED BY EARLIER ENTRIES`. Clicking **+ Month** added four linked
+`Environment — Wildfire eases in the wildlands` entries and removed the fire anomalies. A
+third ignition on the dried district showed orange flame and dark smoke columns over the
+burning district and three burning neighbours in the paused 3D view (`Ground moisture 34% ·
+fire danger 81%` on hover; inspector `Wildfire`, `Months remaining 1`, `Severity 72%`, forest
+2%). The browser console showed no app errors; only WebGL `GPU stall due to ReadPixels`
+warnings from earlier screenshots appeared. Final browser screenshot:
+`out/preview_climate_fire_final.png` (working copy, not committed).
+
+**Balance calibration.** The first soak run with stronger moisture weights failed two targets
+(small_gentle 52 wars vs the 51 limit; large_harsh had no Great Work completion after Y375).
+Softening the moisture weights (`drought 0.7 + 0.55 × (1 − moisture)`, `flood 0.55 + 0.65 ×
+moisture`, `wildfire 0.55 + 0.7 × (1 − moisture)`) restored all 38 soak checks. After the audit
+fix that tests each neighbouring district once per fire, the old 0.4 spread base failed the
+small_harsh late Great Work target (last finish Y372). Raising the spread base to 0.6 restored
+all 38 checks without weakening any target. No soak check, threshold or test assertion was
+relaxed.
+
+**Limits.** Fire danger is a normalized 0–1 weather multiplier, not an ignition probability.
+Moisture is one index per district, not a water table or groundwater model.
+Wildfire spread resolves at ignition time only (no multi-quarter fire fronts). 3D fire particles
+and map tints were verified for node creation headlessly and in the browser preview; no hardware
+GPU FPS measurement was made on this shared VM.

@@ -83,6 +83,13 @@ an internet connection. Keep the files together in one folder.
   or the fall of the realm; hover one for a tooltip and click it to open the settlement, whose
   inspector lists its **Great Works** monuments. God Mode can raise any unfinished Great Work
   without years of labour from the **Great Works and monuments** card.
+- **Climate shapes hazards.** Every land district stores a ground-moisture index fed by
+  seasonal rain, heat, rivers, and tree cover, and it survives saves. Dry districts face more
+  drought and wildfire, wet districts face more floods, and the Environment layer tints
+  moisture and reports a bounded fire-danger index. Wildfire can throw embers into dry neighbouring
+  woodland, burning up to 3 more districts and 2 borders with linked causal events; burning
+  districts carry flame and smoke columns in the 3D world. God Mode's **Wildfire** tool
+  ignites a real spreading fire.
 - **A causal chronicle.** Every event states what happened, where, when, who was involved, why
   it happened (with clickable earlier entries), what happened at once, and what followed.
 - **A living 3D world.** The map is a real lit 3D scene: terrain built from district data
@@ -130,9 +137,9 @@ an internet connection. Keep the files together in one folder.
 - **Grounded and honest about limits.** [Realism](docs/REALISM.md) names the sources behind the
   model, lists the exact numbers the code uses now, reports where the simulation deliberately
   departs from the evidence, and sets out what comes later. Automated checks compare its
-  46-row number table, 63 stored formula samples, prose formulas built from code constants,
+  47-row number table, 67 stored formula samples, prose formulas built from code constants,
   the README and design content counts, and the version claims with the live code in a
-  94-check realism-doc group.
+  98-check realism-doc group.
 - **Data-driven content:** resources, buildings, technologies, governments, laws, cultures,
   leader traits, disasters, and epidemic settings live in readable JSON under `data/`.
 
@@ -253,7 +260,7 @@ window.
 The repository ships five headless Godot test entry points:
 
 ```bash
-# 998 data, simulation, causality, economy, diplomacy, war, armies, civil wars, Great Works,
+# 1021 data, simulation, causality, economy, diplomacy, war, armies, civil wars, Great Works,
 # monuments, crown ambitions, determinism, save integrity, realism-doc, save/load and 400-year
 # soak checks (the soak runs three seeded 400-year worlds in parallel and took about 7–8 minutes
 # on the shared VM)
@@ -282,7 +289,7 @@ godot --headless --path . --script res://tests/perf_bench.gd
 
 See `docs/PERF_REPORT.md` for measured before/after results and the profiling method.
 
-Current result on Godot 4.8 Stable (Linux): **998 passed, 0 failed** (960 fast checks plus 38
+Current result on Godot 4.8 Stable (Linux): **1021 passed, 0 failed** (983 fast checks plus 38
 soak checks, about 7–8 minutes on the shared VM), deep-system tests pass (**233 checks**), UI smoke
 and God UI smoke exit with **0 errors**. The suite covers:
 
@@ -316,7 +323,7 @@ and God UI smoke exit with **0 errors**. The suite covers:
   random-stream state, damaged metadata, tampered binary copy), recovery from a valid backup
   when the primary save is structurally damaged, an intact binary copy rescuing a badly
   damaged readable world, binary-copy precedence and readable-JSON fallback;
-- the 46-row number table, 63 stored formula samples and generated prose formulas in
+- the 47-row number table, 67 stored formula samples and generated prose formulas in
   `docs/REALISM.md`, README and `docs/GAME_DESIGN.md` content counts and formulas, and version
   claims across `project.godot`, the title screen, help credit, user guide and changelog;
 - laws, cooldowns, tax clamping, reforms, costs, and cooldowns;

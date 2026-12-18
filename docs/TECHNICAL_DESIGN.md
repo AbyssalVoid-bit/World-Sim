@@ -393,8 +393,8 @@ to intact readable JSON, 17 damaged world shapes (truncated regions, wrong regio
 sparse or malformed region, settlement and realm records, out-of-map or unknown-realm
 settlements, bad populations, missing settlements, bad dimensions, calendar or month, bad event
 entry, bad random-stream state), leftover temp files, autosave, deletion, settings
-persistence, and legacy saves without Great Works fields. A 94-check realism-doc group checks
-the 46-row number table, 63 stored formula samples and generated prose formulas in
+persistence, and legacy saves without Great Works fields. A 98-check realism-doc group checks
+the 47-row number table, 67 stored formula samples and generated prose formulas in
 `docs/REALISM.md`, README and `docs/GAME_DESIGN.md` counts and formulas, and version claims
 across `project.godot`, the title screen, help credit, user guide and `CHANGELOG.md`.
 
@@ -503,12 +503,12 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
 
 ## 9. Testing and CI
 
-- `tests/run_tests.gd` (SceneTree script, Godot headless): 960 fast checks plus 38 soak checks
-  (998 total), including a 121-check `_test_military_and_revolts` group for on-map warfare and
+- `tests/run_tests.gd` (SceneTree script, Godot headless): 983 fast checks plus 38 soak checks
+  (1021 total), including a 121-check `_test_military_and_revolts` group for on-map warfare and
   civil wars, a 75-check `_test_crown_ambitions` group for ruler ambitions, a 46-check
   `_test_monuments` group for Great Work monuments and God raising, a 77-check `_test_save_load`
   group (round-trip, continuation chain, recovery and damaged-save refusal), a 13-check
-  `_test_determinism` group and a 94-check `_test_realism_docs` group.
+  `_test_determinism` group and a 98-check `_test_realism_docs` group.
   Tests use `SaveManager.configure_for_tests("user://test_saves")` and clean
   up files before and after. World-state hashing canonicalises ints/floats and sorts keys so exact
   JSON comparisons ignore numeric type representation.

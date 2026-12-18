@@ -24,6 +24,7 @@ var flow_to: int = -1
 var deposits: Dictionary = {}
 var deposit_max: Dictionary = {}
 var pollution: float = 0.0
+var moisture: float = 0.5
 var owner: int = -1
 var settlement_id: int = -1
 var anomaly: String = ""
@@ -80,7 +81,7 @@ func to_dict() -> Dictionary:
 		"base_fertility": base_fertility, "soil_health": soil_health, "forest": forest,
 		"forest_climax": forest_climax, "water": water, "river": river, "flow_to": flow_to,
 		"deposits": deposits.duplicate(true), "deposit_max": deposit_max.duplicate(true),
-		"pollution": pollution, "owner": owner, "settlement_id": settlement_id,
+		"pollution": pollution, "moisture": moisture, "owner": owner, "settlement_id": settlement_id,
 		"anomaly": anomaly, "anomaly_months": anomaly_months,
 		"anomaly_severity": anomaly_severity, "anomaly_event": anomaly_event,
 		"disaster_cooldown": disaster_cooldown, "temp_current": temp_current,
@@ -119,6 +120,7 @@ static func from_dict(d: Dictionary) -> RegionState:
 	for k: Variant in d.get("deposit_max", {}):
 		r.deposit_max[str(k)] = float(d["deposit_max"][k])
 	r.pollution = float(d.get("pollution", 0.0))
+	r.moisture = clampf(float(d.get("moisture", clampf(r.rainfall / 1100.0, 0.05, 1.0))), 0.0, 1.0)
 	r.owner = int(d.get("owner", -1))
 	r.settlement_id = int(d.get("settlement_id", -1))
 	r.anomaly = str(d.get("anomaly", ""))

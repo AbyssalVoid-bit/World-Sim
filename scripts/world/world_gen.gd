@@ -434,6 +434,7 @@ static func _enrich_regions(world: WorldState, rng: RandomNumberGenerator) -> vo
 		r.deposit_max = r.deposits.duplicate(true)
 		r.temp_current = r.temperature
 		r.rain_current = r.rainfall / 12.0
+		r.moisture = EnvironmentSim.moisture_equilibrium_for(r.rain_current, r.temp_current, r.river, r.forest)
 	_guarantee_deposits(world, rng)
 
 

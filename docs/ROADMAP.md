@@ -100,6 +100,14 @@ Delivered in the 0.12 passes:
   linked chronicle entry, notes it in the realm's decisions and clears the goal; a new ruler
   brings a new aim. Ambitions are narrative arcs and leave realm stats and AI choices
   unchanged.
+- **Climate moisture and spreading wildfire (part of Dynamic ecology and Climate-driven
+  hazards):** every land district stores a 0–1 ground-moisture index fed each quarter by
+  seasonal rain, heat, rivers, and tree cover; it survives saves and old saves derive it from
+  rainfall. Moisture scales drought, flood, and wildfire chances. Wildfires can throw embers
+  into dry neighbouring woodland, burning up to 3 more districts across 2 borders with linked
+  causal events. The Environment layer tints moisture and its tooltip shows ground moisture
+  and a bounded fire-danger index; burning districts show 3D flame and smoke columns; the God Mode Wildfire
+  tool starts a real spreading fire.
 
 Remaining for 0.12:
 
@@ -110,8 +118,9 @@ Remaining for 0.12:
   war-score settlement.
 - **Faith and culture on the map:** temples and cathedrals sized by congregation, pilgrim roads,
   festival crowds, and visible cultural architecture variants per settlement.
-- **Dynamic ecology:** longer climate cycles, deforestation and reforestation feedback,
-  overfishing, soil exhaustion, conservation laws, and environment-driven migration.
+- **Dynamic ecology:** longer climate cycles, human deforestation and reforestation feedback,
+  overfishing, soil exhaustion, conservation laws, and explicit environment-driven migration
+  beyond the existing drought-to-hunger-to-migration chain.
 - **Better AI narratives (partly delivered with crown ambitions):** still open are an explicit
   avenge-a-defeat aim, spreading the faith as a crown ambition, and ambitions that directly
   steer AI priorities rather than only display goals.

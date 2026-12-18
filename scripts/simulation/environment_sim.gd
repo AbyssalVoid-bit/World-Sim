@@ -33,6 +33,17 @@ const EPIDEMIC: Dictionary = {
 	"resistance_cap": 0.85, "resistance_weight": 0.7,
 	"severity_min": 0.3, "severity_max": 0.72,
 }
+const HAZARDS: Dictionary = {
+	"moisture_et_base": 60.0, "moisture_et_temp": 2.5, "moisture_step": 0.35,
+	"moisture_river_bonus": 0.18, "moisture_forest_bonus": 0.08,
+	"moisture_floor": 0.05, "moisture_ceil": 1.0,
+	"drought_dry_base": 0.7, "drought_dry_weight": 0.55,
+	"flood_wet_base": 0.55, "flood_wet_weight": 0.65,
+	"wildfire_dry_base": 0.55, "wildfire_dry_weight": 0.7,
+	"fire_spread_base": 0.60, "fire_spread_forest_min": 0.16, "fire_spread_forest_span": 0.5,
+	"fire_spread_dry_base": 1.4, "fire_spread_max_new": 3, "fire_spread_max_depth": 2,
+	"fire_spread_loss": 0.18, "fire_spread_loss_severity": 0.30,
+}
 
 
 static func climate_cycle_for(year: float) -> Dictionary:
@@ -80,6 +91,46 @@ static func pollution_decay_for(rainfall: float) -> float:
 	return float(g["pollution_decay"]) + (float(g["rain_decay_bonus"]) if rainfall > float(g["rain_decay_threshold"]) else 0.0)
 
 
+static func moisture_equilibrium_for(rain_current: float, temp_current: float, river: bool, forest: float) -> float:
+	var h: Dictionary = HAZARDS
+	var demand: float = maxf(1.0, float(h["moisture_et_base"]) + maxf(0.0, temp_current) * float(h["moisture_et_temp"]))
+	var supply: float = maxf(0.0, rain_current) / demand + (float(h["moisture_river_bonus"]) if river else 0.0) + clampf(forest, 0.0, 1.0) * float(h["moisture_forest_bonus"])
+	return clampf(supply, float(h["moisture_floor"]), float(h["moisture_ceil"]))
+
+
+static func moisture_step_for(current: float, rain_current: float, temp_current: float, river: bool, forest: float) -> float:
+	var target: float = moisture_equilibrium_for(rain_current, temp_current, river, forest)
+	return clampf(current + (target - current) * float(HAZARDS["moisture_step"]), 0.0, 1.0)
+
+
+static func drought_risk_for(moisture: float) -> float:
+	var h: Dictionary = HAZARDS
+	return float(h["drought_dry_base"]) + float(h["drought_dry_weight"]) * (1.0 - clampf(moisture, 0.0, 1.0))
+
+
+static func flood_risk_for(moisture: float) -> float:
+	var h: Dictionary = HAZARDS
+	return float(h["flood_wet_base"]) + float(h["flood_wet_weight"]) * clampf(moisture, 0.0, 1.0)
+
+
+static func wildfire_risk_for(moisture: float) -> float:
+	var h: Dictionary = HAZARDS
+	return float(h["wildfire_dry_base"]) + float(h["wildfire_dry_weight"]) * (1.0 - clampf(moisture, 0.0, 1.0))
+
+
+static func wildfire_danger_for(moisture: float) -> float:
+	var h: Dictionary = HAZARDS
+	var top: float = float(h["wildfire_dry_base"]) + float(h["wildfire_dry_weight"])
+	return clampf(wildfire_risk_for(moisture) / top, 0.0, 1.0)
+
+
+static func wildfire_spread_chance_for(forest: float, moisture: float) -> float:
+	var h: Dictionary = HAZARDS
+	var fuel: float = clampf((forest - float(h["fire_spread_forest_min"])) / float(h["fire_spread_forest_span"]), 0.0, 1.0)
+	var dry: float = clampf(float(h["fire_spread_dry_base"]) - moisture, 0.1, 1.0)
+	return float(h["fire_spread_base"]) * fuel * dry
+
+
 static func disaster_deaths_for(kind: String, population: float, severity: float) -> float:
 	var d: Dictionary = DISASTERS
 	var rate: float = 0.0
@@ -122,6 +173,13 @@ static func monthly_step(world: WorldState) -> void:
 							"causes": ["Weather patterns returned to their usual seasonal rhythm."], "cause_ids": [old_event] if old_event > 0 else [],
 							"immediate": "Water access and harvests recover in the coming months.", "location": s.name, "icon": "cloud"
 						})
+				else:
+					var wild_civ: CivilizationState = world.civ(r.owner) if r.owner >= 0 else null
+					world.record_event("environment", "%s eases in the wildlands" % old_name, "The %s has passed. Woodland and soil can begin to recover." % old_name.to_lower(), 1, {
+						"region_id": r.id, "settlement_id": -1, "civ_ids": [wild_civ.id] if wild_civ != null else [],
+						"causes": ["Weather patterns returned to their usual seasonal rhythm."], "cause_ids": [old_event] if old_event > 0 else [],
+						"immediate": "Woodland and soil begin to recover.", "location": "Wildlands", "icon": "cloud"
+					})
 				r.anomaly_event = 0
 	for s: SettlementState in world.settlements:
 		if s.epidemic_months > 0:
@@ -242,6 +300,8 @@ static func _regenerate_environment(world: WorldState) -> void:
 		if r.owner >= 0 and r.owner < n_civs and r.owner < world.civs.size():
 			forest_mod = forest_mods[r.owner]
 			soil_mod = soil_mods[r.owner]
+		# Ground moisture follows rain, heat, rivers, and tree shade.
+		r.moisture = moisture_step_for(r.moisture, r.rain_current, r.temp_current, r.river, r.forest)
 		# Forest succession and stewardship.
 		var f_growth: float = f_base + clampf(forest_mod, 0.0, 1.0) * f_mod
 		var f_cur: float = r.forest
@@ -315,6 +375,7 @@ static func _check_drought(world: WorldState, r: RegionState, s: SettlementState
 		aridity *= 0.65
 	if r.rainfall < 650.0:
 		aridity *= 1.25
+	aridity *= drought_risk_for(r.moisture)
 	if cycle_rain < 0.98:
 		aridity *= 1.2
 	var seasonal: float = [1.15, 1.5, 1.0, 0.5][season_idx]
@@ -329,6 +390,8 @@ static func _check_drought(world: WorldState, r: RegionState, s: SettlementState
 	var causes: Array[String] = ["Seasonal rains failed across the region (annual rainfall about %d mm)." % int(r.rainfall)]
 	if r.rainfall < 700.0:
 		causes.append("The region's dry climate left little margin in its wells and streams.")
+	if r.moisture < 0.4:
+		causes.append("Ground moisture had already fallen to %d%% before the rains failed." % int(round(r.moisture * 100.0)))
 	if cycle_rain < 0.98:
 		causes.append("A decades-long dry phase of the climate cycle made rain less reliable.")
 	var crop_drop: int = int(round(58.0 * severity * (1.0 - clampf(civ.modifier("drought_resistance") if civ != null else 0.0, 0.0, 0.75))))
@@ -354,7 +417,7 @@ static func _check_flood(world: WorldState, r: RegionState, s: SettlementState, 
 		factor *= 1.35
 	if r.elevation > 0.55:
 		factor *= 0.35
-	factor *= [1.35, 1.15, 1.0, 0.6][season_idx] * cycle_rain
+	factor *= [1.35, 1.15, 1.0, 0.6][season_idx] * cycle_rain * flood_risk_for(r.moisture)
 	if rng.randf() > chance * factor:
 		return
 	var severity: float = rng.randf_range(float(ddef.get("min_severity", 0.3)), float(ddef.get("max_severity", 0.8)))
@@ -366,6 +429,8 @@ static func _check_flood(world: WorldState, r: RegionState, s: SettlementState, 
 		causes.append("Waterlogged ground could hold no more rain around %s." % s.name)
 	else:
 		causes.append("A coastal surge and heavy rain pushed water into %s." % s.name)
+	if r.moisture > 0.72:
+		causes.append("Saturated ground (moisture %d%%) could not absorb the new rain." % int(round(r.moisture * 100.0)))
 	if cycle_rain > 1.02:
 		causes.append("A wet phase of the climate cycle added to the rainfall.")
 	_trigger_disaster(world, r, s, civ, "flood", severity, duration,
@@ -404,23 +469,132 @@ static func _check_wildfire(world: WorldState, r: RegionState, s: SettlementStat
 		return
 	var ddef: Dictionary = GameData.disasters.get("wildfire", {})
 	var chance: float = float(ddef.get("base_chance", 0.004)) * volatility * (r.forest / 0.5)
-	chance *= (1.35 if r.rainfall < 900.0 else 0.7) * (1.1 if cycle_rain < 1.0 else 0.9)
+	chance *= (1.35 if r.rainfall < 900.0 else 0.7) * (1.1 if cycle_rain < 1.0 else 0.9) * wildfire_risk_for(r.moisture)
 	if rng.randf() > chance:
 		return
 	var severity: float = rng.randf_range(float(ddef.get("min_severity", 0.4)), float(ddef.get("max_severity", 0.9)))
-	r.forest = clampf(r.forest - (0.22 + 0.32 * severity), 0.02, 0.98)
-	s.infrastructure = maxf(2.0, s.infrastructure - 4.0 * severity)
-	var deaths: float = disaster_deaths_for("wildfire", s.population, severity)
-	_kill_population(s, deaths)
-	var causes: Array[String] = ["Dry undergrowth and strong winds let a fire spread through the woods near %s." % s.name]
+	ignite_wildfire(world, r, severity)
+
+
+## Starts a real wildfire in a district and lets embers test dry neighbours.
+## Both natural fires and God Mode's Wildfire tool use this transaction.
+## Wind-borne embers can ignite neighbouring dry forest districts; fire fronts
+## jump at most two district borders and stop after three new ignitions.
+## Spread rolls draw from the climate stream so wind and fuel luck stay
+## separate from the main disaster rolls.
+static func ignite_wildfire(world: WorldState, r: RegionState, severity: float = 0.72) -> Dictionary:
+	if world == null or r == null or not r.land:
+		return {"ok": false, "message": "Only land can burn."}
+	if r.forest < 0.08:
+		return {"ok": false, "message": "These lands have too little woodland to carry a wildfire."}
+	var sev: float = clampf(severity, float(DISASTERS["min_severity"]), 0.95)
+	var s: SettlementState = world.settlement(r.settlement_id) if r.settlement_id >= 0 else null
+	var civ: CivilizationState = null
+	if s != null:
+		civ = world.civ(s.civ_id)
+	elif r.owner >= 0:
+		civ = world.civ(r.owner)
+	var loss: float = clampf(0.22 + 0.32 * sev, 0.05, 0.6)
+	r.forest = clampf(r.forest - loss, 0.02, 0.98)
+	r.anomaly = "wildfire"
+	r.anomaly_severity = sev
+	r.anomaly_months = 1
+	r.disaster_cooldown = int(DISASTERS["cooldown"])
+	var deaths: float = 0.0
+	if s != null:
+		s.infrastructure = maxf(2.0, s.infrastructure - 4.0 * sev)
+		deaths = disaster_deaths_for("wildfire", s.population, sev)
+		_kill_population(s, deaths)
+	var loc: String = s.name if s != null else "the wildlands"
+	var source_name: String = s.name if s != null else "the wild %s district" % r.biome_display().to_lower()
+	var causes: Array[String] = ["Dry undergrowth and strong winds let a fire spread through the woods near %s." % loc]
 	if r.rainfall < 900.0:
 		causes.append("Low rainfall had left the woodland tinder-dry.")
-	_trigger_disaster(world, r, s, civ, "wildfire", severity, 1,
-		"Wildfire scorches the woods of %s" % s.name,
-		"Fire ran through the forest around %s before burning out." % s.name,
-		causes, "About %d people died, homes were lost, and the woods lost %d%% of their cover." % [int(round(deaths)), int(round((0.22 + 0.32 * severity) * 100.0))], "flame")
-	r.anomaly_months = 1
-	s.add_history("Year %d — Wildfire burned the surrounding forest." % world.year)
+	if r.moisture < 0.45:
+		causes.append("Ground moisture had dropped to about %d%%, leaving little resistance to fire." % int(round(r.moisture * 100.0)))
+	var immediate: String = "The woods lost %d%% of their cover." % int(round(loss * 100.0))
+	if s != null:
+		immediate = "About %d people died, homes were lost, and the woods lost %d%% of their cover." % [int(round(deaths)), int(round(loss * 100.0))]
+	var title: String = "Wildfire scorches the woods of %s" % s.name if s != null else "Wildfire sweeps a wild district"
+	var text: String = "Fire ran through the forest around %s before burning out." % s.name if s != null else "Fire ran through the wild woods and may carry embers into dry neighbouring districts."
+	var eid: int = world.record_event("disaster", title, text, 3 if sev >= 0.62 else 2, {
+		"region_id": r.id, "settlement_id": s.id if s != null else -1,
+		"civ_ids": [civ.id] if civ != null else [], "causes": causes, "immediate": immediate,
+		"location": s.name if s != null else "Wildlands", "icon": "flame"
+	})
+	r.anomaly_event = eid
+	if s != null:
+		s.add_history("Year %d — Wildfire burned the surrounding forest." % world.year)
+	if eid > 0:
+		_spread_wildfire(world, r, source_name, eid, sev)
+	return {"ok": true, "message": "Wildfire started near %s and may spread into dry neighbouring woods." % loc, "event_id": eid}
+
+
+static func _spread_wildfire(world: WorldState, origin: RegionState, origin_name: String, origin_eid: int, origin_severity: float) -> void:
+	var h: Dictionary = HAZARDS
+	var max_depth: int = int(h["fire_spread_max_depth"])
+	var max_new: int = int(h["fire_spread_max_new"])
+	var rng: RandomNumberGenerator = world.rng("climate")
+	var queue: Array[Dictionary] = []
+	var burned: Dictionary = {origin.id: true}
+	var tested: Dictionary = {origin.id: true}
+	for nid: int in origin.neighbors:
+		queue.append({"rid": nid, "depth": 1, "parent": origin_eid, "severity": origin_severity, "source": origin_name, "from": origin.id})
+	var started: int = 0
+	var qi: int = 0
+	while qi < queue.size() and started < max_new:
+		var front: Dictionary = queue[qi]
+		qi += 1
+		var nr: RegionState = world.region(int(front["rid"]))
+		if nr == null or not nr.land or tested.has(nr.id) or nr.anomaly_months > 0 or nr.disaster_cooldown > 0:
+			continue
+		tested[nr.id] = true
+		if nr.forest < float(h["fire_spread_forest_min"]):
+			continue
+		if rng.randf() > wildfire_spread_chance_for(nr.forest, nr.moisture):
+			continue
+		burned[nr.id] = true
+		started += 1
+		var depth: int = int(front["depth"])
+		var severity: float = clampf(float(front["severity"]) * rng.randf_range(0.72, 0.94), 0.25, 0.9)
+		var loss: float = clampf(float(h["fire_spread_loss"]) + float(h["fire_spread_loss_severity"]) * severity, 0.05, 0.55)
+		var cover_before: float = nr.forest
+		nr.forest = clampf(nr.forest - loss, 0.02, 0.98)
+		nr.anomaly = "wildfire"
+		nr.anomaly_severity = severity
+		nr.anomaly_months = 1
+		nr.disaster_cooldown = int(DISASTERS["cooldown"])
+		var ns: SettlementState = world.settlement(nr.settlement_id) if nr.settlement_id >= 0 else null
+		var deaths: float = 0.0
+		if ns != null:
+			ns.infrastructure = maxf(2.0, ns.infrastructure - 4.0 * severity)
+			deaths = disaster_deaths_for("wildfire", ns.population, severity)
+			_kill_population(ns, deaths)
+		var nc: CivilizationState = null
+		if ns != null:
+			nc = world.civ(ns.civ_id)
+		elif nr.owner >= 0:
+			nc = world.civ(nr.owner)
+		var causes: Array[String] = ["Embers carried on strong wind crossed from the wildfire at %s." % str(front["source"])]
+		causes.append("Woodland here was %d%% covered and ground moisture was %d%%." % [int(round(cover_before * 100.0)), int(round(nr.moisture * 100.0))])
+		var immediate: String = "The woods lost %d%% of their cover." % int(round(loss * 100.0))
+		if ns != null:
+			immediate = "About %d people died, homes were lost, and the woods lost %d%% of their cover." % [int(round(deaths)), int(round(loss * 100.0))]
+		var ev_title: String = "Wildfire reaches %s" % ns.name if ns != null else "Wildfire spreads beyond %s" % str(front["source"])
+		var ev_text: String = "Spot fires carried by the wind ignited woodland in the neighbouring district near %s." % ns.name if ns != null else "Spot fires carried by the wind ignited woodland in the neighbouring wild district."
+		var eid: int = world.record_event("disaster", ev_title, ev_text, 2, {
+			"region_id": nr.id, "settlement_id": ns.id if ns != null else -1,
+			"civ_ids": [nc.id] if nc != null else [], "causes": causes, "cause_ids": [int(front["parent"])],
+			"immediate": immediate, "location": ns.name if ns != null else "Wildlands", "icon": "flame"
+		})
+		nr.anomaly_event = eid
+		if ns != null:
+			ns.add_history("Year %d — Wildfire spread in from a neighbouring district." % world.year)
+		if depth < max_depth:
+			for nn: int in nr.neighbors:
+				if nn == int(front["from"]) or burned.has(nn):
+					continue
+				queue.append({"rid": nn, "depth": depth + 1, "parent": eid, "severity": severity, "source": ns.name if ns != null else str(front["source"]), "from": nr.id})
 
 
 static func _check_earthquake(world: WorldState, r: RegionState, s: SettlementState, civ: CivilizationState, rng: RandomNumberGenerator, volatility: float) -> void:

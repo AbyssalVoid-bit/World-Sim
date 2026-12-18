@@ -87,7 +87,11 @@ Regions have soil health, forest cover, fertility, water, pollution, elevation, 
 rainfall. Seasons modulate growing conditions. Soil health changes with farming and fallow
 recovery; forest changes with logging and growth; pollution accumulates with industry and
 population and decays over time. Climate cycles and anomalies (drought, flood, storm, and others)
-affect productivity, infrastructure, and health. Five disasters can strike regions and settlements;
+affect productivity, infrastructure, and health. Each land district stores ground moisture fed by
+seasonal rain, heat, rivers, and forest; dry ground raises drought and wildfire chances, wet
+ground raises flood chance, and wildfire can spread by embers into dry neighbouring woodland.
+The Environment tooltip shows ground moisture and a bounded fire-danger index.
+Five disasters can strike regions and settlements;
 epidemics spread and fade using data-driven parameters. Volatility scales these shocks.
 
 ### 4.2 Population, needs, and migration
@@ -486,12 +490,12 @@ and Manage worlds.
   morale and deserters. Civil war risk triggers at 0.72 with a 36-year cooldown per realm, so
   civil wars are serious crises rather than frequent noise. The 400-year soak profiles were
   re-measured after these values were set; results are in `docs/PLAYTESTING.md`.
-- **Late game:** after full mastery (measured 199–217 for the first realm across the soak
+- **Late game:** after full mastery (measured 190–202 for the first realm across the soak
   profiles), Great Works turn surplus treasury, stores, and research into national projects that
   take years and leave permanent effects on the realm. Exclusive traditions and long capstones
   make realms follow different paths through year 400 instead of all finishing the same list;
-  measured soak profiles end with different traditions, prestige spreads of 168.8–287.2 points,
-  and four works still under construction at year 400 in each profile (see
+  measured soak profiles end with different traditions, prestige spreads of 337.9–366.2 points,
+  and three or four works still under construction at year 400 in each profile (see
   `docs/PLAYTESTING.md`). Branch works carry
   small, human-authored, two-decimal effect sets that state what each tradition means (finance,
   tax and communications for Commerce; production, tools and building costs for Industry;

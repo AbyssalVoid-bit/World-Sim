@@ -88,6 +88,34 @@ func _run() -> void:
 		_fail("no settlement meshes were built")
 	if int(st.get("characters", 0)) < 10:
 		_fail("too few characters were built: %d" % int(st.get("characters", 0)))
+	# --- Disaster effects: a burning district gets smoke and flame nodes. -----
+	var burn_r: RegionState = null
+	for r_fx: RegionState in app.world.regions:
+		if r_fx.land:
+			burn_r = r_fx
+			break
+	if burn_r != null:
+		burn_r.anomaly = "wildfire"
+		burn_r.anomaly_severity = 0.6
+		burn_r.anomaly_months = 1
+		view._refresh_disaster_fx()
+		var fx_n: int = 0
+		for c_fx: Node in view.fx_root.get_children():
+			if str(c_fx.name).begins_with("Disaster_"):
+				fx_n += 1
+		if fx_n != 2:
+			_fail("burning district created %d disaster fx nodes, expected 2" % fx_n)
+		burn_r.anomaly = ""
+		burn_r.anomaly_months = 0
+		view._refresh_disaster_fx()
+		var fx_after: int = 0
+		for c_fx2: Node in view.fx_root.get_children():
+			if str(c_fx2.name).begins_with("Disaster_"):
+				fx_after += 1
+		if fx_after != 0:
+			_fail("cleared wildfire left %d disaster fx nodes" % fx_after)
+	else:
+		_fail("no land district available for disaster fx check")
 	var vc: Dictionary = {}
 	for c_v: int in (st.get("char_variant_counts", []) as Array):
 		vc[c_v] = true

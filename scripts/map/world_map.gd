@@ -1705,6 +1705,12 @@ func _compute_bake_content_sig() -> String:
 			h = h * 31 + r.owner * 3 + (r.anomaly.hash() % 499 if r.anomaly != "" else 0) + (1 if r.lake else 0) * 2
 			# Forest cover, soil colour and terrain details are painted into the bake.
 			h = h * 31 + int(round(r.forest * 16.0)) * 3 + int(round(r.soil_health * 16.0)) * 5
+	if layer == "environment":
+		for r: RegionState in world.regions:
+			if r.land:
+				h = h * 31 + int(round(r.moisture * 24.0)) * 7 + int(round(r.soil_health * 16.0)) * 5 + int(round(r.forest * 16.0)) * 3
+				if r.anomaly != "":
+					h = h * 31 + r.anomaly.hash() % 499
 	if layer == "trade" or layer == "economy":
 		for rt: TradeRouteState in world.trade_routes:
 			h = h * 31 + rt.a_settlement * 7 + rt.b_settlement * 11 + rt.a_civ * 3 + rt.b_civ * 5 + (1 if rt.active else 0) * 2 + int(round(rt.value * 4.0))
@@ -2046,6 +2052,8 @@ func _fill_color(r: RegionState) -> Color:
 				return wcol
 			var soil: Color = Color("#b08a4a").lerp(Color("#4f7f4a"), clampf((r.soil_health - 0.35) / 0.8, 0.0, 1.0))
 			soil = soil.lerp(Color("#1f5a38"), clampf(r.forest, 0.0, 1.0) * 0.5)
+			soil = soil.lerp(Color("#c9a55c"), clampf(0.5 - r.moisture, 0.0, 0.45) * 0.9)
+			soil = soil.lerp(Color("#2d6e7d"), clampf(r.moisture - 0.62, 0.0, 0.38) * 0.8)
 			soil = soil.lerp(Color("#7a5f8f"), clampf(r.pollution * 1.8, 0.0, 0.65))
 			return soil
 	return _biome_col(r)
@@ -3905,6 +3913,7 @@ func _draw_tooltip() -> void:
 					lines.append({"text": "%d°C · %d mm rain per year" % [int(round(r.temperature)), int(round(r.rainfall))], "size": 11, "display": false, "color": UITheme.info()})
 				"environment":
 					lines.append({"text": "Soil %d%% · Forest %d%% · Pollution %d%%" % [int(round(r.soil_health * 100.0)), int(round(r.forest * 100.0)), int(round(r.pollution * 100.0))], "size": 11, "display": false, "color": UITheme.good()})
+					lines.append({"text": "Ground moisture %d%% · fire danger %d%%" % [int(round(r.moisture * 100.0)), int(round(EnvironmentSim.wildfire_danger_for(r.moisture) * 100.0))], "size": 11, "display": false, "color": UITheme.info()})
 					if r.anomaly != "":
 						lines.append({"text": "%s (%d months left)" % [r.anomaly_display(), r.anomaly_months], "size": 11, "display": false, "color": UITheme.bad()})
 				"resources":
