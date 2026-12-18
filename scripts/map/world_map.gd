@@ -96,6 +96,12 @@ var _feat_check_accum: float = 0.0
 var bake_mode: bool = false
 var bake_paused: bool = false
 var live_paused: bool = false
+# Real 3D renderer shown behind this overlay. Set use_2d_fallback to draw the
+# classic flat map instead (kept as a safe fallback).
+var use_2d_fallback: bool = false
+var view3d: WorldView3D = null
+var _drag_anchor_map: Vector2 = Vector2.ZERO
+var _drag_anchor_valid: bool = false
 var _bake_vp: SubViewport = null
 var _bake_map: WorldMap = null
 var _bake_rect: TextureRect = null
@@ -131,7 +137,35 @@ func _ready() -> void:
 	clip_contents = true
 	resized.connect(_on_resized)
 	mouse_exited.connect(_on_mouse_exited)
-	_setup_bake_layer()
+	if use_2d_fallback:
+		_setup_bake_layer()
+	else:
+		_setup_3d_layer()
+
+
+func _setup_3d_layer() -> void:
+	view3d = WorldView3D.new()
+	view3d.name = "World3D"
+	view3d.host_map = self
+	view3d.position = Vector2.ZERO
+	view3d.size = size
+	add_child(view3d)
+
+
+func _use_3d_active() -> bool:
+	return view3d != null and view3d.is_active()
+
+
+func rotate_view(dyaw: float) -> void:
+	if view3d != null:
+		view3d.rotate_yaw(dyaw)
+		queue_redraw()
+
+
+func tilt_view(dpitch: float) -> void:
+	if view3d != null:
+		view3d.tilt_pitch(dpitch)
+		queue_redraw()
 
 
 func _setup_bake_layer() -> void:
@@ -164,6 +198,9 @@ func _on_resized() -> void:
 		queue_redraw()
 		return
 	_bake_dirty = true
+	if view3d != null:
+		view3d.position = Vector2.ZERO
+		view3d.size = size
 	if world != null and size.x > 40.0 and size.y > 40.0:
 		fit_view()
 		queue_redraw()
@@ -173,12 +210,14 @@ func apply_settings(settings: Dictionary) -> void:
 	_width_cache.clear()
 	_label_sb_shadow = null
 	quality = str(settings.get("graphics_quality", "high"))
-	if not quality in ["low", "medium", "high"]:
+	if not quality in ["low", "medium", "high", "custom"]:
 		quality = "high"
 	show_citizens = bool(settings.get("show_citizens", true))
 	show_weather = bool(settings.get("show_weather", true))
 	reduced_motion = bool(settings.get("reduced_motion", false))
 	_bake_dirty = true
+	if view3d != null:
+		view3d.apply_settings(settings)
 	queue_redraw()
 
 
@@ -212,6 +251,11 @@ func set_world(new_world: WorldState) -> void:
 	_bake_camera_zoom = -1.0
 	if not bake_mode:
 		_build_features()
+		if view3d != null:
+			if new_world != null:
+				view3d.set_world(new_world)
+			else:
+				view3d.clear_world()
 	call_deferred("_deferred_fit")
 
 
@@ -223,6 +267,8 @@ func _deferred_fit() -> void:
 
 func set_layer(new_layer: String) -> void:
 	layer = new_layer
+	if view3d != null and not bake_mode:
+		view3d.set_layer(new_layer)
 	_bake_dirty = true
 	queue_redraw()
 
@@ -242,6 +288,8 @@ func refresh() -> void:
 	_label_cache.clear()
 	_geo_cache.clear()
 	_check_settlement_features()
+	if view3d != null and not bake_mode:
+		view3d.sync_world()
 	if not bake_mode:
 		_bake_dirty = true
 	queue_redraw()
@@ -294,7 +342,12 @@ func focus_on_settlement(sid: int) -> void:
 
 
 func _focus_world_point(world_pt: Vector2) -> void:
-	var target_z: float = maxf(zoom, fit_zoom * 2.2)
+	_focus_world_point_with_zoom(world_pt, maxf(zoom, fit_zoom * (4.6 if _use_3d_active() else 2.2)))
+
+
+func _focus_world_point_with_zoom(world_pt: Vector2, want_z: float) -> void:
+	var max_f: float = 26.0 if _use_3d_active() else 6.0
+	var target_z: float = clampf(want_z, fit_zoom * 0.72, fit_zoom * max_f)
 	_cam_target_zoom = target_z
 	_cam_target_pan = _view_center() - world_pt * target_z
 	_cam_easing = true
@@ -312,6 +365,12 @@ func focus_on_citizen(sid: int, cid: int) -> void:
 	var r: RegionState = world.region(s.region_id)
 	if r == null:
 		return
+	if _use_3d_active():
+		var cp3: Vector2 = view3d.citizen_map_pos(sid, cid)
+		if cp3.x < -0.5:
+			cp3 = _base_center(r)
+		_focus_world_point_with_zoom(cp3, maxf(zoom, fit_zoom * 13.0))
+		return
 	var rad: float = R * maxf(zoom, fit_zoom * 2.4)
 	var off: Vector2 = Vector2.ZERO
 	for i: int in range(s.citizens.size()):
@@ -326,6 +385,9 @@ func _base_center(r: RegionState) -> Vector2:
 
 
 func _screen_center(r: RegionState) -> Vector2:
+	if _use_3d_active():
+		var bc: Vector2 = _base_center(r)
+		return view3d.project_map(bc.x, bc.y, 0.0)
 	return pan + _base_center(r) * zoom
 
 
@@ -438,6 +500,8 @@ func _check_settlement_features(force: bool = false) -> void:
 	if force or sig != _settle_sig:
 		_settle_sig = sig
 		_build_settlement_features()
+		if view3d != null and not bake_mode:
+			view3d.sync_world()
 		if not bake_mode:
 			_bake_dirty = true
 		queue_redraw()
@@ -550,6 +614,9 @@ func _gui_input(event: InputEvent) -> void:
 				_last_mouse = mb.position
 				_drag_total = 0.0
 				_cam_easing = false
+				_drag_anchor_valid = _use_3d_active() and view3d.is_terrain_ready()
+				if _drag_anchor_valid:
+					_drag_anchor_map = view3d.ground_map_at(mb.position)
 			else:
 				if _pressing and _drag_total < 6.0:
 					_handle_click(mb.position)
@@ -560,6 +627,9 @@ func _gui_input(event: InputEvent) -> void:
 			_last_mouse = mb.position
 			_drag_total = 99.0
 			_cam_easing = false
+			_drag_anchor_valid = _use_3d_active() and view3d.is_terrain_ready()
+			if _drag_anchor_valid:
+				_drag_anchor_map = view3d.ground_map_at(mb.position)
 		elif mb.button_index == MOUSE_BUTTON_MIDDLE and not mb.pressed:
 			_pressing = false
 	elif event is InputEventMouseMotion:
@@ -567,8 +637,12 @@ func _gui_input(event: InputEvent) -> void:
 		_mouse_pos = mm.position
 		_mouse_inside = true
 		if _pressing:
-			pan += mm.relative
-			_cam_target_pan = pan
+			if _drag_anchor_valid and _use_3d_active():
+				pan = view3d.solve_pan_for_anchor(mm.position, _drag_anchor_map, zoom, _view_center(), size)
+				_cam_target_pan = pan
+			else:
+				pan += mm.relative
+				_cam_target_pan = pan
 			_drag_total += mm.relative.length()
 			queue_redraw()
 		else:
@@ -683,13 +757,19 @@ func _zoom_at(pos: Vector2, factor: float) -> void:
 	var base_zoom: float = _cam_target_zoom if _cam_easing and _cam_target_zoom > 0.0 else zoom
 	var base_pan: Vector2 = _cam_target_pan if _cam_easing else pan
 	var min_zoom: float = fit_zoom * 0.72
-	var max_zoom: float = fit_zoom * 6.0
+	var max_f: float = 26.0 if _use_3d_active() else 6.0
+	var max_zoom: float = fit_zoom * max_f
 	var new_zoom: float = clampf(base_zoom * factor, min_zoom, max_zoom)
 	if absf(new_zoom - base_zoom) < 0.0001:
 		return
-	var world_pt: Vector2 = (pos - base_pan) / base_zoom
 	_cam_target_zoom = new_zoom
-	_cam_target_pan = pos - world_pt * new_zoom
+	if _use_3d_active() and view3d.is_terrain_ready():
+		# Keep the landscape point under the cursor fixed while zooming.
+		var anchor: Vector2 = view3d.ground_map_for(pos, base_pan, base_zoom)
+		_cam_target_pan = view3d.solve_pan_for_anchor(pos, anchor, new_zoom, _view_center(), size)
+	else:
+		var world_pt: Vector2 = (pos - base_pan) / base_zoom
+		_cam_target_pan = pos - world_pt * new_zoom
 	_cam_easing = true
 	if not _follow_target.is_empty():
 		_follow_target = {}
@@ -790,6 +870,9 @@ func _handle_click(pos: Vector2) -> void:
 
 
 func _focus_screen_point(pos: Vector2) -> void:
+	if _use_3d_active():
+		_focus_world_point_with_zoom(view3d.ground_map_at(pos), maxf(zoom, fit_zoom * 4.6))
+		return
 	pan = _view_center() - pos
 	_cam_target_pan = pan
 	_cam_easing = false
@@ -1402,10 +1485,14 @@ func _draw_military(rad: float) -> void:
 
 
 func _detail_zoom() -> bool:
+	if _use_3d_active():
+		return zoom >= fit_zoom * 3.2
 	return zoom >= fit_zoom * 1.12 and quality != "low"
 
 
 func _citizens_visible(rad: float) -> bool:
+	if _use_3d_active():
+		return interactive and show_citizens and zoom >= fit_zoom * 3.0
 	return interactive and show_citizens and quality != "low" and rad >= 6.5 and zoom >= fit_zoom * 0.92
 
 
@@ -1426,6 +1513,8 @@ func _citizen_screen_pos(s: SettlementState, c: Dictionary, idx: int, c_screen: 
 func _citizen_at(pos: Vector2) -> int:
 	if world == null or not _citizens_visible(R * zoom):
 		return -1
+	if _use_3d_active():
+		return view3d.citizen_at_screen(pos)
 	var best: int = -1
 	var best_d: float = 10.0
 	for s: SettlementState in world.settlements:
@@ -1451,6 +1540,8 @@ func _citizen_at(pos: Vector2) -> int:
 func _building_at(pos: Vector2) -> Array:
 	if world == null or not _detail_zoom():
 		return []
+	if _use_3d_active():
+		return view3d.building_at_screen(pos)
 	var rad: float = R * zoom
 	for s: SettlementState in world.settlements:
 		var feat: Dictionary = _settle_feat.get(s.id, {})
@@ -1494,6 +1585,8 @@ func _region_at(pos: Vector2) -> int:
 	if world == null:
 		return -1
 	var p: Vector2 = (pos - pan) / zoom
+	if _use_3d_active() and view3d.is_terrain_ready():
+		p = view3d.ground_map_at(pos)
 	var step_x: float = SQ3 * R
 	var row_est: float = (p.y - R * 1.15) / (1.5 * R)
 	var r_est: int = int(round(row_est))
@@ -1527,7 +1620,7 @@ func _process(delta: float) -> void:
 		if _feat_check_accum >= 0.75:
 			_feat_check_accum = 0.0
 			_check_settlement_features()
-			if _compute_bake_content_sig() != _bake_content_sig:
+			if _bake_vp != null and _compute_bake_content_sig() != _bake_content_sig:
 				_bake_dirty = true
 	var cam_moved: bool = false
 	var pan_before: Vector2 = pan
@@ -1700,6 +1793,10 @@ func _follow_world_point() -> Vector2:
 			if r != null:
 				return _base_center(r)
 	elif t == "citizen":
+		if _use_3d_active():
+			var cp3: Vector2 = view3d.citizen_map_pos(int(_follow_target.get("sid", -1)), id)
+			if cp3.x > -0.5:
+				return cp3
 		var s2: SettlementState = world.settlement(int(_follow_target.get("sid", -1)))
 		if s2 != null:
 			var r2: RegionState = world.region(s2.region_id)
@@ -1763,6 +1860,7 @@ func _draw() -> void:
 	# this pass only draws live overlays.
 	_prepare_stats()
 	var rad: float = R * zoom
+	var is3d: bool = _use_3d_active()
 	_geo_key = "%s|%.4f|%s|%d" % [str(pan), zoom, str(size), world.tick_count]
 	if layer == "trade" or layer == "economy":
 		_draw_trade_flows(rad)
@@ -1770,10 +1868,11 @@ func _draw() -> void:
 	_draw_settlements(rad)
 	_draw_military(rad)
 	_draw_settlement_labels(rad)
-	if not _is_data_layer() and quality != "low":
+	if not is3d and not _is_data_layer() and quality != "low":
 		_draw_traffic(rad)
 		_draw_ambient_motion(rad)
-	_draw_atmosphere(rad)
+	if not is3d:
+		_draw_atmosphere(rad)
 	if _mouse_inside and not _pressing and (_hover_region >= 0 or _hover_settlement >= 0 or _hover_citizen_id >= 0 or _hover_building_sid >= 0 or _hover_army >= 0 or _hover_battle >= 0 or _hover_revolt >= 0 or _hover_monument_sid >= 0):
 		_draw_tooltip()
 
@@ -1972,6 +2071,23 @@ func _polar(angle: float, radius: float) -> Vector2:
 
 
 func _blob_points(rid: int, c: Vector2, rad: float) -> PackedVector2Array:
+	if _use_3d_active() and view3d.is_terrain_ready() and world != null:
+		# Project the organic territory blob onto the 3D terrain surface.
+		var r3: RegionState = world.region(rid)
+		if r3 == null:
+			return _hex_points(c, rad)
+		var feat3: Dictionary = _features.get(rid, {})
+		var blob3: Array = feat3.get("blob", [])
+		var mc: Vector2 = _base_center(r3)
+		var map_rad: float = rad / maxf(zoom, 0.0001)
+		var pts3: PackedVector2Array = PackedVector2Array()
+		var n3: int = 10
+		for i3: int in range(n3):
+			var ang3: float = -PI * 0.5 + TAU * float(i3) / float(n3)
+			var f3: float = float(blob3[i3 % blob3.size()]) if not blob3.is_empty() else 1.0
+			var mp3: Vector2 = mc + Vector2(cos(ang3), sin(ang3)) * map_rad * f3
+			pts3.append(view3d.project_map(mp3.x, mp3.y, 0.35))
+		return pts3
 	var feat: Dictionary = _features.get(rid, {})
 	var pts: PackedVector2Array = PackedVector2Array()
 	if feat.is_empty():
@@ -2815,8 +2931,9 @@ func _draw_selection(rad: float) -> void:
 				var cs: Vector2 = _screen_center(rs)
 				var sr: float = _settle_radius(s, rad)
 				draw_polyline(_blob_loop(rs.id, cs, rad * 1.02), _alpha(UITheme.accent(), 0.7), maxf(1.8, rad * 0.08), true)
-				draw_arc(cs + Vector2(0, rad * 0.06), sr * 1.42 + pulse * 2.0, 0.0, TAU, 32, Color(0, 0, 0, 0.55), maxf(5.0, rad * 0.18), true)
-				draw_arc(cs + Vector2(0, rad * 0.06), sr * 1.42 + pulse * 2.0, 0.0, TAU, 32, UITheme.accent(), maxf(2.2, rad * 0.09), true)
+				if not _use_3d_active():
+					draw_arc(cs + Vector2(0, rad * 0.06), sr * 1.42 + pulse * 2.0, 0.0, TAU, 32, Color(0, 0, 0, 0.55), maxf(5.0, rad * 0.18), true)
+					draw_arc(cs + Vector2(0, rad * 0.06), sr * 1.42 + pulse * 2.0, 0.0, TAU, 32, UITheme.accent(), maxf(2.2, rad * 0.09), true)
 	elif st == "civ":
 		var cid: int = int(selected.get("id", -1))
 		for r2: RegionState in world.regions:
@@ -2836,9 +2953,10 @@ func _draw_selection(rad: float) -> void:
 						continue
 					var cd: Dictionary = cs2.citizens[i]
 					if int(cd.get("id", -1)) == int(selected.get("id", -2)):
-						var cp: Vector2 = _citizen_screen_pos(cs2, cd, i, c_screen, rad)
-						draw_arc(cp, maxf(7.0, rad * 0.22) + pulse * 1.5, 0.0, TAU, 20, Color(0, 0, 0, 0.7), 4.0, true)
-						draw_arc(cp, maxf(7.0, rad * 0.22) + pulse * 1.5, 0.0, TAU, 20, UITheme.accent(), 2.2, true)
+						if not _use_3d_active():
+							var cp: Vector2 = _citizen_screen_pos(cs2, cd, i, c_screen, rad)
+							draw_arc(cp, maxf(7.0, rad * 0.22) + pulse * 1.5, 0.0, TAU, 20, Color(0, 0, 0, 0.7), 4.0, true)
+							draw_arc(cp, maxf(7.0, rad * 0.22) + pulse * 1.5, 0.0, TAU, 20, UITheme.accent(), 2.2, true)
 						break
 	elif st == "building":
 		var bs: SettlementState = world.settlement(int(selected.get("sid", -1)))
@@ -2850,9 +2968,10 @@ func _draw_selection(rad: float) -> void:
 				for st_v: Variant in _settle_feat.get(bs.id, {}).get("structures", []):
 					var sd: Dictionary = st_v
 					if str(sd["bid"]) == str(selected.get("id", "")):
-						var p: Vector2 = c_bs + _polar(float(sd["a"]), float(sd["d"]) * sr_b * 0.92)
-						draw_arc(p, maxf(10.0, sr_b * 0.32), 0.0, TAU, 22, Color(0, 0, 0, 0.7), 4.0, true)
-						draw_arc(p, maxf(10.0, sr_b * 0.32), 0.0, TAU, 22, UITheme.accent(), 2.2, true)
+						if not _use_3d_active():
+							var p: Vector2 = c_bs + _polar(float(sd["a"]), float(sd["d"]) * sr_b * 0.92)
+							draw_arc(p, maxf(10.0, sr_b * 0.32), 0.0, TAU, 22, Color(0, 0, 0, 0.7), 4.0, true)
+							draw_arc(p, maxf(10.0, sr_b * 0.32), 0.0, TAU, 22, UITheme.accent(), 2.2, true)
 						break
 	elif st == "religion":
 		var rid_rel: int = int(selected.get("id", -1))
@@ -3183,8 +3302,9 @@ func _draw_settlements(rad: float) -> void:
 			continue
 		var civ: CivilizationState = world.civ(s.civ_id)
 		var sr: float = _settle_radius(s, rad)
-		# Animated citizens wandering the settlement.
-		if _citizens_visible(rad) and (detail or zoom >= fit_zoom * 0.9):
+		# Animated citizens wandering the settlement. The 3D view renders real
+		# people instead, so this 2D layer is skipped in 3D mode.
+		if not _use_3d_active() and _citizens_visible(rad) and (detail or zoom >= fit_zoom * 0.9):
 			_draw_citizens(s, c, rad, sr, civ)
 		# War indicator.
 		var is_cap: bool = civ != null and civ.capital_id == s.id
@@ -3257,7 +3377,7 @@ func _draw_settlement_labels(rad: float) -> void:
 			tsize = font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
 			_label_cache[s.id] = {"key": label_key, "txt": txt, "size": tsize}
 		var star_pad: float = 10.0 if is_cap else 0.0
-		var label_y: float = c.y + sr * 1.08 + 7.0
+		var label_y: float = (c.y - sr * 1.15 - 26.0) if _use_3d_active() else (c.y + sr * 1.08 + 7.0)
 		var lx: float = c.x - (tsize.x + star_pad) * 0.5 + star_pad
 		var ly: float = label_y + float(fs)
 		var pill: Rect2 = Rect2(lx - 6.0 - star_pad, label_y, tsize.x + 12.0 + star_pad, float(fs) + 7.0)

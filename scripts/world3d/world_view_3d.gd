@@ -1,0 +1,1809 @@
+class_name WorldView3D
+extends SubViewportContainer
+## Real 3D renderer for WORLDSEED. Owns a SubViewport shown behind the WorldMap
+## overlay: a lit terrain mesh built from region data, animated water, instanced
+## forests and ground cover, merged architecture per settlement, animated crowds
+## with individual clothing, Great Work monuments, a perspective orbit camera
+## driven by WorldMap's pan / zoom contract, screen picking and adaptive quality.
+##
+## World coordinates: 1 map pixel = 1 metre. X = map x - map_w/2, Z = map y -
+## map_h/2, Y = height. Camera projection is computed with plain math so the
+## overlay, picking and headless tests all share the same camera.
+
+const SHADER_LIT: String = "res://scripts/world3d/shaders/world_lit.gdshader"
+const SHADER_TERRAIN: String = "res://scripts/world3d/shaders/terrain.gdshader"
+const SHADER_WATER: String = "res://scripts/world3d/shaders/water.gdshader"
+const SHADER_CHAR: String = "res://scripts/world3d/shaders/character.gdshader"
+
+const FOV_DEG: float = 36.0
+const NEAR_PLANE: float = 1.0
+const FAR_PLANE: float = 3600.0
+const MAX_ZOOM_FACTOR: float = 26.0
+const CHUNK_PX: float = 150.0
+
+var host_map: WorldMap = null
+var world: WorldState = null
+
+var viewport: SubViewport = null
+var camera: Camera3D = null
+var world_root: Node3D = null
+var terrain_node: MeshInstance3D = null
+var water_node: MeshInstance3D = null
+var veg_root: Node3D = null
+var settle_root: Node3D = null
+var char_root: Node3D = null
+var fx_root: Node3D = null
+var marker_node: MeshInstance3D = null
+var marker_mat: StandardMaterial3D = null
+
+var sun: DirectionalLight3D = null
+var fill_light: DirectionalLight3D = null
+var env_node: WorldEnvironment = null
+var environment: Environment = null
+var sky_mat: ProceduralSkyMaterial = null
+
+var terrain: TerrainKit3D = null
+var terrain_ready: bool = false
+var noise_tex: ImageTexture = null
+var soft_dot_tex: ImageTexture = null
+
+# Settings.
+var quality: String = "high"
+var shadows_enabled: bool = true
+var foliage_density: float = 1.0
+var render_scale: float = 1.0
+var rich_people: bool = true
+var auto_performance: bool = true
+var show_citizens: bool = true
+var show_weather: bool = true
+var reduced_motion: bool = false
+var _preset_low: bool = false
+
+# Materials.
+var mat_terrain: ShaderMaterial = null
+var mat_water: ShaderMaterial = null
+var mat_world: ShaderMaterial = null
+var mat_veg: ShaderMaterial = null
+var mat_grass: ShaderMaterial = null
+var mat_char_base: ShaderMaterial = null
+var _char_mats: Dictionary = {}
+var _char_meshes: Dictionary = {}
+
+# Camera state.
+var yaw: float = 0.0
+var pitch_bias: float = 0.0
+var map_w: float = 1.0
+var map_h: float = 1.0
+var _cam_xf: Transform3D = Transform3D.IDENTITY
+var _proj: Projection = Projection.IDENTITY
+var _view_sz: Vector2 = Vector2(1440, 900)
+var _c_pan: Vector2 = Vector2(99999, 99999)
+var _c_zoom: float = -1.0
+var _c_vc: Vector2 = Vector2(-9999, -9999)
+var _c_size: Vector2 = Vector2.ZERO
+var _c_fit: float = -1.0
+var _c_terrain_id: int = 0
+var _c_yaw: float = 999.0
+var _c_pb: float = 999.0
+var _cam_dist: float = 500.0
+var _cam_pitch: float = 0.9
+var _cam_t_map: Vector2 = Vector2.ZERO
+
+# Build / runtime state.
+var _active: bool = false
+var _built: bool = false
+var _build_token: int = 0
+var _cleanup_pending: bool = false
+var _settle_nodes: Dictionary = {}
+var _settle_anchors: Dictionary = {}
+var _settle_dirty: Array[int] = []
+var _settle_sigs: Dictionary = {}
+var _char_sig: String = ""
+var _chars: Array[Dictionary] = []
+var _char_mms: Array[MultiMesh] = []
+var _char_variant_counts: Array[int] = [0, 0, 0, 0, 0, 0, 0, 0]
+var _char_nodes: Array[MultiMeshInstance3D] = []
+var _palette_tex: ImageTexture = null
+var _flags: Array = []
+var _time: float = 0.0
+var _anim_speed: float = 1.0
+var _sel_pulse: float = 0.0
+var _pending_char_rebuild: bool = false
+var _last_char_quality_low: bool = false
+var _layer: String = "terrain"
+
+# Adaptive performance.
+var _gov_accum: float = 0.0
+var _gov_frames: int = 0
+var _gov_slow_streak: int = 0
+var _gov_fast_streak: int = 0
+var _dyn_scale: float = 1.0
+var _dyn_shadows_off: bool = false
+
+
+func _ready() -> void:
+	stretch = true
+	stretch_shrink = 1
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	show_behind_parent = true
+	_setup_viewport()
+	noise_tex = TerrainKit3D.make_noise_texture(128)
+	soft_dot_tex = _make_soft_dot_texture()
+	_setup_materials()
+
+
+func _exit_tree() -> void:
+	# Do not leave a stale camera behind when the overlay is rebuilt.
+	_build_token += 1
+
+
+func _setup_viewport() -> void:
+	viewport = SubViewport.new()
+	viewport.name = "View"
+	viewport.size = Vector2i(1440, 900)
+	viewport.own_world_3d = true
+	viewport.transparent_bg = false
+	viewport.handle_input_locally = false
+	viewport.gui_disable_input = true
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	viewport.msaa_3d = Viewport.MSAA_DISABLED
+	viewport.scaling_3d_scale = 1.0
+	add_child(viewport)
+	world_root = Node3D.new()
+	world_root.name = "WorldRoot"
+	viewport.add_child(world_root)
+	# Camera.
+	camera = Camera3D.new()
+	camera.name = "WorldCamera"
+	camera.fov = FOV_DEG
+	camera.near = NEAR_PLANE
+	camera.far = FAR_PLANE
+	camera.current = true
+	viewport.add_child(camera)
+	# Lighting.
+	_setup_environment()
+	sun = DirectionalLight3D.new()
+	sun.name = "Sun"
+	sun.rotation_degrees = Vector3(-47.0, -36.0, 0.0)
+	sun.light_color = Color(1.0, 0.94, 0.82)
+	sun.light_energy = 1.35
+	sun.shadow_enabled = true
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_max_distance = 380.0
+	sun.directional_shadow_split_1 = 0.28
+	sun.shadow_bias = 0.07
+	sun.shadow_normal_bias = 1.4
+	sun.shadow_blur = 1.3
+	sun.shadow_opacity = 0.86
+	sun.directional_shadow_fade_start = 0.82
+	viewport.add_child(sun)
+	fill_light = DirectionalLight3D.new()
+	fill_light.name = "SkyFill"
+	fill_light.rotation_degrees = Vector3(-32.0, 142.0, 0.0)
+	fill_light.light_color = Color(0.6, 0.71, 0.88)
+	fill_light.light_energy = 0.34
+	fill_light.shadow_enabled = false
+	viewport.add_child(fill_light)
+	# Groups for dynamic content.
+	veg_root = Node3D.new()
+	veg_root.name = "Vegetation"
+	world_root.add_child(veg_root)
+	settle_root = Node3D.new()
+	settle_root.name = "Settlements"
+	world_root.add_child(settle_root)
+	char_root = Node3D.new()
+	char_root.name = "People"
+	world_root.add_child(char_root)
+	fx_root = Node3D.new()
+	fx_root.name = "Effects"
+	world_root.add_child(fx_root)
+	# Selection marker ring.
+	marker_mat = StandardMaterial3D.new()
+	marker_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	marker_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	marker_mat.albedo_color = Color(1.0, 0.84, 0.48, 0.92)
+	marker_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	marker_mat.no_depth_test = false
+	marker_node = MeshInstance3D.new()
+	marker_node.name = "SelectionRing"
+	marker_node.mesh = _make_ring_mesh(1.0, 0.82, 36)
+	marker_node.material_override = marker_mat
+	marker_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	marker_node.visible = false
+	world_root.add_child(marker_node)
+
+
+func _setup_environment() -> void:
+	environment = Environment.new()
+	sky_mat = ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color(0.30, 0.50, 0.72)
+	sky_mat.sky_horizon_color = Color(0.80, 0.82, 0.78)
+	sky_mat.sky_curve = 0.14
+	sky_mat.sky_energy_multiplier = 1.0
+	sky_mat.ground_bottom_color = Color(0.2, 0.24, 0.25)
+	sky_mat.ground_horizon_color = Color(0.72, 0.74, 0.7)
+	sky_mat.ground_curve = 0.06
+	sky_mat.sun_angle_max = 14.0
+	sky_mat.sun_curve = 0.18
+	var sky: Sky = Sky.new()
+	sky.sky_material = sky_mat
+	environment.background_mode = Environment.BG_SKY
+	environment.sky = sky
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	environment.ambient_light_energy = 0.9
+	environment.ambient_light_sky_contribution = 1.0
+	environment.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	environment.tonemap_exposure = 1.08
+	environment.tonemap_white = 1.25
+	environment.fog_enabled = true
+	environment.fog_mode = Environment.FOG_MODE_DEPTH
+	environment.fog_light_color = Color(0.72, 0.79, 0.84)
+	environment.fog_light_energy = 0.9
+	environment.fog_density = 0.85
+	environment.fog_depth_begin = 360.0
+	environment.fog_depth_end = 1650.0
+	environment.fog_depth_curve = 1.25
+	environment.fog_aerial_perspective = 0.3
+	environment.fog_sky_affect = 0.2
+	environment.glow_enabled = true
+	environment.glow_intensity = 0.35
+	environment.glow_bloom = 0.04
+	environment.glow_hdr_threshold = 1.15
+	environment.glow_strength = 0.85
+	environment.adjustment_enabled = true
+	environment.adjustment_brightness = 1.0
+	environment.adjustment_contrast = 1.05
+	environment.adjustment_saturation = 1.08
+	env_node = WorldEnvironment.new()
+	env_node.name = "Environment"
+	env_node.environment = environment
+	viewport.add_child(env_node)
+
+
+func _setup_materials() -> void:
+	mat_terrain = ShaderMaterial.new()
+	mat_terrain.shader = load(SHADER_TERRAIN)
+	mat_terrain.set_shader_parameter("detail_tex", noise_tex)
+	mat_terrain.set_shader_parameter("detail_strength", 0.6)
+	mat_terrain.set_shader_parameter("snow_line", 0.0)
+	mat_water = ShaderMaterial.new()
+	mat_water.shader = load(SHADER_WATER)
+	mat_water.set_shader_parameter("noise_tex", noise_tex)
+	mat_water.set_shader_parameter("time_scale", 1.0)
+	mat_water.set_shader_parameter("wave_height", 0.3)
+	mat_water.set_shader_parameter("alpha", 0.86)
+	mat_water.set_shader_parameter("sparkle", 0.55)
+	mat_world = ShaderMaterial.new()
+	mat_world.shader = load(SHADER_LIT)
+	mat_world.set_shader_parameter("wind_strength", 0.0)
+	mat_world.set_shader_parameter("glow_strength", 1.2)
+	mat_world.set_shader_parameter("roughness", 0.84)
+	mat_world.set_shader_parameter("specular_amt", 0.22)
+	mat_world.set_shader_parameter("tint_variation", 0.0)
+	mat_veg = ShaderMaterial.new()
+	mat_veg.shader = load(SHADER_LIT)
+	mat_veg.set_shader_parameter("wind_strength", 0.075)
+	mat_veg.set_shader_parameter("wind_speed", 1.0)
+	mat_veg.set_shader_parameter("glow_strength", 0.0)
+	mat_veg.set_shader_parameter("roughness", 0.9)
+	mat_veg.set_shader_parameter("specular_amt", 0.12)
+	mat_veg.set_shader_parameter("tint_variation", 0.85)
+	mat_grass = ShaderMaterial.new()
+	mat_grass.shader = load(SHADER_LIT)
+	mat_grass.set_shader_parameter("wind_strength", 0.11)
+	mat_grass.set_shader_parameter("wind_speed", 1.5)
+	mat_grass.set_shader_parameter("glow_strength", 0.0)
+	mat_grass.set_shader_parameter("roughness", 0.92)
+	mat_grass.set_shader_parameter("specular_amt", 0.06)
+	mat_grass.set_shader_parameter("tint_variation", 0.8)
+	mat_char_base = ShaderMaterial.new()
+	mat_char_base.shader = load(SHADER_CHAR)
+
+
+func _make_soft_dot_texture() -> ImageTexture:
+	var n: int = 32
+	var img: Image = Image.create(n, n, false, Image.FORMAT_RGBA8)
+	for y: int in range(n):
+		for x: int in range(n):
+			var dx: float = (float(x) + 0.5) / float(n) * 2.0 - 1.0
+			var dy: float = (float(y) + 0.5) / float(n) * 2.0 - 1.0
+			var r: float = clampf(1.0 - sqrt(dx * dx + dy * dy), 0.0, 1.0)
+			img.set_pixel(x, y, Color(1.0, 1.0, 1.0, r * r))
+	return ImageTexture.create_from_image(img)
+
+
+func _make_ring_mesh(outer: float, inner: float, segs: int) -> ArrayMesh:
+	var k: MeshKit3D = MeshKit3D.new(false)
+	for i: int in range(segs):
+		var a0: float = TAU * float(i) / float(segs)
+		var a1: float = TAU * float(i + 1) / float(segs)
+		var p0o: Vector3 = Vector3(cos(a0) * outer, 0.0, sin(a0) * outer)
+		var p1o: Vector3 = Vector3(cos(a1) * outer, 0.0, sin(a1) * outer)
+		var p0i: Vector3 = Vector3(cos(a0) * inner, 0.0, sin(a0) * inner)
+		var p1i: Vector3 = Vector3(cos(a1) * inner, 0.0, sin(a1) * inner)
+		# Top face (+Y) winding.
+		k.quad(p0o, p1o, p1i, p0i, Color(1, 1, 1), 0.0)
+		k.quad(p0i, p1i, p1o, p0o, Color(1, 1, 1), 0.0)
+	return k.commit()
+
+
+# --------------------------------------------------------------- SETTINGS --
+
+func apply_settings(settings: Dictionary) -> void:
+	show_citizens = bool(settings.get("show_citizens", true))
+	show_weather = bool(settings.get("show_weather", true))
+	reduced_motion = bool(settings.get("reduced_motion", false))
+	var q: String = str(settings.get("graphics_quality", "high"))
+	if not q in ["low", "medium", "high", "custom"]:
+		q = "high"
+	if q == "custom":
+		quality = "custom"
+		shadows_enabled = bool(settings.get("shadows", true))
+		foliage_density = clampf(float(settings.get("foliage_density", 1.0)), 0.2, 1.0)
+		render_scale = clampf(float(settings.get("render_scale", 1.0)), 0.55, 1.0)
+		rich_people = bool(settings.get("rich_people", true))
+		auto_performance = bool(settings.get("auto_performance", true))
+		_preset_low = false
+	else:
+		quality = q
+		_preset_low = q == "low"
+		shadows_enabled = q != "low" if q != "medium" else true
+		foliage_density = 1.0 if q == "high" else (0.72 if q == "medium" else 0.42)
+		render_scale = 1.0 if q == "high" else (0.9 if q == "medium" else 0.78)
+		rich_people = q != "low"
+		auto_performance = bool(settings.get("auto_performance", true))
+	_apply_quality_now()
+	if _active and _built:
+		# Foliage density and character extras depend on quality: rebuild lazily.
+		if veg_root != null and int(veg_root.get_meta("density_key", -1)) != int(round(foliage_density * 100.0)):
+			_rebuild_vegetation_deferred()
+		if _last_char_quality_low != (quality == "low" or not rich_people):
+			_pending_char_rebuild = true
+
+
+func _apply_quality_now() -> void:
+	if viewport == null:
+		return
+	var low: bool = quality == "low"
+	# FXAA is not available in the Compatibility renderer, so edges stay crisp and
+	# quality comes from MSAA-free render scale and resolution instead.
+	viewport.positional_shadow_atlas_size = 2048 if quality == "high" else 1024
+	if char_root != null:
+		char_root.visible = show_citizens
+	if environment != null:
+		environment.fog_enabled = not low
+		environment.glow_enabled = quality == "high" and not low
+		environment.fog_depth_end = 1650.0 if not low else 1200.0
+	if sun != null:
+		sun.shadow_enabled = shadows_enabled and not _dyn_shadows_off
+		sun.directional_shadow_max_distance = 420.0 if quality == "high" else 260.0
+	var scale_f: float = render_scale * _dyn_scale
+	viewport.scaling_3d_scale = clampf(scale_f, 0.5, 1.0)
+	if mat_water != null:
+		mat_water.set_shader_parameter("time_scale", 0.0 if reduced_motion else 1.0 * _anim_speed)
+	if mat_veg != null:
+		mat_veg.set_shader_parameter("wind_speed", 0.0 if reduced_motion else 1.0)
+		mat_veg.set_shader_parameter("wind_strength", 0.0 if reduced_motion else 0.075)
+	if mat_grass != null:
+		mat_grass.set_shader_parameter("wind_speed", 0.0 if reduced_motion else 1.5)
+		mat_grass.set_shader_parameter("wind_strength", 0.0 if reduced_motion else 0.11)
+	_apply_veg_quality()
+
+
+func _apply_veg_quality() -> void:
+	if veg_root == null:
+		return
+	var q_high: bool = quality in ["high", "custom"]
+	for n: Node in veg_root.get_children():
+		var mmi: MultiMeshInstance3D = n as MultiMeshInstance3D
+		if mmi == null:
+			continue
+		var is_grass: bool = bool(mmi.get_meta("grass", false))
+		var is_tree: bool = bool(mmi.get_meta("tree", false))
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if (shadows_enabled and is_tree and not _dyn_shadows_off) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if is_grass:
+			mmi.visibility_range_end = 150.0 if q_high else (110.0 if quality == "medium" else 70.0)
+		elif is_tree:
+			mmi.visibility_range_end = 2200.0 if quality in ["high", "custom"] else (1500.0 if quality == "medium" else 1000.0)
+		else:
+			mmi.visibility_range_end = 700.0 if quality in ["high", "custom"] else 460.0
+
+
+func rotate_yaw(delta: float) -> void:
+	yaw = wrapf(yaw + delta, -PI, PI)
+
+
+func tilt_pitch(delta: float) -> void:
+	pitch_bias = clampf(pitch_bias + delta, deg_to_rad(-16.0), deg_to_rad(20.0))
+
+
+# ----------------------------------------------------------------- CAMERA --
+
+func is_active() -> bool:
+	return _active and world != null and terrain != null
+
+
+func is_terrain_ready() -> bool:
+	return terrain_ready
+
+
+func _map_origin() -> Vector3:
+	return Vector3(-map_w * 0.5, 0.0, -map_h * 0.5)
+
+
+func map_to_world(mx: float, my: float, y_off: float = 0.0) -> Vector3:
+	var o: Vector3 = _map_origin()
+	var h: float = 0.0
+	if terrain != null and terrain_ready:
+		h = terrain.height_at(clampf(mx, 0.0, map_w), clampf(my, 0.0, map_h))
+	return Vector3(o.x + mx, h + y_off, o.z + my)
+
+
+func _cam_state_for(pan: Vector2, zoom_v: float, vc: Vector2, vsz: Vector2, fit_z: float) -> Dictionary:
+	var safe_zoom: float = maxf(zoom_v, 0.0001)
+	var t_map: Vector2 = (vc - pan) / safe_zoom
+	var th: float = 0.0
+	if terrain != null and terrain_ready:
+		th = maxf(0.0, terrain.height_at(clampf(t_map.x, 0.0, map_w), clampf(t_map.y, 0.0, map_h)))
+	var o: Vector3 = _map_origin()
+	var target: Vector3 = Vector3(o.x + t_map.x, th, o.z + t_map.y)
+	var zr: float = clampf(log(maxf(safe_zoom / maxf(fit_z, 0.0001), 0.02)) / log(14.0), 0.0, 1.0)
+	var pitch: float = lerpf(deg_to_rad(56.0), deg_to_rad(41.0), zr) + pitch_bias
+	pitch = clampf(pitch, deg_to_rad(24.0), deg_to_rad(80.0))
+	var vsz_y: float = maxf(vsz.y, 1.0)
+	var vsz_x: float = maxf(vsz.x, 1.0)
+	var tan_half: float = tan(deg_to_rad(FOV_DEG) * 0.5)
+	var vspan: float = vsz_y / safe_zoom
+	var dist: float = clampf(vspan * sin(pitch) / (2.0 * tan_half), 7.0, 4600.0)
+	var dir: Vector3 = Vector3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch))
+	var basis: Basis = Basis.looking_at(-dir, Vector3.UP)
+	var aspect: float = vsz_x / vsz_y
+	var dx: float = vc.x - vsz_x * 0.5
+	var dy: float = vc.y - vsz_y * 0.5
+	var ox: float = -dx * (2.0 * dist * tan_half * aspect / vsz_x)
+	var oy: float = dy * (2.0 * dist * tan_half / vsz_y)
+	var pos: Vector3 = target + dir * dist + basis.x * ox + basis.y * oy
+	var xf: Transform3D = Transform3D(basis, pos)
+	# Godot's create_perspective takes the vertical FOV in degrees.
+	var proj: Projection = Projection.create_perspective(FOV_DEG, aspect, NEAR_PLANE, FAR_PLANE)
+	return {"xf": xf, "proj": proj, "dist": dist, "pitch": pitch, "t_map": t_map}
+
+
+func _ensure_cam() -> void:
+	if host_map == null or viewport == null:
+		return
+	var vc: Vector2 = host_map._view_center()
+	var pan: Vector2 = host_map.pan
+	var zoom_v: float = host_map.zoom
+	var vsz: Vector2 = host_map.size
+	var fit_z: float = host_map.fit_zoom
+	var tid: int = terrain.get_instance_id() if terrain != null else 0
+	if pan == _c_pan and zoom_v == _c_zoom and vc == _c_vc and vsz == _c_size and fit_z == _c_fit and tid == _c_terrain_id and yaw == _c_yaw and pitch_bias == _c_pb:
+		return
+	_c_pan = pan
+	_c_zoom = zoom_v
+	_c_vc = vc
+	_c_size = vsz
+	_c_fit = fit_z
+	_c_terrain_id = tid
+	_c_yaw = yaw
+	_c_pb = pitch_bias
+	_view_sz = vsz
+	var st: Dictionary = _cam_state_for(pan, zoom_v, vc, vsz, fit_z)
+	_cam_xf = st["xf"]
+	_proj = st["proj"]
+	_cam_dist = float(st["dist"])
+	_cam_pitch = float(st["pitch"])
+	_cam_t_map = st["t_map"]
+	if camera != null:
+		camera.fov = FOV_DEG
+		camera.near = NEAR_PLANE
+		camera.far = FAR_PLANE
+		camera.global_transform = _cam_xf
+		if not camera.current:
+			camera.current = true
+
+
+func _project_with(xf: Transform3D, proj: Projection, vsz: Vector2, wp: Vector3) -> Vector2:
+	var local: Vector3 = xf.affine_inverse() * wp
+	if local.z > -NEAR_PLANE:
+		return Vector2(-99999.0, -99999.0)
+	var clip: Vector4 = proj * Vector4(local.x, local.y, local.z, 1.0)
+	if clip.w <= 0.00001:
+		return Vector2(-99999.0, -99999.0)
+	return Vector2((clip.x / clip.w * 0.5 + 0.5) * vsz.x, (0.5 - clip.y / clip.w * 0.5) * vsz.y)
+
+
+func project_world(wp: Vector3) -> Vector2:
+	_ensure_cam()
+	return _project_with(_cam_xf, _proj, _view_sz, wp)
+
+
+func project_map(mx: float, my: float, y_off: float = 0.0) -> Vector2:
+	if not is_active():
+		return Vector2(-99999.0, -99999.0)
+	_ensure_cam()
+	var h: float = 0.0
+	if terrain_ready:
+		h = terrain.height_at(clampf(mx, 0.0, map_w), clampf(my, 0.0, map_h))
+	var o: Vector3 = _map_origin()
+	return _project_with(_cam_xf, _proj, _view_sz, Vector3(o.x + mx, h + y_off, o.z + my))
+
+
+func _ray_with(xf: Transform3D, proj: Projection, vsz: Vector2, sp: Vector2) -> Array:
+	var ndc_x: float = (sp.x / maxf(vsz.x, 1.0)) * 2.0 - 1.0
+	var ndc_y: float = 1.0 - (sp.y / maxf(vsz.y, 1.0)) * 2.0
+	var inv: Projection = proj.inverse()
+	var a: Vector4 = inv * Vector4(ndc_x, ndc_y, -1.0, 1.0)
+	var b: Vector4 = inv * Vector4(ndc_x, ndc_y, 1.0, 1.0)
+	if absf(a.w) < 1e-6 or absf(b.w) < 1e-6:
+		return [xf.origin, Vector3(0.0, -1.0, 0.0)]
+	var pa: Vector3 = xf * Vector3(a.x / a.w, a.y / a.w, a.z / a.w)
+	var pb: Vector3 = xf * Vector3(b.x / b.w, b.y / b.w, b.z / b.w)
+	var dir: Vector3 = pb - pa
+	if dir.length_squared() < 1e-9:
+		return [xf.origin, Vector3(0.0, -1.0, 0.0)]
+	return [pa, dir.normalized()]
+
+
+func _ground_map_from_state(sp: Vector2, st: Dictionary) -> Vector2:
+	var ray: Array = _ray_with(st["xf"], st["proj"], _view_sz, sp)
+	var o: Vector3 = ray[0]
+	var d: Vector3 = ray[1]
+	var o_map: Vector3 = _map_origin()
+	if d.y > -0.0004:
+		return st["t_map"]
+	var guess: float = 0.0
+	var hit: Vector3 = o
+	for i: int in range(5):
+		var t: float = (guess - o.y) / d.y
+		if t < 0.0:
+			t = 0.0
+		hit = o + d * t
+		var mx: float = clampf(hit.x - o_map.x, 0.0, map_w)
+		var my: float = clampf(hit.z - o_map.z, 0.0, map_h)
+		var h: float = 0.0
+		if terrain != null and terrain_ready:
+			h = terrain.height_at(mx, my)
+		if i == 0 and absf(h - guess) < 0.15:
+			break
+		guess = h
+		if i >= 2:
+			# Final pass: keep the height from the previous sample and stop.
+			var t2: float = (guess - o.y) / d.y
+			hit = o + d * maxf(t2, 0.0)
+			break
+	return Vector2(hit.x - o_map.x, hit.z - o_map.z)
+
+
+func ground_map_at(sp: Vector2) -> Vector2:
+	_ensure_cam()
+	var st: Dictionary = {"xf": _cam_xf, "proj": _proj, "t_map": _cam_t_map}
+	return _ground_map_from_state(sp, st)
+
+
+## Ground point under a screen point for an arbitrary pan/zoom state (used to
+## anchor wheel zoom while the camera is still easing).
+func ground_map_for(sp: Vector2, pan_v: Vector2, zoom_v: float) -> Vector2:
+	if host_map == null or terrain == null:
+		return Vector2.ZERO
+	_view_sz = host_map.size
+	var st: Dictionary = _cam_state_for(pan_v, zoom_v, host_map._view_center(), host_map.size, host_map.fit_zoom)
+	return _ground_map_from_state(sp, st)
+
+
+## Returns the pan that puts anchor_map under screen point sp after zooming to
+## zoom_v. Iterates because the camera is perspective and the ground has height.
+func solve_pan_for_anchor(sp: Vector2, anchor_map: Vector2, zoom_v: float, vc: Vector2, vsz: Vector2) -> Vector2:
+	var fit_z: float = host_map.fit_zoom if host_map != null else zoom_v
+	_view_sz = vsz
+	var pan_g: Vector2 = vc - anchor_map * zoom_v
+	for _it: int in range(5):
+		var st: Dictionary = _cam_state_for(pan_g, zoom_v, vc, vsz, fit_z)
+		var g: Vector2 = _ground_map_from_state(sp, st)
+		pan_g -= (anchor_map - g) * zoom_v * 0.92
+	return pan_g
+
+
+# ------------------------------------------------------------------ WORLD --
+
+func clear_world() -> void:
+	_build_token += 1
+	_active = false
+	_built = false
+	terrain_ready = false
+	world = null
+	_chars.clear()
+	_char_mms.clear()
+	_char_nodes.clear()
+	_char_variant_counts = [0, 0, 0, 0, 0, 0, 0, 0]
+	_settle_nodes.clear()
+	_settle_anchors.clear()
+	_settle_sigs.clear()
+	_settle_dirty.clear()
+	_flags.clear()
+	_palette_tex = null
+	_free_children(veg_root)
+	_free_children(settle_root)
+	_free_children(char_root)
+	_free_children(fx_root)
+	if terrain_node != null:
+		terrain_node.queue_free()
+		terrain_node = null
+	if water_node != null:
+		water_node.queue_free()
+		water_node = null
+	terrain = null
+	marker_node.visible = false
+	_c_terrain_id = 0
+
+
+func _free_children(node: Node) -> void:
+	if node == null:
+		return
+	for c: Node in node.get_children():
+		node.remove_child(c)
+		c.queue_free()
+
+
+func set_world(new_world: WorldState) -> void:
+	clear_world()
+	if new_world == null:
+		return
+	world = new_world
+	_build_token += 1
+	var token: int = _build_token
+	_active = true
+	var ms: Vector2 = TerrainKit3D.map_size_for(world)
+	map_w = ms.x
+	map_h = ms.y
+	_layer = host_map.layer if host_map != null else "terrain"
+	_build_world_async(token)
+
+
+func _build_world_async(token: int) -> void:
+	if not is_inside_tree():
+		return
+	await get_tree().process_frame
+	if token != _build_token or world == null or not is_inside_tree():
+		return
+	# --- Terrain ---
+	terrain = TerrainKit3D.new()
+	terrain.build(world, quality)
+	if token != _build_token:
+		return
+	terrain_ready = true
+	terrain_node = MeshInstance3D.new()
+	terrain_node.name = "Terrain"
+	terrain_node.mesh = terrain.mesh
+	terrain_node.material_override = mat_terrain
+	terrain_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	world_root.add_child(terrain_node)
+	world_root.move_child(terrain_node, 0)
+	_build_water()
+	_apply_layer_internal(_layer)
+	_c_terrain_id = 0
+	if not is_inside_tree():
+		return
+	await get_tree().process_frame
+	if token != _build_token:
+		return
+	# --- Vegetation ---
+	_build_vegetation(token)
+	if token != _build_token or not is_inside_tree():
+		return
+	await get_tree().process_frame
+	if token != _build_token:
+		return
+	# --- Settlements (spread over frames to keep the UI responsive) ---
+	var built_count: int = 0
+	for s: SettlementState in world.settlements:
+		_rebuild_settlement(s)
+		built_count += 1
+		if built_count % 2 == 0:
+			if not is_inside_tree():
+				return
+			await get_tree().process_frame
+			if token != _build_token:
+				return
+	if not is_inside_tree():
+		return
+	await get_tree().process_frame
+	if token != _build_token:
+		return
+	# --- People ---
+	_build_characters()
+	_built = true
+	_char_sig = _compute_char_sig()
+	if host_map != null:
+		host_map.queue_redraw()
+
+
+func _build_water() -> void:
+	if water_node != null:
+		water_node.queue_free()
+	var pm: PlaneMesh = PlaneMesh.new()
+	pm.size = Vector2(map_w + 520.0, map_h + 520.0)
+	pm.subdivide_width = 56
+	pm.subdivide_depth = 36
+	water_node = MeshInstance3D.new()
+	water_node.name = "Water"
+	water_node.mesh = pm
+	water_node.material_override = mat_water
+	water_node.position = Vector3(0.0, 0.0, 0.0)
+	water_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	water_node.extra_cull_margin = 80.0
+	world_root.add_child(water_node)
+	world_root.move_child(water_node, 1)
+
+
+func set_layer(layer: String) -> void:
+	_layer = layer
+	if not _active or terrain == null:
+		return
+	_apply_layer_internal(layer)
+
+
+func _apply_layer_internal(layer: String) -> void:
+	if terrain == null or world == null:
+		return
+	var mix_amount: float = 0.0
+	if layer != "terrain":
+		if layer == "political":
+			mix_amount = 0.5
+		elif layer in ["culture", "religion", "society"]:
+			mix_amount = 0.6
+		else:
+			mix_amount = 0.68
+	var cols: PackedColorArray = PackedColorArray()
+	if mix_amount > 0.0 and host_map != null:
+		host_map._prepare_stats()
+		cols.resize(world.regions.size())
+		for r: RegionState in world.regions:
+			if r.id >= 0 and r.id < cols.size():
+				cols[r.id] = host_map._fill_color(r)
+	if terrain.mesh != null and is_instance_valid(terrain_node):
+		terrain_node.mesh = terrain.mesh
+		terrain.apply_layer_colors(layer, cols, mix_amount)
+		terrain_node.mesh = terrain.mesh
+	if water_node != null:
+		# Data layers dim the sea a little so the tinted land reads clearly.
+		mat_water.set_shader_parameter("sparkle", 0.55 if layer == "terrain" or layer == "political" else 0.3)
+
+
+# ------------------------------------------------------------ VEGETATION --
+
+func _chunk_key(mx: float, my: float) -> Vector2i:
+	return Vector2i(int(floor(mx / CHUNK_PX)), int(floor(my / CHUNK_PX)))
+
+
+func _in_settlement_zone(mx: float, my: float, zones: Array, margin: float = 1.0) -> bool:
+	for z: Array in zones:
+		var c: Vector2 = z[0]
+		var rr: float = float(z[1]) * margin
+		if absf(mx - c.x) < rr and absf(my - c.y) < rr:
+			if Vector2(mx, my).distance_to(c) < rr:
+				return true
+	return false
+
+
+func _rebuild_vegetation_deferred() -> void:
+	if not _active or world == null or _build_token <= 0:
+		return
+	var token: int = _build_token
+	call_deferred("_do_rebuild_vegetation", token)
+
+
+func _do_rebuild_vegetation(token: int) -> void:
+	if token != _build_token or not _active or world == null:
+		return
+	_free_children(veg_root)
+	_build_vegetation(token)
+
+
+func _build_vegetation(token: int) -> void:
+	if veg_root == null or world == null or terrain == null:
+		return
+	_free_children(veg_root)
+	veg_root.set_meta("density_key", int(round(foliage_density * 100.0)))
+	var density: float = foliage_density
+	if quality == "low":
+		density *= 0.9
+	# Settlement keep-out zones (town footprint plus its fields).
+	var zones: Array = []
+	for s: SettlementState in world.settlements:
+		var r_s: RegionState = world.region(s.region_id)
+		if r_s != null:
+			zones.append([TerrainKit3D.base_center(r_s), TerrainKit3D.settle_radius_px(s) * 1.5 + 3.0])
+	# Cached tree meshes per kind and variant.
+	var tree_buckets: Dictionary = {}   # "kind|variant|chunk" -> Array of [pos, rot, scale, tint, phase]
+	var bush_buckets: Dictionary = {}
+	var rock_buckets: Dictionary = {}
+	var grass_buckets: Dictionary = {}
+	var flower_buckets: Dictionary = {}
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	var o: Vector3 = _map_origin()
+	for r: RegionState in world.regions:
+		if not r.land:
+			continue
+		rng.seed = hash("wveg:%d:%d:%d" % [world.seed_value, r.x, r.y])
+		var c_map: Vector2 = TerrainKit3D.base_center(r)
+		var biome: String = r.biome
+		# Tree kind weights per biome.
+		var kinds: Array = ["broad", "conifer", "palm", "acacia"]
+		var weights: Array = [0.35, 0.35, 0.08, 0.22]
+		match biome:
+			"taiga", "tundra", "mountains":
+				weights = [0.05, 0.85, 0.0, 0.10]
+			"tropical_rainforest", "wetland":
+				weights = [0.42, 0.08, 0.50, 0.0]
+			"desert":
+				weights = [0.0, 0.0, 0.72, 0.28]
+			"savanna", "mediterranean":
+				weights = [0.3, 0.15, 0.2, 0.35]
+		var forest: float = clampf(r.forest, 0.0, 1.0)
+		var n_trees: int = int(round(forest * 19.0 * density))
+		if biome == "mountains":
+			n_trees = int(round(n_trees * 0.35))
+		if biome == "desert":
+			n_trees = int(round(forest * 6.0 * density))
+		for _i: int in range(n_trees):
+			var ang: float = rng.randf_range(0.0, TAU)
+			var dist: float = sqrt(rng.randf()) * 22.0
+			var mx: float = c_map.x + cos(ang) * dist
+			var my: float = c_map.y + sin(ang) * dist * 0.9
+			var pick: float = rng.randf()
+			var kind: String = "broad"
+			var acc: float = 0.0
+			for ki: int in range(kinds.size()):
+				acc += float(weights[ki])
+				if pick <= acc:
+					kind = str(kinds[ki])
+					break
+			var variant: int = rng.randi_range(0, 2)
+			var sc: float = rng.randf_range(0.8, 1.45) * (0.72 if kind == "palm" else 1.0) * (0.8 if kind == "acacia" else 1.0)
+			var rot: float = rng.randf_range(0.0, TAU)
+			var tint: float = rng.randf()
+			var ph: float = rng.randf()
+			if terrain.height_at(clampf(mx, 0.0, map_w), clampf(my, 0.0, map_h)) < 1.0:
+				continue
+			if _in_settlement_zone(mx, my, zones):
+				continue
+			var ck: Vector2i = _chunk_key(mx, my)
+			var key: String = "%s|%d|%d|%d" % [kind, variant, ck.x, ck.y]
+			if not tree_buckets.has(key):
+				tree_buckets[key] = []
+			(tree_buckets[key] as Array).append([mx, my, rot, sc, tint, ph, kind])
+		# Bushes and rocks.
+		var n_bush: int = int(round((forest * 5.0 + (1.5 if biome in ["grassland", "savanna", "mediterranean", "tundra"] else 0.0)) * density))
+		for _i: int in range(n_bush):
+			var ang2: float = rng.randf_range(0.0, TAU)
+			var dist2: float = sqrt(rng.randf()) * 21.0
+			var mx2: float = c_map.x + cos(ang2) * dist2
+			var my2: float = c_map.y + sin(ang2) * dist2
+			if _in_settlement_zone(mx2, my2, zones, 1.1):
+				continue
+			if terrain.height_at(clampf(mx2, 0.0, map_w), clampf(my2, 0.0, map_h)) < 0.9:
+				continue
+			var ck2: Vector2i = _chunk_key(mx2, my2)
+			var k2: String = "bush|%d|%d|%d" % [rng.randi_range(0, 3), ck2.x, ck2.y]
+			if not bush_buckets.has(k2):
+				bush_buckets[k2] = []
+			(bush_buckets[k2] as Array).append([mx2, my2, rng.randf_range(0.0, TAU), rng.randf_range(0.65, 1.35), rng.randf(), rng.randf()])
+		var n_rock: int = int(round((1.0 + (2.5 if biome in ["mountains", "desert", "tundra", "taiga"] else 0.0)) * density))
+		for _i: int in range(n_rock):
+			var ang3: float = rng.randf_range(0.0, TAU)
+			var dist3: float = sqrt(rng.randf()) * 21.0
+			var mx3: float = c_map.x + cos(ang3) * dist3
+			var my3: float = c_map.y + sin(ang3) * dist3
+			if _in_settlement_zone(mx3, my3, zones, 0.9):
+				continue
+			if terrain.height_at(clampf(mx3, 0.0, map_w), clampf(my3, 0.0, map_h)) < 0.5:
+				continue
+			var ck3: Vector2i = _chunk_key(mx3, my3)
+			var k3: String = "rock|%d|%d|%d" % [rng.randi_range(0, 3), ck3.x, ck3.y]
+			if not rock_buckets.has(k3):
+				rock_buckets[k3] = []
+			(rock_buckets[k3] as Array).append([mx3, my3, rng.randf_range(0.0, TAU), rng.randf_range(0.7, 1.9), rng.randf(), rng.randf()])
+		# Grass and flowers on fertile ground (kept near the ground, no shadows).
+		if not _preset_low and biome not in ["desert", "mountains"]:
+			var n_grass: int = int(round((3.0 + clampf(r.fertility, 0.0, 1.0) * 5.0) * density))
+			for _i: int in range(n_grass):
+				var ang4: float = rng.randf_range(0.0, TAU)
+				var dist4: float = sqrt(rng.randf()) * 21.5
+				var mx4: float = c_map.x + cos(ang4) * dist4
+				var my4: float = c_map.y + sin(ang4) * dist4
+				if _in_settlement_zone(mx4, my4, zones, 1.02):
+					continue
+				if terrain.height_at(clampf(mx4, 0.0, map_w), clampf(my4, 0.0, map_h)) < 1.1:
+					continue
+				var ck4: Vector2i = _chunk_key(mx4, my4)
+				if rng.randf() < 0.16:
+					var fk: String = "flower|%d|%d|%d" % [rng.randi_range(0, 2), ck4.x, ck4.y]
+					if not flower_buckets.has(fk):
+						flower_buckets[fk] = []
+					(flower_buckets[fk] as Array).append([mx4, my4, rng.randf_range(0.0, TAU), rng.randf_range(0.85, 1.3), rng.randf(), rng.randf()])
+				else:
+					var gk: String = "grass|%d|%d" % [ck4.x, ck4.y]
+					if not grass_buckets.has(gk):
+						grass_buckets[gk] = []
+					(grass_buckets[gk] as Array).append([mx4, my4, rng.randf_range(0.0, TAU), rng.randf_range(0.7, 1.45), rng.randf(), rng.randf()])
+	var tree_cache: Dictionary = {}
+	for key_v: Variant in tree_buckets:
+		var key: String = str(key_v)
+		var parts: PackedStringArray = key.split("|")
+		var kind: String = parts[0]
+		var variant: int = int(parts[1])
+		var mk: String = kind + "|" + str(variant)
+		if not tree_cache.has(mk):
+			tree_cache[mk] = NatureKit3D.tree_mesh(kind, variant)
+		_add_chunk_multimesh(tree_buckets[key_v], tree_cache[mk], mat_veg, true, 0.0, "tree")
+	for key_v2: Variant in bush_buckets:
+		var key2: String = str(key_v2)
+		var parts2: PackedStringArray = key2.split("|")
+		var variant2: int = int(parts2[1])
+		_add_chunk_multimesh(bush_buckets[key_v2], NatureKit3D.bush_mesh(variant2), mat_veg, false, 0.0, "bush")
+	for key_v3: Variant in rock_buckets:
+		var key3: String = str(key_v3)
+		var parts3: PackedStringArray = key3.split("|")
+		var variant3: int = int(parts3[1])
+		_add_chunk_multimesh(rock_buckets[key_v3], NatureKit3D.rock_mesh(variant3), mat_world, false, 0.0, "rock")
+	if not grass_buckets.is_empty():
+		var gm: ArrayMesh = NatureKit3D.grass_mesh()
+		for key_v4: Variant in grass_buckets:
+			_add_chunk_multimesh(grass_buckets[key_v4], gm, mat_grass, false, 0.0, "grass")
+	if not flower_buckets.is_empty():
+		var petals: Array = [Color(0.95, 0.93, 0.86), Color(0.96, 0.80, 0.32), Color(0.80, 0.58, 0.88)]
+		var fm: Array = []
+		for i: int in range(3):
+			fm.append(NatureKit3D.flower_mesh(petals[i]))
+		for key_v5: Variant in flower_buckets:
+			var key5: String = str(key_v5)
+			var parts5: PackedStringArray = key5.split("|")
+			var variant5: int = clampi(int(parts5[1]), 0, 2)
+			_add_chunk_multimesh(flower_buckets[key_v5], fm[variant5], mat_grass, false, 0.0, "grass")
+
+
+func _add_chunk_multimesh(items: Array, mesh: ArrayMesh, material: Material, is_tree: bool, _unused: float, kind_tag: String) -> void:
+	if items.is_empty() or mesh == null:
+		return
+	var mm: MultiMesh = MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
+	mm.mesh = mesh
+	mm.instance_count = items.size()
+	var o: Vector3 = _map_origin()
+	var min_y: float = 9999.0
+	var max_y: float = -9999.0
+	var min_x: float = 99999.0
+	var max_x: float = -99999.0
+	var min_z: float = 99999.0
+	var max_z: float = -99999.0
+	for i: int in range(items.size()):
+		var it: Array = items[i]
+		var mx: float = float(it[0])
+		var my: float = float(it[1])
+		var rot: float = float(it[2])
+		var sc: float = float(it[3])
+		var h: float = terrain.height_at(clampf(mx, 0.0, map_w), clampf(my, 0.0, map_h))
+		var y_off: float = -0.08 if kind_tag == "grass" else (-0.12 if kind_tag in ["bush", "rock"] else -0.2)
+		var wp: Vector3 = Vector3(o.x + mx, h + y_off, o.z + my)
+		var basis: Basis = Basis(Vector3.UP, rot).scaled(Vector3(sc, sc, sc))
+		mm.set_instance_transform(i, Transform3D(basis, wp))
+		mm.set_instance_custom_data(i, Color(float(it[4]), float(it[5]), 0.0, 1.0))
+		min_x = minf(min_x, wp.x)
+		max_x = maxf(max_x, wp.x)
+		min_z = minf(min_z, wp.z)
+		max_z = maxf(max_z, wp.z)
+		min_y = minf(min_y, wp.y)
+		max_y = maxf(max_y, wp.y)
+	var mmi: MultiMeshInstance3D = MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	mmi.material_override = material
+	mmi.custom_aabb = AABB(Vector3(min_x - 8.0, min_y - 3.0, min_z - 8.0), Vector3(max_x - min_x + 16.0, max_y - min_y + 30.0, max_z - min_z + 16.0))
+	var is_grass: bool = kind_tag == "grass"
+	mmi.set_meta("tree", is_tree)
+	mmi.set_meta("grass", is_grass)
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if (is_tree and shadows_enabled and not _dyn_shadows_off) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.visibility_range_end = (2200.0 if quality == "high" else (1500.0 if quality == "medium" else 1000.0)) if is_tree else (150.0 if is_grass else 600.0)
+	mmi.visibility_range_end_margin = 40.0 if not is_grass else 20.0
+	mmi.extra_cull_margin = 24.0
+	veg_root.add_child(mmi)
+
+
+# ------------------------------------------------------------ SETTLEMENTS --
+
+func _settlement_signature(s: SettlementState) -> String:
+	var bh: int = 0
+	if s.buildings is Dictionary:
+		for bid: Variant in s.buildings:
+			var lvl: int = int(s.buildings[bid])
+			if lvl > 0:
+				bh += (absi(str(bid).hash()) % 1000003 + 1) * lvl
+	var mh: int = 0
+	for wid: String in s.monuments:
+		mh += absi(wid.hash()) % 99991
+	return "%d:%d:%d:%s:%d:%d:%d:%d" % [s.civ_id, int(round(s.population / 30.0)), bh, s.tier, mh, int(round(s.infrastructure / 12.0)), int(round(s.wealth / 250.0)), s.specialization.hash() % 9973]
+
+
+func sync_world() -> void:
+	if not _active or world == null or not _built:
+		return
+	# New or removed settlements.
+	var ids: Dictionary = {}
+	for s: SettlementState in world.settlements:
+		ids[s.id] = true
+		var sig: String = _settlement_signature(s)
+		if str(_settle_sigs.get(s.id, "")) != sig:
+			_settle_sigs[s.id] = sig
+			if not _settle_dirty.has(s.id):
+				_settle_dirty.append(s.id)
+	for sid_v: Variant in _settle_nodes.keys():
+		if not ids.has(int(sid_v)):
+			_remove_settlement(int(sid_v))
+	var csig: String = _compute_char_sig()
+	if csig != _char_sig:
+		_char_sig = csig
+		_pending_char_rebuild = true
+
+
+func _compute_char_sig() -> String:
+	if world == null:
+		return ""
+	var parts: PackedStringArray = []
+	for s: SettlementState in world.settlements:
+		parts.append("%d:%d:%d:%s" % [s.id, s.citizens.size() if s.citizens is Array else 0, s.civ_id, s.tier])
+	return ",".join(parts)
+
+
+func _remove_settlement(sid: int) -> void:
+	var rec: Dictionary = _settle_nodes.get(sid, {})
+	if rec.is_empty():
+		return
+	var node: Node = rec.get("node")
+	if node != null and is_instance_valid(node):
+		node.queue_free()
+	for f: Dictionary in rec.get("flags", []):
+		var fn: Node = f.get("node")
+		if fn != null and is_instance_valid(fn):
+			fn.queue_free()
+	for p: Node in rec.get("particles", []):
+		if p != null and is_instance_valid(p):
+			p.queue_free()
+	_settle_nodes.erase(sid)
+
+
+func _rebuild_settlement(s: SettlementState) -> void:
+	if world == null or terrain == null or host_map == null:
+		return
+	var feat: Dictionary = host_map._settle_feat.get(s.id, {})
+	if feat.is_empty():
+		return
+	_remove_settlement(s.id)
+	var res: Dictionary = BuildingKit3D.build_settlement(world, s, feat, terrain, quality)
+	var rec: Dictionary = {"node": null, "flags": [], "particles": [], "footprints": [], "center": Vector2.ZERO, "sr": 10.0}
+	var r_s: RegionState = world.region(s.region_id)
+	if r_s == null:
+		_settle_nodes[s.id] = rec
+		return
+	var c_map: Vector2 = TerrainKit3D.base_center(r_s)
+	var sr: float = TerrainKit3D.settle_radius_px(s)
+	var o: Vector3 = _map_origin()
+	rec["center"] = c_map
+	rec["sr"] = sr
+	var cy: float = maxf(0.85, terrain.height_at(c_map.x, c_map.y))
+	# --- Merged town mesh ---
+	var mesh: ArrayMesh = res.get("mesh")
+	if mesh != null:
+		var mi: MeshInstance3D = MeshInstance3D.new()
+		mi.name = "Settlement_%d" % s.id
+		mi.mesh = mesh
+		mi.material_override = mat_world
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if (shadows_enabled and not _dyn_shadows_off) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visibility_range_end = 2200.0
+		settle_root.add_child(mi)
+		rec["node"] = mi
+	# --- Windmill sails ---
+	for f_v: Variant in res.get("flags", []):
+		var f: Dictionary = f_v
+		if str(f.get("type", "")) == "mill":
+			var radius: float = float(f.get("radius", 2.6))
+			var sm: MeshInstance3D = MeshInstance3D.new()
+			sm.name = "MillSails"
+			sm.mesh = _make_sail_mesh(radius)
+			sm.material_override = mat_world
+			sm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadows_enabled else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var hub: Vector3 = f.get("hub", Vector3.ZERO)
+			var fyaw: float = float(f.get("yaw", 0.0))
+			sm.transform = Transform3D(Basis(Vector3.UP, fyaw), hub)
+			settle_root.add_child(sm)
+			rec["flags"].append({"node": sm, "hub": hub, "yaw": fyaw, "speed": float(f.get("speed", 0.6)), "angle": float(s.id) * 0.7, "type": "mill"})
+	# --- Chimney smoke ---
+	var vents: Array = res.get("smoke", [])
+	if not reduced_motion and quality != "low" and not vents.is_empty():
+		var max_vents: int = 2 if quality == "high" else 1
+		for vi: int in range(mini(max_vents, vents.size())):
+			var p: GPUParticles3D = _make_smoke_particles(vents[vi])
+			if p != null:
+				fx_root.add_child(p)
+				rec["particles"].append(p)
+	# --- Footprints for picking ---
+	for fp_v: Variant in res.get("footprints", []):
+		var fp: Dictionary = fp_v
+		(fp as Dictionary)["sid"] = s.id
+		rec["footprints"].append(fp)
+	_settle_nodes[s.id] = rec
+	# Anchors for people (map coordinates).
+	var anchors: Dictionary = {"home": [], "work": [], "field": [], "plaza": c_map + Vector2(cos(1.1), sin(1.1)) * sr * 0.1, "sr": sr, "center": c_map}
+	for fp2_v: Variant in rec["footprints"]:
+		var fp2: Dictionary = fp2_v
+		var wpos: Vector3 = fp2.get("pos", Vector3.ZERO)
+		var mp: Vector2 = Vector2(wpos.x - o.x, wpos.z - o.z)
+		var bid: String = str(fp2.get("bid", ""))
+		if bid == "house":
+			(anchors["home"] as Array).append(mp)
+		elif bid.begins_with("monument:"):
+			continue
+		elif bid in ["cropland", "market_garden", "orchard", "pasture"]:
+			(anchors["field"] as Array).append(mp)
+		else:
+			(anchors["work"] as Array).append(mp)
+	_settle_anchors[s.id] = anchors
+
+
+func _make_sail_mesh(radius: float) -> ArrayMesh:
+	var k: MeshKit3D = MeshKit3D.new(false)
+	var wood: Color = Color(0.36, 0.26, 0.17)
+	var cloth: Color = Color(0.88, 0.83, 0.72)
+	k.tube(Vector3(0.0, 0.0, 0.0), 0.16, Vector3(0.0, 0.0, 0.42), 0.12, 8, wood.darkened(0.1))
+	for i: int in range(4):
+		var ang: float = float(i) * PI * 0.5 + 0.35
+		var dir: Vector3 = Vector3(sin(ang), cos(ang), 0.0)
+		var side: Vector3 = Vector3(dir.y, -dir.x, 0.0)
+		var inner: float = radius * 0.24
+		var outer: float = radius * 0.96
+		var w: float = radius * 0.17
+		var z0: float = 0.14
+		# Spar.
+		k.tube(dir * inner + Vector3(0.0, 0.0, z0), 0.045, dir * outer + Vector3(0.0, 0.0, z0), 0.036, 5, wood)
+		# Frame rails.
+		var p_in_l: Vector3 = dir * inner - side * w + Vector3(0.0, 0.0, z0)
+		var p_in_r: Vector3 = dir * inner + side * w + Vector3(0.0, 0.0, z0)
+		var p_out_l: Vector3 = dir * outer - side * w + Vector3(0.0, 0.0, z0)
+		var p_out_r: Vector3 = dir * outer + side * w + Vector3(0.0, 0.0, z0)
+		k.tube(p_in_l, 0.03, p_out_l, 0.03, 4, wood.lightened(0.08))
+		k.tube(p_in_r, 0.03, p_out_r, 0.03, 4, wood.lightened(0.08))
+		k.tube(p_out_l, 0.03, p_out_r, 0.03, 4, wood.lightened(0.08))
+		# Sail cloth: check winding against +Z and add both sides.
+		var a: Vector3 = p_in_l + Vector3(0.0, 0.0, 0.02)
+		var b: Vector3 = p_out_l + Vector3(0.0, 0.0, 0.02)
+		var c: Vector3 = p_out_r + Vector3(0.0, 0.0, 0.02)
+		var e: Vector3 = p_in_r + Vector3(0.0, 0.0, 0.02)
+		var n: Vector3 = (c - a).cross(b - a)
+		if n.z >= 0.0:
+			k.quad(a, b, c, e, cloth)
+			k.quad(e, c, b, a, cloth.darkened(0.12))
+		else:
+			k.quad(e, c, b, a, cloth)
+			k.quad(a, b, c, e, cloth.darkened(0.12))
+	return k.commit()
+
+
+func _make_smoke_particles(pos: Vector3) -> GPUParticles3D:
+	var p: GPUParticles3D = GPUParticles3D.new()
+	p.name = "Smoke"
+	p.amount = 10
+	p.lifetime = 4.5
+	p.preprocess = 2.5
+	p.randomness = 0.6
+	p.explosiveness = 0.0
+	p.fixed_fps = 30
+	p.emitting = true
+	p.position = pos
+	p.visibility_aabb = AABB(Vector3(-5.0, -1.0, -5.0), Vector3(10.0, 16.0, 10.0))
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var pm: ParticleProcessMaterial = ParticleProcessMaterial.new()
+	pm.direction = Vector3(0.25, 1.0, 0.1)
+	pm.spread = 14.0
+	pm.initial_velocity_min = 0.8
+	pm.initial_velocity_max = 1.6
+	pm.gravity = Vector3(0.32, 0.22, 0.12)
+	pm.scale_min = 0.7
+	pm.scale_max = 1.5
+	pm.angle_min = -180.0
+	pm.angle_max = 180.0
+	var curve: Curve = Curve.new()
+	curve.add_point(Vector2(0.0, 0.35))
+	curve.add_point(Vector2(0.35, 1.0))
+	curve.add_point(Vector2(1.0, 2.0))
+	var ct: CurveTexture = CurveTexture.new()
+	ct.curve = curve
+	pm.scale_curve = ct
+	var grad: Gradient = Gradient.new()
+	grad.set_color(0, Color(1.0, 1.0, 1.0, 0.55))
+	grad.set_color(1, Color(1.0, 1.0, 1.0, 0.0))
+	var gt: GradientTexture1D = GradientTexture1D.new()
+	gt.gradient = grad
+	pm.color_ramp = gt
+	p.process_material = pm
+	var qm: QuadMesh = QuadMesh.new()
+	qm.size = Vector2(1.25, 1.25)
+	var sm: StandardMaterial3D = StandardMaterial3D.new()
+	sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	sm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	sm.vertex_color_use_as_albedo = true
+	sm.albedo_texture = soft_dot_tex
+	sm.albedo_color = Color(0.9, 0.88, 0.84, 0.42)
+	sm.disable_receive_shadows = true
+	qm.material = sm
+	p.draw_pass_1 = qm
+	return p
+
+
+# -------------------------------------------------------------- CHARACTERS --
+
+func _get_char_mesh(variant: String) -> ArrayMesh:
+	if not _char_meshes.has(variant):
+		_char_meshes[variant] = CharacterKit3D.build_variant(variant)
+	return _char_meshes[variant]
+
+
+func _get_char_material(variant: String) -> ShaderMaterial:
+	if _char_mats.has(variant):
+		return _char_mats[variant]
+	var m: ShaderMaterial = mat_char_base.duplicate() as ShaderMaterial
+	m.set_shader_parameter("palette_tex", _palette_tex)
+	m.set_shader_parameter("palette_pixels", 4096.0)
+	if variant == "child":
+		m.set_shader_parameter("hip_y", 0.58)
+		m.set_shader_parameter("shoulder_y", 0.95)
+	else:
+		m.set_shader_parameter("hip_y", 0.9)
+		m.set_shader_parameter("shoulder_y", 1.385)
+	_char_mats[variant] = m
+	return m
+
+
+func _build_characters() -> void:
+	_free_children(char_root)
+	_chars.clear()
+	_char_mms.clear()
+	_char_nodes.clear()
+	for _i: int in range(CharacterKit3D.VARIANTS.size()):
+		_char_mms.append(null)
+		_char_nodes.append(null)
+	_char_variant_counts = [0, 0, 0, 0, 0, 0, 0, 0]
+	_char_mats.clear()
+	if world == null or terrain == null:
+		return
+	var low_q: bool = quality == "low" or not rich_people
+	_last_char_quality_low = low_q
+	var o: Vector3 = _map_origin()
+	var palettes: Array = []
+	var buckets: Array = []   # Array of Arrays per variant index: state dicts
+	for i: int in range(CharacterKit3D.VARIANTS.size()):
+		buckets.append([])
+	var zero: Vector2 = Vector2.ZERO
+	for s: SettlementState in world.settlements:
+		var r_s: RegionState = world.region(s.region_id)
+		if r_s == null:
+			continue
+		var civ: CivilizationState = world.civ(s.civ_id)
+		var anchors: Dictionary = _settle_anchors.get(s.id, {})
+		if anchors.is_empty():
+			continue
+		var center: Vector2 = anchors["center"]
+		var sr: float = float(anchors.get("sr", 12.0))
+		var homes: Array = anchors.get("home", [])
+		var works: Array = anchors.get("work", [])
+		var fields: Array = anchors.get("field", [])
+		var plaza: Vector2 = anchors.get("plaza", center)
+		# Real, selectable citizens.
+		var real_count: int = 0
+		if s.citizens is Array:
+			for c_v: Variant in s.citizens:
+				if typeof(c_v) != TYPE_DICTIONARY:
+					continue
+				var cit: Dictionary = c_v
+				real_count += 1
+				var look: int = int(cit.get("look", 1))
+				var app: Dictionary = CharacterKit3D.appearance(cit, civ, r_s)
+				var vi: int = CharacterKit3D.variant_index(str(app["variant"]))
+				var palette_index: int = mini(palettes.size(), 511)
+				palettes.append(app["colors"])
+				var rngc: RandomNumberGenerator = RandomNumberGenerator.new()
+				rngc.seed = look * 31 + s.id * 7
+				var pos: Vector2 = _spot_near(center, sr, rngc, homes, look)
+				var scale_y: float = rngc.randf_range(0.94, 1.04)
+				if str(app["variant"]) == "child":
+					scale_y = rngc.randf_range(0.95, 1.05)
+				elif str(app["variant"]) == "elder":
+					scale_y = rngc.randf_range(0.9, 0.97)
+				var scale_x: float = rngc.randf_range(0.92, 1.06)
+				var state: Dictionary = _make_char_state(s.id, int(cit.get("id", -1)), vi, palette_index, buckets, pos, center, sr, homes, works, fields, plaza, Vector3(scale_x, scale_y, scale_x), rngc, str(cit.get("occupation", "")).to_lower())
+				(buckets[vi] as Array).append(state)
+		# Extra townsfolk make the streets feel alive (not selectable).
+		if not low_q and show_citizens:
+			var rank: int = BuildingKit3D._tier_rank(s.tier)
+			var extra_n: int = clampi(rank + int(s.population / 150.0), 0, 5 if quality == "high" else 3)
+			var jobs: Array = ["Farmer", "Laborer", "Artisan", "Merchant", "Herder", "Carpenter", "Baker", "Weaver", "Scholar", "Healer", "Porter", "Guard"]
+			var classes: Array = ["farmers", "laborers", "artisans", "merchants", "farmers", "artisans", "farmers"]
+			for ex: int in range(extra_n):
+				var rngx: RandomNumberGenerator = RandomNumberGenerator.new()
+				rngx.seed = hash("wextra:%d:%d:%d:%d" % [world.seed_value, s.id, ex, s.civ_id])
+				var look_x: int = rngx.randi_range(1, 9999)
+				var fake: Dictionary = {"look": look_x, "age": rngx.randi_range(17, 64), "occupation": str(jobs[rngx.randi_range(0, jobs.size() - 1)]), "class_id": str(classes[rngx.randi_range(0, classes.size() - 1)])}
+				var appx: Dictionary = CharacterKit3D.appearance(fake, civ, r_s)
+				var vix: int = CharacterKit3D.variant_index(str(appx["variant"]))
+				if vix == CharacterKit3D.variant_index("armor") and rngx.randf() < 0.6:
+					vix = CharacterKit3D.variant_index("tunic")
+				var palette_index_x: int = mini(palettes.size(), 511)
+				palettes.append(appx["colors"])
+				var posx: Vector2 = _spot_near(center, sr, rngx, homes, look_x)
+				var sx: float = rngx.randf_range(0.92, 1.05)
+				var statex: Dictionary = _make_char_state(s.id, -1, vix, palette_index_x, buckets, posx, center, sr, homes, works, fields, plaza, Vector3(sx, rngx.randf_range(0.94, 1.04), sx), rngx, str(fake["occupation"]).to_lower())
+				(buckets[vix] as Array).append(statex)
+	if palettes.is_empty():
+		_palette_tex = CharacterKit3D.build_palette_texture([[
+			Color(0.9, 0.74, 0.6), Color(0.5, 0.42, 0.3), Color(0.3, 0.28, 0.25), Color(0.2, 0.14, 0.09),
+			Color(0.5, 0.38, 0.24), Color(0.16, 0.12, 0.1), Color(0.88, 0.85, 0.78), Color(0.8, 0.7, 0.45)]])
+	else:
+		_palette_tex = CharacterKit3D.build_palette_texture(palettes)
+	for vi2: int in range(CharacterKit3D.VARIANTS.size()):
+		var states: Array = buckets[vi2]
+		_char_variant_counts[vi2] = states.size()
+		if states.is_empty():
+			continue
+		var variant: String = CharacterKit3D.VARIANTS[vi2]
+		var mm: MultiMesh = MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_custom_data = true
+		mm.mesh = _get_char_mesh(variant)
+		mm.instance_count = states.size()
+		var mmi: MultiMeshInstance3D = MultiMeshInstance3D.new()
+		mmi.name = "People_" + variant
+		mmi.multimesh = mm
+		mmi.material_override = _get_char_material(variant)
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if (shadows_enabled and not _dyn_shadows_off) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.custom_aabb = AABB(Vector3(-map_w * 0.5 - 20.0, -6.0, -map_h * 0.5 - 20.0), Vector3(map_w + 40.0, 70.0, map_h + 40.0))
+		mmi.visibility_range_end = 2200.0
+		char_root.add_child(mmi)
+		_char_mms[vi2] = mm
+		_char_nodes[vi2] = mmi
+		for ci: int in range(states.size()):
+			var st: Dictionary = states[ci]
+			st["mm_index"] = ci
+			st["variant_index"] = vi2
+			_chars.append(st)
+	char_root.visible = show_citizens
+	# First placement.
+	# (states were appended to _chars in variant order, matching mm_index.)
+	_update_characters(0.0, true)
+
+
+func _spot_near(center: Vector2, sr: float, rng: RandomNumberGenerator, homes: Array, look: int) -> Vector2:
+	if not homes.is_empty() and look % 3 != 0:
+		var hpos: Vector2 = homes[abs(look) % homes.size()]
+		var off: Vector2 = Vector2(rng.randf_range(-1.6, 1.6), rng.randf_range(1.5, 3.2))
+		return hpos + off
+	var a: float = rng.randf_range(0.0, TAU)
+	var d: float = sqrt(rng.randf()) * sr * 0.62
+	return center + Vector2(cos(a), sin(a)) * d
+
+
+func _make_char_state(sid: int, cid: int, vi: int, palette_index: int, _buckets: Array, pos: Vector2, center: Vector2, sr: float, homes: Array, works: Array, fields: Array, plaza: Vector2, scale_v: Vector3, rng: RandomNumberGenerator, occupation: String) -> Dictionary:
+	var speed: float = rng.randf_range(1.05, 1.45)
+	if vi == CharacterKit3D.variant_index("elder"):
+		speed *= 0.72
+	elif vi == CharacterKit3D.variant_index("child"):
+		speed *= 0.95
+	elif vi == CharacterKit3D.variant_index("armor"):
+		speed *= 0.95
+	return {
+		"sid": sid, "cid": cid, "palette": palette_index, "variant": vi, "mm_index": 0, "variant_index": vi,
+		"pos": pos, "target": pos, "yaw": rng.randf_range(0.0, TAU), "speed": speed, "phase": rng.randf_range(0.0, TAU),
+		"walk": 0.0, "work": 0.0, "mode": "idle", "timer": rng.randf_range(0.3, 5.0), "next_work": false,
+		"scale": scale_v, "rng": rng, "center": center, "sr": sr, "homes": homes, "works": works, "fields": fields,
+		"plaza": plaza, "occupation": occupation, "last_step_work": 0.0
+	}
+
+
+func _update_characters(delta: float, force_place: bool = false) -> void:
+	if _chars.is_empty() or terrain == null:
+		return
+	var o: Vector3 = _map_origin()
+	var anim: float = 0.0 if reduced_motion else 1.0
+	var delta_anim: float = delta * anim
+	# Advance behaviour only when animating; force_place writes the first pose.
+	for st: Dictionary in _chars:
+		if not force_place and delta_anim > 0.0:
+			var rng: RandomNumberGenerator = st["rng"]
+			st["timer"] = float(st["timer"]) - delta_anim
+			if str(st["mode"]) == "walk":
+				var pos: Vector2 = st["pos"]
+				var target: Vector2 = st["target"]
+				var to: Vector2 = target - pos
+				var dist: float = to.length()
+				if dist <= 0.22:
+					st["pos"] = target
+					st["mode"] = "work" if bool(st["next_work"]) else "idle"
+					st["work"] = 1.0 if bool(st["next_work"]) else 0.0
+					st["timer"] = rng.randf_range(3.0, 7.5) if bool(st["next_work"]) else rng.randf_range(1.2, 4.5)
+				else:
+					var dir: Vector2 = to / dist
+					var step: float = minf(dist, float(st["speed"]) * delta_anim)
+					st["pos"] = pos + dir * step
+					st["yaw"] = atan2(dir.x, dir.y)
+					st["phase"] = fmod(float(st["phase"]) + step * 4.4, TAU)
+					st["walk"] = minf(1.0, float(st["walk"]) + delta_anim * 6.0)
+					st["work"] = maxf(0.0, float(st["work"]) - delta_anim * 4.0)
+			else:
+				var is_work: bool = str(st["mode"]) == "work"
+				st["walk"] = maxf(0.0, float(st["walk"]) - delta_anim * 5.0)
+				st["work"] = minf(1.0, float(st["work"]) + delta_anim * 4.0) if is_work else maxf(0.0, float(st["work"]) - delta_anim * 4.0)
+				st["phase"] = fmod(float(st["phase"]) + delta_anim * (2.3 if is_work else 0.85), TAU)
+				if float(st["timer"]) <= 0.0:
+					_pick_char_target(st, rng)
+		# Write transform + custom data.
+		var p: Vector2 = st["pos"]
+		var h: float = terrain.height_at(clampf(p.x, 0.0, map_w), clampf(p.y, 0.0, map_h))
+		var wp: Vector3 = Vector3(o.x + p.x, h + 0.02, o.z + p.y)
+		var sc: Vector3 = st["scale"]
+		var bs: Basis = Basis(Vector3.UP, float(st["yaw"])).scaled(sc)
+		var vi: int = int(st["variant_index"])
+		if vi < _char_mms.size() and _char_mms[vi] != null:
+			var mm: MultiMesh = _char_mms[vi]
+			var idx: int = int(st["mm_index"])
+			if idx < mm.instance_count:
+				mm.set_instance_transform(idx, Transform3D(bs, wp))
+				mm.set_instance_custom_data(idx, Color(float(st["phase"]), float(st["walk"]), float(st["palette"]), float(st["work"])))
+
+
+func _pick_char_target(st: Dictionary, rng: RandomNumberGenerator) -> void:
+	var center: Vector2 = st["center"]
+	var sr: float = st["sr"]
+	var pos: Vector2 = st["pos"]
+	var homes: Array = st["homes"]
+	var works: Array = st["works"]
+	var fields: Array = st["fields"]
+	var roll: float = rng.randf()
+	var home_pos: Vector2 = center + Vector2(cos(1.1), sin(1.1)) * sr * 0.2
+	if not homes.is_empty():
+		home_pos = homes[rng.randi_range(0, homes.size() - 1)]
+	var target: Vector2 = home_pos
+	var is_work: bool = false
+	var job: String = str(st["occupation"])
+	var field_job: bool = job.contains("farm") or job.contains("herd") or job.contains("plough") or job.contains("grower") or job.contains("shepherd")
+	var work_job: bool = job.contains("smith") or job.contains("baker") or job.contains("carpenter") or job.contains("weaver") or job.contains("mason") or job.contains("tailor") or job.contains("artisan") or job.contains("potter") or job.contains("brewer") or job.contains("merchant") or job.contains("trade")
+	if roll < 0.36 and (field_job or work_job):
+		if field_job and not fields.is_empty():
+			target = fields[rng.randi_range(0, fields.size() - 1)] + Vector2(rng.randf_range(-1.4, 1.4), rng.randf_range(-1.4, 1.4))
+			is_work = true
+		elif not works.is_empty():
+			target = works[rng.randi_range(0, works.size() - 1)] + Vector2(rng.randf_range(1.4, 2.8), rng.randf_range(1.0, 2.2))
+			is_work = true
+	elif roll < 0.58:
+		target = st["plaza"] + Vector2(rng.randf_range(-1.6, 1.6), rng.randf_range(-1.6, 1.6))
+		is_work = false
+	elif roll < 0.8:
+		target = home_pos + Vector2(rng.randf_range(-0.8, 0.8), rng.randf_range(1.2, 1.9))
+		is_work = false
+	else:
+		# Stroll toward another building or the edge of town.
+		if not works.is_empty() and rng.randf() < 0.5:
+			target = works[rng.randi_range(0, works.size() - 1)] + Vector2(rng.randf_range(1.6, 3.0), rng.randf_range(1.2, 2.6))
+		else:
+			var a: float = rng.randf_range(0.0, TAU)
+			target = center + Vector2(cos(a), sin(a)) * sr * rng.randf_range(0.45, 0.78)
+		is_work = false
+	# Keep targets inside the settlement clearing.
+	var from_c: Vector2 = target - center
+	if from_c.length() > sr * 0.95:
+		target = center + from_c.normalized() * sr * 0.95
+	if target.distance_to(pos) < 1.2:
+		var a2: float = rng.randf_range(0.0, TAU)
+		target = center + Vector2(cos(a2), sin(a2)) * sr * 0.45
+	st["target"] = target
+	st["mode"] = "walk"
+	st["next_work"] = is_work
+	st["walk"] = 0.0
+	st["work"] = 0.0
+	st["timer"] = 30.0
+
+
+func citizen_map_pos(sid: int, cid: int) -> Vector2:
+	for st: Dictionary in _chars:
+		if int(st["cid"]) == cid and int(st["sid"]) == sid:
+			return st["pos"]
+	return Vector2(-1.0, -1.0)
+
+
+func _char_screen_pos(st: Dictionary) -> Vector2:
+	var p: Vector2 = st["pos"]
+	var h: float = terrain.height_at(clampf(p.x, 0.0, map_w), clampf(p.y, 0.0, map_h))
+	var o: Vector3 = _map_origin()
+	var feet: Vector3 = Vector3(o.x + p.x, h, o.z + p.y)
+	var head: Vector3 = feet + Vector3(0.0, 1.7 * float((st["scale"] as Vector3).y), 0.0)
+	return project_world(feet.lerp(head, 0.55))
+
+
+func citizen_at_screen(pos: Vector2) -> int:
+	if world == null or chars_empty() or not show_citizens or not _built:
+		return -1
+	var best: int = -1
+	var best_d: float = 1e9
+	for st: Dictionary in _chars:
+		if int(st["cid"]) < 0:
+			continue
+		var p: Vector2 = st["pos"]
+		var h: float = terrain.height_at(clampf(p.x, 0.0, map_w), clampf(p.y, 0.0, map_h))
+		var o: Vector3 = _map_origin()
+		var feet: Vector3 = Vector3(o.x + p.x, h, o.z + p.y)
+		var head: Vector3 = feet + Vector3(0.0, 1.75 * float((st["scale"] as Vector3).y), 0.0)
+		var sp_f: Vector2 = project_world(feet)
+		if sp_f.x < -9000.0:
+			continue
+		var sp_h: Vector2 = project_world(head)
+		var px_h: float = sp_f.distance_to(sp_h)
+		if px_h < 5.0:
+			continue
+		var thr: float = clampf(px_h * 0.7, 7.0, 42.0)
+		var d: float = sp_f.lerp(sp_h, 0.55).distance_to(pos)
+		if d < thr and d < best_d:
+			best_d = d
+			best = int(st["cid"])
+	return best
+
+
+func chars_empty() -> bool:
+	return _chars.is_empty()
+
+
+func building_at_screen(pos: Vector2) -> Array:
+	if not _built or world == null:
+		return []
+	var best: Array = []
+	var best_d: float = 1e9
+	for sid_v: Variant in _settle_nodes:
+		var rec: Dictionary = _settle_nodes[sid_v]
+		var sr: float = float(rec.get("sr", 10.0))
+		var c_map: Vector2 = rec.get("center", Vector2.ZERO)
+		var cs: Vector2 = project_map(c_map.x, c_map.y, 0.0)
+		if cs.x < -9000.0:
+			continue
+		if cs.distance_to(pos) > sr * 3.2 * maxf(1.0, host_map.zoom / maxf(host_map.fit_zoom, 0.001)):
+			# Cheap reject; generous because perspective compresses far towns.
+			if cs.distance_to(pos) > 520.0:
+				continue
+		for fp_v: Variant in rec.get("footprints", []):
+			var fp: Dictionary = fp_v
+			var wp: Vector3 = fp.get("pos", Vector3.ZERO)
+			var p1: Vector2 = project_world(wp)
+			if p1.x < -9000.0:
+				continue
+			if absf(p1.x - pos.x) > 90.0 or absf(p1.y - pos.y) > 90.0:
+				continue
+			var rad_w: float = float(fp.get("radius", 2.2))
+			var p2: Vector2 = project_world(wp + Vector3(rad_w, 0.0, 0.0))
+			var rad_px: float = maxf(9.0, p1.distance_to(p2) * 1.15)
+			var d: float = p1.distance_to(pos)
+			if d < rad_px and d < best_d:
+				# Prefer smaller footprints over the whole-settlement fallback marker.
+				var score: float = d - rad_px * 0.15
+				if score < best_d:
+					best_d = score
+					best = [int(fp.get("sid", sid_v)), str(fp.get("bid", ""))]
+	return best
+
+
+# ----------------------------------------------------------------- UPDATE --
+
+func _process(delta: float) -> void:
+	if host_map == null or viewport == null:
+		return
+	_ensure_cam()
+	if not _active or world == null:
+		return
+	# Keep the 3D layer aligned with the overlay when the window resizes.
+	if size != host_map.size:
+		position = Vector2.ZERO
+		size = host_map.size
+	var paused: bool = host_map.live_paused
+	if not _built:
+		return
+	if paused:
+		return
+	var dt: float = clampf(delta, 0.0, 0.05)
+	_time += dt
+	_sel_pulse = 0.5 + 0.5 * sin(_time * 3.0)
+	# Pending settlement rebuilds (at most one per frame).
+	if not _settle_dirty.is_empty():
+		var sid: int = _settle_dirty.pop_front()
+		var s: SettlementState = world.settlement(sid)
+		if s != null:
+			_rebuild_settlement(s)
+	if _pending_char_rebuild:
+		_pending_char_rebuild = false
+		_build_characters()
+	# Windmill sails.
+	if _anim_speed > 0.0 and not reduced_motion:
+		for f_v: Variant in _settle_nodes.values():
+			var rec: Dictionary = f_v
+			for fl_v: Variant in rec.get("flags", []):
+				var fl: Dictionary = fl_v
+				var node: MeshInstance3D = fl.get("node")
+				if node == null or not is_instance_valid(node):
+					continue
+				fl["angle"] = float(fl.get("angle", 0.0)) + dt * float(fl.get("speed", 0.6))
+				var fyaw: float = float(fl.get("yaw", 0.0))
+				node.transform = Transform3D(Basis(Vector3.UP, fyaw) * Basis(Vector3(0, 0, 1), float(fl["angle"])), fl.get("hub", Vector3.ZERO))
+	_update_characters(dt)
+	_update_marker()
+	_update_governor(delta)
+
+
+func _update_marker() -> void:
+	if marker_node == null or host_map == null or world == null or not _built:
+		return
+	var sel: Dictionary = host_map.selected
+	var t: String = str(sel.get("type", ""))
+	var target_wp: Vector3 = Vector3.ZERO
+	var radius: float = 4.0
+	var col: Color = Color(1.0, 0.84, 0.48, 0.92)
+	var found: bool = false
+	match t:
+		"settlement":
+			var s: SettlementState = world.settlement(int(sel.get("id", -1)))
+			if s != null:
+				var r_s: RegionState = world.region(s.region_id)
+				if r_s != null:
+					var c: Vector2 = TerrainKit3D.base_center(r_s)
+					target_wp = map_to_world(c.x, c.y, 0.28)
+					radius = TerrainKit3D.settle_radius_px(s) * 1.04
+					found = true
+		"building":
+			var sid_b: int = int(sel.get("sid", -1))
+			var bid_b: String = str(sel.get("id", ""))
+			var rec: Dictionary = _settle_nodes.get(sid_b, {})
+			for fp_v: Variant in rec.get("footprints", []):
+				var fp: Dictionary = fp_v
+				if str(fp.get("bid", "")) == bid_b:
+					var wp: Vector3 = fp.get("pos", Vector3.ZERO)
+					target_wp = Vector3(wp.x, terrain.height_at(clampf(wp.x - _map_origin().x, 0.0, map_w), clampf(wp.z - _map_origin().z, 0.0, map_h)) + 0.3, wp.z)
+					radius = float(fp.get("radius", 2.2)) * 1.12
+					found = true
+					break
+		"citizen":
+			var cp: Vector2 = citizen_map_pos(int(sel.get("sid", -1)), int(sel.get("id", -1)))
+			if cp.x > -0.5:
+				target_wp = map_to_world(cp.x, cp.y, 0.22)
+				radius = 0.85
+				found = true
+		"region":
+			var r2: RegionState = world.region(int(sel.get("id", -1)))
+			if r2 != null:
+				var c2: Vector2 = TerrainKit3D.base_center(r2)
+				target_wp = map_to_world(c2.x, c2.y, 0.35)
+				radius = 21.0
+				col = Color(1.0, 0.84, 0.48, 0.8)
+				found = true
+		"civ", "religion":
+			found = false
+		"army":
+			var a: ArmyState = world.army(int(sel.get("id", -1)))
+			if a != null:
+				var ra: RegionState = world.region(a.region_id)
+				if ra != null:
+					var ca: Vector2 = TerrainKit3D.base_center(ra)
+					target_wp = map_to_world(ca.x, ca.y, 0.35)
+					radius = 12.0
+					col = Color(1.0, 0.45, 0.35, 0.9)
+					found = true
+		"battle":
+			var b: BattleState = world.battle(int(sel.get("id", -1)))
+			if b != null:
+				var rb: RegionState = world.region(b.region_id)
+				if rb != null:
+					var cb: Vector2 = TerrainKit3D.base_center(rb)
+					target_wp = map_to_world(cb.x, cb.y, 0.35)
+					radius = 12.0
+					col = Color(1.0, 0.36, 0.3, 0.92)
+					found = true
+		"revolt":
+			var rv: RevoltState = world.revolt(int(sel.get("id", -1)))
+			if rv != null:
+				var cap: SettlementState = world.settlement(rv.capital_settlement_id)
+				if cap != null:
+					var rrv: RegionState = world.region(cap.region_id)
+					if rrv != null:
+						var crv: Vector2 = TerrainKit3D.base_center(rrv)
+						target_wp = map_to_world(crv.x, crv.y, 0.35)
+						radius = 12.0
+						col = Color(1.0, 0.5, 0.3, 0.9)
+						found = true
+	if not found:
+		marker_node.visible = false
+		return
+	marker_node.visible = true
+	marker_node.position = target_wp
+	var pulse: float = 1.0 + (0.025 * _sel_pulse if not reduced_motion else 0.0)
+	marker_node.scale = Vector3(radius * pulse, 1.0, radius * pulse)
+	marker_mat.albedo_color = col
+
+
+func _update_governor(delta: float) -> void:
+	if not auto_performance or DisplayServer.get_name() == "headless":
+		return
+	if _preset_low:
+		return
+	_gov_accum += delta
+	_gov_frames += 1
+	if _gov_accum < 1.0:
+		return
+	var avg_ms: float = _gov_accum / float(maxi(1, _gov_frames)) * 1000.0
+	_gov_accum = 0.0
+	_gov_frames = 0
+	if avg_ms > 20.5:
+		_gov_slow_streak += 1
+		_gov_fast_streak = 0
+	else:
+		_gov_slow_streak = 0
+		if avg_ms < 12.5:
+			_gov_fast_streak += 1
+		else:
+			_gov_fast_streak = 0
+	if _gov_slow_streak >= 2:
+		_gov_slow_streak = 0
+		if _dyn_scale > 0.56:
+			_dyn_scale = maxf(0.55, _dyn_scale - 0.08)
+			_apply_quality_now()
+			return
+		if not _dyn_shadows_off and shadows_enabled and _gov_slow_streak >= 0:
+			_dyn_shadows_off = true
+			_apply_quality_now()
+			_apply_shadow_flags()
+			return
+	if _gov_fast_streak >= 3:
+		_gov_fast_streak = 0
+		if _dyn_scale < 1.0:
+			_dyn_scale = minf(1.0, _dyn_scale + 0.05)
+			_apply_quality_now()
+
+
+func _apply_shadow_flags() -> void:
+	if sun != null:
+		sun.shadow_enabled = shadows_enabled and not _dyn_shadows_off
+	if settle_root != null:
+		for c: Node in settle_root.get_children():
+			var gi: GeometryInstance3D = c as GeometryInstance3D
+			if gi != null:
+				gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if (shadows_enabled and not _dyn_shadows_off) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if char_root != null:
+		for c2: Node in char_root.get_children():
+			var gi2: GeometryInstance3D = c2 as GeometryInstance3D
+			if gi2 != null:
+				gi2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if (shadows_enabled and not _dyn_shadows_off) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_apply_veg_quality()
+	_apply_quality_now()
+
+
+## Short diagnostic line for tests and the perf probe.
+func stats() -> Dictionary:
+	var tri: int = 0
+	if terrain != null:
+		tri += terrain.triangle_count()
+	var mm_count: int = 0
+	if veg_root != null:
+		for c: Node in veg_root.get_children():
+			var mmi: MultiMeshInstance3D = c as MultiMeshInstance3D
+			if mmi != null and mmi.multimesh != null:
+				mm_count += mmi.multimesh.instance_count
+	return {
+		"terrain_ready": terrain_ready, "built": _built, "terrain_tris": tri, "terrain_verts": terrain.surface_vertex_count() if terrain != null else 0,
+		"vegetation_instances": mm_count, "settlements": _settle_nodes.size(), "characters": _chars.size(),
+		"character_nodes": _char_nodes.size(), "char_variant_counts": _char_variant_counts.duplicate(), "quality": quality, "shadows": sun.shadow_enabled if sun != null else false,
+		"render_scale": viewport.scaling_3d_scale if viewport != null else 1.0, "dyn_scale": _dyn_scale,
+		"map_w": map_w, "map_h": map_h, "flags": _settle_nodes.size(),
+	}

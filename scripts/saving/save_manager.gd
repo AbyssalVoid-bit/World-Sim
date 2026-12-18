@@ -11,7 +11,8 @@ const DEFAULT_SETTINGS: Dictionary = {
 	"high_contrast": false, "colorblind": false, "reduced_motion": false,
 	"speed": 1, "font_scale": 1.0, "last_slot": "",
 	"graphics_quality": "high", "population_limit": 0, "show_citizens": true,
-	"show_weather": true
+	"show_weather": true, "shadows": true, "foliage_density": 1.0,
+	"render_scale": 1.0, "rich_people": true, "auto_performance": true
 }
 
 static var base_dir: String = "user://saves"
@@ -334,8 +335,10 @@ static func load_settings() -> Dictionary:
 	out["font_scale"] = clampf(float(out.get("font_scale", 1.0)), 0.85, 1.3)
 	out["speed"] = clampi(int(out.get("speed", 1)), 0, 3)
 	out["population_limit"] = clampi(int(out.get("population_limit", 0)), 0, 500000)
-	if not ["low", "medium", "high"].has(str(out.get("graphics_quality", "high"))):
+	if not ["low", "medium", "high", "custom"].has(str(out.get("graphics_quality", "high"))):
 		out["graphics_quality"] = "high"
+	out["foliage_density"] = clampf(float(out.get("foliage_density", 1.0)), 0.2, 1.0)
+	out["render_scale"] = clampf(float(out.get("render_scale", 1.0)), 0.55, 1.0)
 	return out
 
 

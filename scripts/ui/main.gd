@@ -874,6 +874,22 @@ func _input(event: InputEvent) -> void:
 			elif ke.keycode == KEY_0:
 				set_speed(0)
 				get_viewport().set_input_as_handled()
+			elif ke.keycode == KEY_Q:
+				if world_map != null:
+					world_map.rotate_view(deg_to_rad(-20.0))
+				get_viewport().set_input_as_handled()
+			elif ke.keycode == KEY_E:
+				if world_map != null:
+					world_map.rotate_view(deg_to_rad(20.0))
+				get_viewport().set_input_as_handled()
+			elif ke.keycode == KEY_PAGEUP:
+				if world_map != null:
+					world_map.tilt_view(deg_to_rad(5.0))
+				get_viewport().set_input_as_handled()
+			elif ke.keycode == KEY_PAGEDOWN:
+				if world_map != null:
+					world_map.tilt_view(deg_to_rad(-5.0))
+				get_viewport().set_input_as_handled()
 			elif ke.keycode == KEY_F:
 				fit_map()
 				get_viewport().set_input_as_handled()
