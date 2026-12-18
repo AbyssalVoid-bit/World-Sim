@@ -377,13 +377,21 @@ func _run() -> void:
 	var rm_arr: Array = view.terrain.river_mesh.surface_get_arrays(0)
 	var rm_idx: PackedInt32Array = rm_arr[Mesh.ARRAY_INDEX]
 	var rm_vs: PackedVector3Array = rm_arr[Mesh.ARRAY_VERTEX]
-	var rm_up: bool = rm_idx.size() > 0
+	# Godot front faces are clockwise seen from the outside: looking down on an
+	# up-facing ribbon, (b - a) x (c - a) must point down (-Y), while the
+	# supplied vertex normals point up (+Y).
+	var rm_front: bool = rm_idx.size() > 0 and rm_vs.size() > 0
 	for ri: int in range(0, rm_idx.size(), 3):
-		if (rm_vs[rm_idx[ri + 1]] - rm_vs[rm_idx[ri]]).cross(rm_vs[rm_idx[ri + 2]] - rm_vs[rm_idx[ri]]).y <= 0.0:
-			rm_up = false
+		if (rm_vs[rm_idx[ri + 1]] - rm_vs[rm_idx[ri]]).cross(rm_vs[rm_idx[ri + 2]] - rm_vs[rm_idx[ri]]).y >= 0.0:
+			rm_front = false
 			break
-	if not rm_up:
-		_fail("river ribbon triangles do not face upward")
+	var rm_norms: PackedVector3Array = rm_arr[Mesh.ARRAY_NORMAL]
+	for rn: Vector3 in rm_norms:
+		if rn.y < 0.9:
+			rm_front = false
+			break
+	if not rm_front:
+		_fail("river ribbon triangles are not clockwise up-facing front faces with up normals")
 	var river_probe_ok: bool = false
 	var river_probe_info: String = ""
 	for rv: RegionState in gm_world.regions:
@@ -623,11 +631,14 @@ func _run() -> void:
 	pts_terrain.build(pw, "high")
 	var p_dry: int = -1
 	var p_river_free: int = -1
+	var p_town: int = -1
 	for p_rid: RegionState in pw.regions:
 		if p_rid.land and p_rid.settlement_id < 0 and not p_rid.river and p_dry < 0:
 			p_dry = p_rid.id
 		if p_rid.land and p_rid.settlement_id < 0 and p_rid.river and p_river_free < 0:
 			p_river_free = p_rid.id
+		if p_rid.land and p_rid.settlement_id >= 0 and not p_rid.river and p_town < 0:
+			p_town = p_rid.id
 	if p_dry >= 0 and p_river_free >= 0:
 		var pf_ok: bool = bool(GodMode.terraform(pw, p_dry, "river").get("ok", false))
 		if pf_ok and pts_terrain.begin_patch([p_dry]):
@@ -637,6 +648,12 @@ func _run() -> void:
 		if pf_ok2 and pts_terrain.begin_patch([p_river_free]):
 			while not pts_terrain.step_patch(1 << 30):
 				pass
+		var pf_ok3: bool = false
+		if p_town >= 0:
+			pf_ok3 = bool(GodMode.terraform(pw, p_town, "river").get("ok", false))
+			if pf_ok3 and pts_terrain.begin_patch([p_town]):
+				while not pts_terrain.step_patch(1 << 30):
+					pass
 		var fresh_t: TerrainKit3D = TerrainKit3D.new()
 		fresh_t.build(pw, "high")
 		var max_dh: float = 0.0
@@ -663,7 +680,7 @@ func _run() -> void:
 		elif fresh_t.river_mesh != null or pts_terrain.river_mesh != null:
 			max_dr = 999.0
 		print("river patch vs fresh rebuild: max_h=", max_dh, " max_v=", max_dv, " max_c=", max_dc, " max_mask=", max_dm, " max_river_mesh=", max_dr)
-		if not pf_ok or not pf_ok2:
+		if not pf_ok or not pf_ok2 or (p_town >= 0 and not pf_ok3):
 			_fail("river patch equivalence edits failed")
 		if max_dh > 0.001 or max_dv > 0.001 or max_dc > 0.001 or max_dm > 0.001 or max_dr > 0.001:
 			_fail("river patch refresh differs from a fresh full rebuild")

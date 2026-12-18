@@ -669,14 +669,21 @@ overlay positions and clicks match the picture in 3D and in headless tests.
   unions the river carve reach of every river path whose flow touches the patch
   (`_p_cgx0.._p_cgy1`), resets and re-carves those rows, rebuilds the ribbon mesh, and
   recomputes vertices, normals and density colours over the expanded rect
-  (`_p_gx0.._p_gy1`); `finish_patch` uploads both meshes. `WorldState.invalidate_terrain(rid)`
+  (`_p_gx0.._p_gy1`); the mesh upload runs as its own final stage (`_p_stage == 4`) so row
+  work stays inside the 4.2 ms slice budget; `finish_patch` uploads both meshes.
+  `WorldState.invalidate_terrain(rid)`
   (called by `GodMode.terraform`) bumps `_terrain_rev` and records the district in
   `_terrain_dirty_regions` (or `_terrain_dirty_all` when no district is named);
   `take_terrain_edits()` hands the list to the 3D view.
 - River rendering: `WorldView3D` owns a `river_node` (`MeshInstance3D`) with `mat_river`, a
-  clone of the sea water shader (wave height 0.035, alpha 0.9, lighter tint), built and
-  synced from `TerrainKit3D.river_mesh` after each terrain build or patch; vegetation scatter
-  skips cells with `river_strength_at > 0.15`; stats report `river_districts` and
+  river variant of `water.gdshader` (wave height 0.035, alpha 0.9, lighter tint), built and
+  synced from `TerrainKit3D.river_mesh` after each terrain build or patch. Ribbon strip and
+  pool triangles are wound clockwise seen from above (Godot front faces) with upward
+  normals, so `cull_back` keeps them visible from the overhead camera. Both water materials
+  come from `_make_water_material(is_river)` and share `_set_water_time` and
+  `_set_water_sparkle`; `water.gdshader` multiplies `TIME` by `time_scale` so `Reduced
+  motion` stops sea and river animation and data layers dim both sparkle values. Vegetation
+  scatter skips cells with `river_strength_at > 0.15`; stats report `river_districts` and
   `river_mesh_tris`.
 - `nature_kit.gd`: tree (broadleaf, conifer, palm, acacia, two variants each), bush, rock,
   grass and flower meshes with vertex colours and wind weights in `UV2.x`, plus
@@ -704,7 +711,8 @@ overlay positions and clicks match the picture in 3D and in headless tests.
   append to packed vertex arrays; `commit()` builds a non-indexed `ArrayMesh`.
 - Shaders in `scripts/world3d/shaders/`: `world_lit` (vertex colours, emission, wind sway,
   per-instance tint), `terrain` (vertex colours plus tiling noise detail), `water` (animated
-  procedural surface), `character` (palette lookup and limb animation from `INSTANCE_CUSTOM`).
+  procedural surface with a `time_scale` multiplier for sea and rivers), `character` (palette
+  lookup and limb animation from `INSTANCE_CUSTOM`).
 - `MultiMesh` vegetation and crowds enable `use_colors` with white instance colours because
   Godot 4.8 Compatibility renders vertex colours black when custom data is used without
   instance colours (godotengine/godot#125906).

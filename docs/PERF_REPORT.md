@@ -131,63 +131,66 @@ output is in `docs/perf_3d_probe.txt`. All times are CPU wall time in millisecon
 
 Columns: the first working 3D build, the pass before the audit follow-up (tree level of
 detail, 30 head presets), and the latest run, which adds the 3D river channels, the Carve
-River patch and the river build stage rows. The latest run landed on a more loaded VM slice
-than the previous one and measured about 1.3-1.5x its wall time for unchanged work, so
-absolute times on this shared VM vary by up to about 2x between runs; compare rows within
-one run. The terrain code now also keeps flat pre-river heights, carves river channels and
-patches the ribbon mesh.
+River patch, the river build stage rows and the patch upload as its own slice. Absolute
+times on this shared VM vary by up to about 2x between runs; compare rows within one run.
+The terrain code now also keeps flat pre-river heights, carves river channels and patches
+the ribbon mesh.
 
 | Work item | First 3D build | Before follow-up | Latest run | Notes |
 |---|---:|---:|---:|---|
-| Terrain, standard world, High | 2057.9 | 439.2 | 299.0 | 85,986 triangles (was 112,350), includes rivers |
-| Terrain, standard world, Medium / Low | 1366.0 / 701.3 | 294.4 / 175.0 | 182.0 / 108.1 | 55,350 / 32,870 triangles |
-| Terrain, large world, High / Medium / Low | 3337.0 / 2261.3 / 1088.6 | 684.4 / 481.9 / 306.2 | 454.5 / 284.7 / 211.2 | 128,100 / 82,320 / 48,816 triangles |
-| Large world build, frames / wall time | one blocking build | 87 frames / 1000 ms | 66 frames / 653 ms | staged in 6-7 ms slices; includes the river stage; no single frame stalls |
-| Title backdrop build | - | 59 frame slices | 44 frame slices | |
-| 40 settlement meshes total / worst town | - | 170.6 / 12.6 | 152.4 / 11.7 | one mesh per town, 75,605 triangles total |
-| Character kit, 8 silhouettes (head 0 each) | 23.0 | 14.9 | 13.2 | 6,226 triangles for one of each; up to 30 head meshes are built on demand and cached |
-| Palette strip for 512 people | 0.6 | 0.6 | 0.4 | 4096 x 1 texture |
-| Appearance rules for 160 citizens | 3.1 | 3.0 | 2.6 | deterministic looks, including the head preset |
+| Terrain, standard world, High | 2057.9 | 439.2 | 276.2 | 85,986 triangles (was 112,350), includes rivers |
+| Terrain, standard world, Medium / Low | 1366.0 / 701.3 | 294.4 / 175.0 | 180.1 / 106.9 | 55,350 / 32,870 triangles |
+| Terrain, large world, High / Medium / Low | 3337.0 / 2261.3 / 1088.6 | 684.4 / 481.9 / 306.2 | 415.9 / 299.9 / 163.7 | 128,100 / 82,320 / 48,816 triangles |
+| Large world build, frames / wall time | one blocking build | 87 frames / 1000 ms | 64 frames / 692 ms | staged in 6-7 ms slices; includes the river stage; no single frame stalls |
+| Title backdrop build | - | 59 frame slices | 43 frame slices | |
+| 40 settlement meshes total / worst town | - | 170.6 / 12.6 | 116.1 / 6.6 | one mesh per town, 75,605 triangles total |
+| Character kit, 8 silhouettes (head 0 each) | 23.0 | 14.9 | 13.7 | 6,226 triangles for one of each; up to 30 head meshes are built on demand and cached |
+| Palette strip for 512 people | 0.6 | 0.6 | 0.6 | 4096 x 1 texture |
+| Appearance rules for 160 citizens | 3.1 | 3.0 | 2.7 | deterministic looks, including the head preset |
 | Per-frame crowd update (206 people) | 0.78 | 0.94 | 0.52 | under 1 ms; 0 when citizens are hidden |
 | Per-frame camera update (cached) / selection ring | 0.0 / 0.004 | 0.0 / 0.004 | 0.0 / 0.004 | camera math runs only when pan, zoom or yaw changes |
-| Citizen pick / building pick | 0.70 / 0.60 | 1.03 / 0.46 | 0.56 / 0.38 | per click |
-| Project all 1,500 districts onto the screen (large map 50 x 30) | 5.2 | 5.12 | 4.08 | only on selection passes, not every frame |
-| 60 simulated years, large world | 11,410 | 10,534 | 8,143 | simulation code unchanged by the renderer; spread is VM load |
-| Resync the 3D view after 60 years | 345 ms / 39 frames | 311 ms / 39 frames | 311.6 ms / 39 frames | one town rebuild per frame |
-| River stage inside a large High terrain build | - | - | 53.4 | of 454.5 ms total: heights 318.1, flatten 1.9, rivers 53.4, vertices 68.2, finish 13.0 |
-| God Mode terrain edit, one district next to towns (large world) | - | - | 19.0 | 2,280 of 64,584 vertex cells (676 height cells), 3 towns touched, 3 time slices of 4.2 ms (longest 8.0 ms) |
-| Carve River edit, one free district (large world) | - | - | 13.0 | adds 1 curve (52 to 53 districts, 1,200 to 1,224 ribbon triangles), 2 time slices of 4.2 ms (longest 8.0 ms), 1,309 of 64,584 cells marked by the river mask |
-| Vegetation refresh after an edit (grown large world) | - | - | 229.0 | 19,706 instances in 491 chunks, 62 slices of 3.5 ms (longest 4.0 ms) |
+| Citizen pick / building pick | 0.70 / 0.60 | 1.03 / 0.46 | 0.53 / 0.36 | per click |
+| Project all 1,500 districts onto the screen (large map 50 x 30) | 5.2 | 5.12 | 4.02 | only on selection passes, not every frame |
+| 60 simulated years, large world | 11,410 | 10,534 | 7,786 | simulation code unchanged by the renderer; spread is VM load |
+| Resync the 3D view after 60 years | 345 ms / 39 frames | 311 ms / 39 frames | 292.8 ms / 39 frames | one town rebuild per frame |
+| River stage inside a large High terrain build | - | - | 39.2 | of 415.9 ms total: heights 297.0, flatten 1.7, rivers 39.2, vertices 64.1, finish 13.9 |
+| God Mode terrain edit, one district next to towns (large world) | - | - | 14.0 | `begin_patch` 0.1 plus `step_patch` 2,280 of 64,584 vertex cells (676 height cells), 3 towns touched, 3 slices of 4.2 ms (longest 4.0 ms, upload in its own slice) |
+| Carve River edit, one free district (large world) | - | - | 10.0 | `begin_patch` 0.1 plus `step_patch` adds 1 curve (52 to 53 districts, 1,200 to 1,224 ribbon triangles), 2 slices (longest 6.0 ms, upload slice), 1,309 of 64,584 cells carry river mask > 0.01 after the edit |
+| Vegetation refresh after an edit (grown large world) | - | - | 199.0 | 19,706 instances in 491 chunks, 55 slices of 3.5 ms (longest 4.0 ms) |
 
 Scene complexity on the grown large world (High): 128,100 terrain triangles, 19,256
 vegetation instances in 491 MultiMesh batches (19,706 after 60 years of forest growth),
 40 settlement meshes plus 15 mill sail meshes, 24 character MultiMeshes (body shape x head
 preset) for 206 people, 44 smoke particle nodes, 2 water meshes (sea plane and river
-ribbon): about 618 draw batches in the whole world, of which only the part inside the camera
-frustum and visibility ranges is drawn. Foliage chunks were merged from 716 to 402 batches
-before the follow-up, and GPU particle smoke was replaced with CPU particles for WebGL 2
-compatibility.
+ribbon): the probe counts 617 draw batches, plus the river ribbon mesh (about 618 in the
+whole world), of which only the part inside the camera frustum and visibility ranges is
+drawn. Foliage chunks were merged from 716 to 402 batches before the follow-up, and GPU
+particle smoke was replaced with CPU particles for WebGL 2 compatibility.
 
 **In-place terrain refresh and 3D rivers (God Mode follow-ups):** sinking a bay, raising
 land, lifting mountains or carving a river in God Mode no longer waits for a save and load.
 `tests/perf_3d_probe.gd` sinks a free district next to towns with `GodMode.terraform` and
-times the patch on the large 50 x 30 terrain: `begin_patch` + `step_patch` in 4.2 ms slices
-took 19.0 ms total over three slices (longest 8.0 ms on this loaded run), covering 2,280 of
-64,584 vertex cells (676 height cells) and 3 touched towns. A separate Carve River edit took
-13.0 ms over two slices and added one river curve (52 to 53 districts, 1,200 to 1,224
-ribbon triangles) with 1,309 of 64,584 cells marked by the river mask. Development checks
-and `tests/world3d_smoke.gd` compared the patched terrain with a fresh full build after
-sinking a bay, raising land, lifting mountains, carving and flooding rivers, including a
-district next to a town: heights, vertices, colours, river mask and ribbon vertices were
-identical (0.0 difference). On the large High world the river stage took 53.4 ms inside the
-454.5 ms build in the probe run (heights 318.1, flatten 1.9, rivers 53.4, vertices 68.2,
-finish 13.0 ms; a separate run measured 33 ms inside 375 ms), staged in the same 6-7 ms
+times the patch on the large 50 x 30 terrain: `begin_patch` took 0.1 ms, then `step_patch`
+in 4.2 ms slices took 14.0 ms total over three slices (longest 4.0 ms, with the mesh upload
+in its own final slice), covering 2,280 of 64,584 vertex cells (676 height cells) and 3
+touched towns. A separate Carve River edit took 0.1 ms in `begin_patch` and 10.0 ms over two
+slices (longest 6.0 ms, the upload slice), adding one river curve (52 to 53 districts, 1,200
+to 1,224 ribbon triangles); 1,309 of 64,584 cells carry river mask > 0.01 after the edit
+for all 53 curves. Development checks and `tests/world3d_smoke.gd` compared the patched
+terrain with a fresh full build after sinking a bay, raising land, lifting mountains,
+carving and flooding rivers, and carving a river through a town site: heights, vertices,
+colours, river mask and ribbon vertices were identical (0.0 difference). On the large High
+world the river stage took 39.2 ms inside the 415.9 ms build in the probe run (heights
+297.0, flatten 1.7, rivers 39.2, vertices 64.1, finish 13.9 ms), staged in the same 6-7 ms
 slices. The vegetation refresh that follows an edit is time-sliced too: on the grown large
-world (19,706 instances in 491 chunks after 60 years of forest growth) it took 229.0 ms in
-total over 62 slices with a longest slice of 4.0 ms, stepped at 3.5 ms per frame from
+world (19,706 instances in 491 chunks after 60 years of forest growth) it took 199.0 ms in
+total over 55 slices with a longest slice of 4.0 ms, stepped at 3.5 ms per frame from
 `_process`. Towns touched by the edit rebuild one per frame at the settlement rebuild cost
 above. While a patch spans more than one frame, picking and the camera keep using the
-pre-patch heights until the new mesh uploads.
+pre-patch heights until the new mesh uploads. The river ribbon triangles are wound
+clockwise from above (Godot front faces) with upward normals; an internal audit caught that
+the first winding was reversed for `cull_back`, and the smoke test now enforces the
+front-face direction.
 
 **Tree level of detail** (follow-up): each tree chunk now also holds the low-detail tree
 meshes for the same trees. Full trees (153-233 triangles, two variants per kind) draw only

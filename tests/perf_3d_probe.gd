@@ -164,7 +164,10 @@ func _run() -> void:
 	patch_rid = patch_near_town if patch_near_town >= 0 else patch_any
 	if patch_rid >= 0:
 		var p_edit: Dictionary = GodMode.terraform(world, patch_rid, "make_bay")
-		if bool(p_edit.get("ok", false)) and tk_hi.begin_patch([patch_rid]):
+		var t_pb: int = Time.get_ticks_usec()
+		var p_begin_ok: bool = bool(p_edit.get("ok", false)) and tk_hi.begin_patch([patch_rid])
+		_p("terrain_patch_begin_ms", snappedf(float(Time.get_ticks_usec() - t_pb) / 1000.0, 0.1))
+		if p_begin_ok:
 			var t_patch: int = Time.get_ticks_usec()
 			var patch_slices: int = 0
 			var patch_max_slice: float = 0.0
@@ -190,7 +193,10 @@ func _run() -> void:
 			break
 	if riv_rid >= 0:
 		var r_edit: Dictionary = GodMode.terraform(world, riv_rid, "river")
-		if bool(r_edit.get("ok", false)) and tk_hi.begin_patch([riv_rid]):
+		var t_rb: int = Time.get_ticks_usec()
+		var r_begin_ok: bool = bool(r_edit.get("ok", false)) and tk_hi.begin_patch([riv_rid])
+		_p("river_patch_begin_ms", snappedf(float(Time.get_ticks_usec() - t_rb) / 1000.0, 0.1))
+		if r_begin_ok:
 			var t_rp: int = Time.get_ticks_usec()
 			var r_slices: int = 0
 			var r_max_slice: float = 0.0

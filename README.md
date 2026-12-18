@@ -87,9 +87,9 @@ an internet connection. Keep the files together in one folder.
   it happened (with clickable earlier entries), what happened at once, and what followed.
 - **A living 3D world.** The map is a real lit 3D scene: terrain built from district data
   with hills, curved beaches, lakes, sea and carved water channels for the simulation's river
-  districts; instanced forests of broadleaf, conifer, palm
-  and acacia trees, bushes, rocks, grass and flowers that sway in the wind, with low-detail
-  tree meshes for distant views; and one merged mesh per settlement with distinct houses,
+  districts; instanced forests of broadleaf, conifer, palm and acacia trees, bushes, rocks,
+  grass and flowers that sway in the wind, with low-detail tree meshes for distant views;
+  and one merged mesh per settlement with distinct houses,
   workshops, temples, barns, mills with turning sails, chimney smoke, crop fields, fences,
   livestock and Great Work monuments. People are modeled 3D humans with individual faces,
   several hair styles, hats and beards, layered clothing and tools, dressed from their

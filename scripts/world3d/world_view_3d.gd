@@ -295,27 +295,49 @@ func _setup_environment() -> void:
 	viewport.add_child(env_node)
 
 
+## Shared setup for the sea and river water materials so both follow the
+## same motion and sparkle state.
+func _make_water_material(is_river: bool) -> ShaderMaterial:
+	var m: ShaderMaterial = ShaderMaterial.new()
+	m.shader = load(SHADER_WATER)
+	m.set_shader_parameter("noise_tex", noise_tex)
+	m.set_shader_parameter("time_scale", 1.0)
+	if is_river:
+		m.set_shader_parameter("wave_height", 0.035)
+		m.set_shader_parameter("alpha", 0.9)
+		m.set_shader_parameter("sparkle", 0.3)
+		m.set_shader_parameter("deep_color", Color(0.05, 0.23, 0.30))
+		m.set_shader_parameter("shallow_color", Color(0.20, 0.53, 0.57))
+	else:
+		m.set_shader_parameter("wave_height", 0.3)
+		m.set_shader_parameter("alpha", 0.86)
+		m.set_shader_parameter("sparkle", 0.55)
+	return m
+
+
+func _set_water_time(scale_v: float) -> void:
+	if mat_water != null:
+		mat_water.set_shader_parameter("time_scale", scale_v)
+	if mat_river != null:
+		mat_river.set_shader_parameter("time_scale", scale_v)
+
+
+func _set_water_sparkle(layer: String) -> void:
+	var dim: float = 1.0 if layer == "terrain" or layer == "political" else 0.545
+	if mat_water != null:
+		mat_water.set_shader_parameter("sparkle", 0.55 * dim)
+	if mat_river != null:
+		mat_river.set_shader_parameter("sparkle", 0.3 * dim)
+
+
 func _setup_materials() -> void:
 	mat_terrain = ShaderMaterial.new()
 	mat_terrain.shader = load(SHADER_TERRAIN)
 	mat_terrain.set_shader_parameter("detail_tex", noise_tex)
 	mat_terrain.set_shader_parameter("detail_strength", 0.6)
 	mat_terrain.set_shader_parameter("snow_line", 0.0)
-	mat_water = ShaderMaterial.new()
-	mat_water.shader = load(SHADER_WATER)
-	mat_water.set_shader_parameter("noise_tex", noise_tex)
-	mat_water.set_shader_parameter("time_scale", 1.0)
-	mat_water.set_shader_parameter("wave_height", 0.3)
-	mat_water.set_shader_parameter("alpha", 0.86)
-	mat_water.set_shader_parameter("sparkle", 0.55)
-	mat_river = ShaderMaterial.new()
-	mat_river.shader = load(SHADER_WATER)
-	mat_river.set_shader_parameter("noise_tex", noise_tex)
-	mat_river.set_shader_parameter("wave_height", 0.035)
-	mat_river.set_shader_parameter("alpha", 0.9)
-	mat_river.set_shader_parameter("sparkle", 0.3)
-	mat_river.set_shader_parameter("deep_color", Color(0.05, 0.23, 0.30))
-	mat_river.set_shader_parameter("shallow_color", Color(0.20, 0.53, 0.57))
+	mat_water = _make_water_material(false)
+	mat_river = _make_water_material(true)
 	mat_world = ShaderMaterial.new()
 	mat_world.shader = load(SHADER_LIT)
 	mat_world.set_shader_parameter("wind_strength", 0.0)
@@ -426,8 +448,7 @@ func _apply_quality_now() -> void:
 		sun.directional_shadow_max_distance = 420.0 if quality == "high" else 260.0
 	var scale_f: float = render_scale * _dyn_scale
 	viewport.scaling_3d_scale = clampf(scale_f, 0.5, 1.0)
-	if mat_water != null:
-		mat_water.set_shader_parameter("time_scale", 0.0 if reduced_motion else 1.0 * _anim_speed)
+	_set_water_time(0.0 if reduced_motion else 1.0 * _anim_speed)
 	if mat_veg != null:
 		mat_veg.set_shader_parameter("wind_speed", 0.0 if reduced_motion else 1.0)
 		mat_veg.set_shader_parameter("wind_strength", 0.0 if reduced_motion else 0.075)
@@ -919,9 +940,8 @@ func _apply_layer_internal(layer: String) -> void:
 		terrain_node.mesh = terrain.mesh
 		terrain.apply_layer_colors(layer, cols, mix_amount)
 		terrain_node.mesh = terrain.mesh
-	if water_node != null:
-		# Data layers dim the sea a little so the tinted land reads clearly.
-		mat_water.set_shader_parameter("sparkle", 0.55 if layer == "terrain" or layer == "political" else 0.3)
+	# Data layers dim the sea and river sparkle so tinted land reads clearly.
+	_set_water_sparkle(layer)
 
 
 # ------------------------------------------------------------ VEGETATION --

@@ -659,7 +659,7 @@ func step_flatten(budget_usec: int) -> bool:
 # --------------------------------------------------------------- RIVERS --
 
 ## Town centres stay dry: rivers fade out inside the built-up footprint and
-## fields, then carve normally again outside it.
+## its fringe, then carve normally again outside it.
 func _build_town_zones() -> void:
 	_town_zones.clear()
 	if world == null:
@@ -675,8 +675,9 @@ func _build_town_zones() -> void:
 
 ## Builds one river curve per river district from the simulation data: a
 ## quadratic curve from the district centre to its flow_to neighbour, with
-## the same sideways bend as the 2D map river. A district without a target
-## (or with no lower neighbour) gets a small pool at its centre.
+## the same sideways bend as the 2D map river. A district without a flow
+## target falls back to its first non-lake sea neighbour; if none exists it
+## gets a small pool at its centre.
 func _build_river_paths() -> void:
 	river_paths.clear()
 	if world == null or flat_heights.size() != cols * rows:
@@ -914,9 +915,10 @@ func _rebuild_river_mesh() -> void:
 				vs.append(_wpos(q.x, q.y, yw))
 				ns.append(Vector3.UP)
 			for i: int in range(segs):
+				# Clockwise seen from above (Godot front faces), normal up.
 				idxs.append(base_p)
-				idxs.append(base_p + 1 + ((i + 1) % segs))
 				idxs.append(base_p + 1 + i)
+				idxs.append(base_p + 1 + ((i + 1) % segs))
 			continue
 		var n: int = pts.size()
 		if n < 2:
@@ -947,12 +949,13 @@ func _rebuild_river_mesh() -> void:
 			var b_i: int = a_i + 1
 			var c_i: int = a_i + 2
 			var d_i: int = a_i + 3
+			# Clockwise seen from above (Godot front faces), normal up.
 			idxs.append(a_i)
-			idxs.append(b_i)
 			idxs.append(c_i)
 			idxs.append(b_i)
+			idxs.append(b_i)
+			idxs.append(c_i)
 			idxs.append(d_i)
-			idxs.append(c_i)
 	if vs.is_empty():
 		return
 	var arr: Array = []
@@ -1212,12 +1215,16 @@ func step_patch(budget_usec: int) -> bool:
 				continue
 			_carve_row(_p_cy, _p_cgx0, _p_cgx1)
 			_p_cy += 1
-		else:
+		elif _p_stage == 3:
 			if _p_vy > _p_gy1:
-				finish_patch()
-				return true
+				# Final upload runs in its own slice so row work stays in budget.
+				_p_stage = 4
+				continue
 			_vertex_row_range(_p_vy, _p_gx0, _p_gx1)
 			_p_vy += 1
+		else:
+			finish_patch()
+			return true
 		if Time.get_ticks_usec() - t0 >= budget_usec:
 			return false
 	return true

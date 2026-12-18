@@ -305,6 +305,7 @@ func _run() -> void:
 			_fail("could not switch to the political layer before the modal terrain edits")
 		var forest_before: float = free_r.forest
 		var paths_before: int = v3.terrain.river_path_count() if (v3 != null and v3.terrain != null) else 0
+		var tris_before: int = v3.terrain.river_triangle_count() if (v3 != null and v3.terrain != null) else 0
 		app.set_selection({"type": "region", "id": free_r.id})
 		app.open_modal("god")
 		await process_frame
@@ -314,7 +315,8 @@ func _run() -> void:
 		await process_frame
 		if free_r.biome != "mountains":
 			_fail("Raise Mountains button did not change biome")
-		# Two more edits in the same modal: all patches must run in order.
+		# Two more edits in the same modal; they may share one queued patch,
+		# and the final 3D terrain must show both.
 		_press("Grow Forest")
 		_press("Carve River")
 		var wf4: int = 0
@@ -335,11 +337,19 @@ func _run() -> void:
 				_fail("Raise Mountains did not lift 3D terrain while the modal was open (%.2f -> %.2f)" % [h3_before, h3_after])
 			if v3.terrain.current_layer != "political" or v3._layer != "political":
 				_fail("political layer tint was lost after the modal terrain edits")
-			if v3.terrain.river_path_count() <= paths_before or v3.terrain.river_path_points(free_r.id).size() < 2:
+			var rpts3: PackedVector2Array = v3.terrain.river_path_points(free_r.id)
+			if v3.terrain.river_path_count() <= paths_before or rpts3.size() < 2:
 				_fail("Carve River in the God modal did not add a 3D river curve")
+			var r_str3: float = 0.0
+			for rp3: Vector2 in rpts3:
+				r_str3 = maxf(r_str3, v3.terrain.river_strength_at(rp3.x, rp3.y))
+			if r_str3 < 0.5:
+				_fail("Carve River in the God modal did not carve the 3D channel (strength %.2f)" % r_str3)
+			if v3.terrain.river_triangle_count() <= tris_before:
+				_fail("Carve River in the God modal did not grow the river water mesh")
 			if v3.river_node == null or v3.river_node.mesh == null:
 				_fail("river water node is missing after Carve River in the God modal")
-			print("god modal 3D terrain refresh: h ", snappedf(h3_before, 0.01), " -> ", snappedf(h3_after, 0.01), " frames=", wf4, " patches=", v3._terrain_patch_count - p3_before, " rivers=", v3.terrain.river_path_count())
+			print("god modal 3D terrain refresh: h ", snappedf(h3_before, 0.01), " -> ", snappedf(h3_after, 0.01), " frames=", wf4, " patches=", v3._terrain_patch_count - p3_before, " rivers=", v3.terrain.river_path_count(), " strength=", snappedf(r_str3, 0.01), " tris=", v3.terrain.river_triangle_count())
 		app.close_modal()
 		await process_frame
 		app.set_layer("terrain")
