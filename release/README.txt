@@ -22,9 +22,9 @@ layers, the inspector, the Chronicle, the Atlas and saving. The in-game
 "How to Play" button has the same guide.
 
 Quick keys: Space pauses or resumes; 0, 1, 2, 3 set the speed; F fits the
-map; T opens the Chronicle; G opens God Tools (God Mode only); Esc closes
-a window, or returns to the world overview, or pauses time when already
-on the overview.
+map; T opens the Chronicle; G opens God Tools (God Mode only); / opens
+Find for realms and settlements; Esc closes a window, or returns to the
+world overview, or pauses time when already on the overview.
 
 SAVES
 -----

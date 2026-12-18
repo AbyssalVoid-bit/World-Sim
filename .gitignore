@@ -17,3 +17,8 @@ Thumbs.db
 *.swp
 .idea/
 .vscode/
+
+# Requested clean Windows release folder and alias archive
+Worldseed_Windows/
+Worldseed_Windows.zip
+Worldseed_Windows.zip.sha256

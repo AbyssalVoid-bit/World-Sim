@@ -250,9 +250,13 @@ func _build_rail() -> void:
 		_layer_buttons[lid] = b
 		col.add_child(b)
 	col.add_child(UIKit.spacer(true))
-	var hint: Label = UIKit.label("Scroll to zoom\nDrag to pan\nClick to inspect\nDouble-click to focus\nZoom in for citizens", 10, UITheme.faint())
+	var hint: Label = UIKit.label("Scroll to zoom\nDrag to pan\nClick to inspect\nDouble-click to focus\nPress / to find\nZoom in for citizens", 10, UITheme.faint())
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	col.add_child(UIKit.margin(hint, 4, 4, 2, 4))
+	var find_btn: Button = UIKit.small_button("Find…", "ghost", 11)
+	find_btn.tooltip_text = "Find a realm, settlement, ruler, or culture on the map ( / )"
+	find_btn.pressed.connect(func() -> void: app.open_modal("find"))
+	col.add_child(find_btn)
 	var fit_btn: Button = UIKit.small_button("Fit Map", "ghost", 11)
 	fit_btn.pressed.connect(func() -> void: app.fit_map())
 	col.add_child(fit_btn)

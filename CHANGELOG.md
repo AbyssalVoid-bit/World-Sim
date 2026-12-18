@@ -8,6 +8,17 @@ All notable changes to WORLDSEED are recorded here. The format follows
 
 ### Added
 
+- **Find a realm or settlement (`/` or the left-rail Find… button):** a new directory dialog
+  searches living realms and settlements as you type. Realm results match the realm name,
+  ruler name or culture; settlement results match the settlement name or realm name. Each row
+  shows the realm, government, ruler or people, and live counts cover results and the no-match
+  message. Choose **Show** (or press Enter for the first match) to close the dialog, select the
+  result, release any camera follow and move the camera to the settlement or realm capital. Each
+  group lists at most 50 rows and adds a hint to narrow the search when it cuts the list. The
+  last query stays selected when the dialog reopens, and Escape closes it. `tests/ui_smoke.gd`
+  checks opening, live filtering, no-match and empty-query counts, settlement and realm jumps,
+  follow release and the camera zoom target. The web build was checked in the browser
+  (`docs/screenshots/find-dialog.png`).
 - **Download and play on Windows:** the repository root now holds
   `Worldseed-Windows-x64.zip` (about 37 MiB), a complete single-file Windows 64-bit build of
   0.11.0 with its embedded game data, `Play Worldseed.bat`, `README.txt`, `USER-GUIDE.md`,

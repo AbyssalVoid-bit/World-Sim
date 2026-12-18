@@ -54,8 +54,9 @@ func _run() -> void:
 	app.step_months(24)
 	await process_frame
 	print("after 24 months: year=", app.world.year, " settlements=", app.world.settlements.size(), " events=", app.world.events.size())
+	await _check_find(app)
 	# Every game modal.
-	for m2: String in ["powers", "overview", "chronicle", "pause", "save", "load", "settings", "help"]:
+	for m2: String in ["powers", "overview", "chronicle", "pause", "save", "load", "settings", "help", "find"]:
 		app.open_modal(m2)
 		await process_frame
 		await process_frame
@@ -141,6 +142,63 @@ func _run() -> void:
 	print("UI SMOKE DONE errors=", errors.size())
 	_clean_test_dir()
 	quit(0 if errors.is_empty() else 1)
+
+
+func _check_find(app: WorldseedApp) -> void:
+	var world: WorldState = app.world
+	if world == null or app.overlays == null:
+		_fail("find check has no world or overlays")
+		return
+	var target: SettlementState = world.settlements[0]
+	var query: String = target.name.substr(0, maxi(3, target.name.length() / 2)).to_lower()
+	app.open_modal("find")
+	await process_frame
+	await process_frame
+	if app.overlays._find_edit == null or app.overlays._find_status == null or app.overlays._find_list == null:
+		_fail("find dialog controls missing")
+		return
+	if str(app.modal) != "find":
+		_fail("find dialog did not open")
+	app.overlays._find_edit.text = query
+	app.overlays._find_edit.text_changed.emit(query)
+	await process_frame
+	var status: String = app.overlays._find_status.text
+	if not status.contains("result") and not status.contains("results"):
+		_fail("find status did not report results for query %s: %s" % [query, status])
+	app.overlays._on_find_changed("zzzz-no-such-place")
+	await process_frame
+	if not app.overlays._find_status.text.begins_with("0 results"):
+		_fail("find no-match status wrong: " + app.overlays._find_status.text)
+	app.overlays._on_find_changed("")
+	await process_frame
+	if not app.overlays._find_status.text.contains("realms") or not app.overlays._find_status.text.contains("settlements"):
+		_fail("find empty-query status wrong: " + app.overlays._find_status.text)
+	var all_status: String = app.overlays._find_status.text
+	app.toggle_follow({"type": "settlement", "id": target.id})
+	app.overlays._find_pick("settlement", target.id)
+	await process_frame
+	await process_frame
+	if str(app.modal) != "":
+		_fail("find pick did not close the dialog")
+	if str(app.selection.get("type", "")) != "settlement" or int(app.selection.get("id", -1)) != target.id:
+		_fail("find pick did not select settlement %s" % target.name)
+	if not app.follow_target.is_empty():
+		_fail("find jump did not release camera follow")
+	if app.world_map._cam_target_zoom < app.world_map.fit_zoom * 2.2 - 0.01:
+		_fail("find jump did not move the camera target to the settlement")
+	var realm: CivilizationState = world.alive_civs()[0]
+	app.open_modal("find")
+	await process_frame
+	app.overlays._on_find_changed(realm.name)
+	await process_frame
+	app.overlays._find_pick("civ", realm.id)
+	await process_frame
+	await process_frame
+	if str(app.selection.get("type", "")) != "civ" or int(app.selection.get("id", -1)) != realm.id:
+		_fail("find pick did not select realm %s" % realm.name)
+	if app.world_map._cam_target_zoom < app.world_map.fit_zoom * 2.2 - 0.01:
+		_fail("find realm jump did not move the camera target")
+	print("find dialog checked: settlement=", target.name, " realm=", realm.name, " all=", all_status)
 
 
 func _check_manage_actions(app: WorldseedApp, pc: CivilizationState) -> void:

@@ -39,6 +39,12 @@ var _chron_selected: int = 0
 # God Mode tools keep their typed values across modal rebuilds.
 var _god_draft: Dictionary = {}
 
+# Find dialog state.
+var _find_query: String = ""
+var _find_edit: LineEdit = null
+var _find_list: VBoxContainer = null
+var _find_status: Label = null
+
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -128,6 +134,9 @@ func show_modal(modal_name: String, arg: Variant = null) -> void:
 		"pause":
 			UIKit.clear(_modal_root)
 			_build_pause()
+		"find":
+			UIKit.clear(_modal_root)
+			_build_find()
 		_:
 			UIKit.clear(_modal_root)
 			_build_help()
@@ -1001,7 +1010,7 @@ func _build_help() -> void:
 	_help_block(body, "Observer Mode", "Choose Observer and press start. You do not need to act: the world runs on its own. Civilizations expand and collapse, economies cycle, faiths spread and divide, cultures drift, governments rise and fall, and wars begin and end. Real armies march, intercept each other, fight battles and besiege settlements; occupations change the map, and disaffected regions can break away in civil wars. Use Pause, 1x-3x speed, + Month, + Year and +10 Years to watch a single season, a decade, or many centuries. Click an army, battle or rebel standard to inspect it, or follow a selected army with the camera. The Chronicle records wars, battles, conquests and revolts with their causes and consequences; the Atlas ranks realms, charts long trends, and lists wars, battles, revolts and treaties.")
 	_help_block(body, "God Mode", "Choose God when creating a world. Open God Tools in the top bar (or press G) to command creation directly without resetting the world. Select a realm, settlement, citizen, district or notable on the map first; the tool window shows your current target. From there you can create and destroy civilizations, found settlements, claim districts, move populations, edit gold and stores, reshape terrain, raise mountains and rivers, change climate, plant faiths and make state religions, reform faiths, transform cultures, change governments by decree, election, coup or revolution, replace or inspire rulers, grant technologies, enact or repeal laws, force treaties, start or end wars, and trigger golden ages, plagues, migrations, revivals and discoveries. The Armies and civil wars card can spawn, strengthen, disband and order armies, march a selected army to a district, trigger a real breakaway revolt from a chosen cause, bring another realm into a civil war, and end a revolt by independence, autonomy, reform or suppression without resetting the world. Every action is immediate and becomes a chronicle event with real consequences.")
 	_help_block(body, "Steward and Manage", "Steward — you cannot edit realms, but you can use four world powers from the Powers window. Select a land district, settlement, realm, or war on the map first, then choose a power. Each power has a cooldown of several months.\n\nManage — you govern one realm. Open one of your settlements to build or upgrade buildings, improve roads, or send pioneers to found a new settlement. In your realm's panel you can set taxes, toggle laws when their requirements and cooldown allow, choose a research focus, and reform the government. In diplomacy you can send gifts, propose treaties, impose embargoes, or declare war. After all known sciences are mastered, the realm can begin Great Works, long national projects with lasting effects. Other realms remain fully autonomous.")
-	_help_block(body, "Map controls and the living world", "Click a settlement to inspect it. Zoom in to see painted buildings, farms, walls, temples, docks, markets and individual citizens going about their day; click a citizen or a building to inspect it. Armies show as coloured standards and figures with a strength bar and morale bar; moving armies leave marching routes, battles clash over their district and besiegers draw a progress ring around the walls. Hover and click an army, an active battle, or the red rebel standard above a civil war capital to inspect it; click rebel-held land for the revolt panel. Occupied districts are hatched, and rebel realms have red borders. Use Follow in a citizen, settlement, realm, notable, army or battle panel to keep the camera on them as history moves.\n\nKeys: Space pauses or resumes; 0, 1, 2, 3 set speed; F fits the map; T opens the Chronicle; G opens God Tools in God Mode; Esc closes a window or returns to the world overview.\n\nThe left rail switches between twelve map layers: Terrain, Political, Population, Climate, Resources, Economy, Infrastructure, Trade, Culture, Religion, Society, and Environment. Hover any district for a layer-aware tooltip. Settings let you choose graphics quality, toggle animated citizens and clouds, reduce motion, and set a world population limit.")
+	_help_block(body, "Map controls and the living world", "Click a settlement to inspect it. Zoom in to see painted buildings, farms, walls, temples, docks, markets and individual citizens going about their day; click a citizen or a building to inspect it. Armies show as coloured standards and figures with a strength bar and morale bar; moving armies leave marching routes, battles clash over their district and besiegers draw a progress ring around the walls. Hover and click an army, an active battle, or the red rebel standard above a civil war capital to inspect it; click rebel-held land for the revolt panel. Occupied districts are hatched, and rebel realms have red borders. Use Follow in a citizen, settlement, realm, notable, army or battle panel to keep the camera on them as history moves.\n\nUse the left rail's Find button or press / to search for a realm, settlement, ruler or culture, then choose a result to select it and move the camera there.\n\nKeys: Space pauses or resumes; 0, 1, 2, 3 set speed; F fits the map; T opens the Chronicle; G opens God Tools in God Mode; / opens Find; Esc closes a window or returns to the world overview.\n\nThe left rail switches between twelve map layers: Terrain, Political, Population, Climate, Resources, Economy, Infrastructure, Trade, Culture, Religion, Society, and Environment. Hover any district for a layer-aware tooltip. Settings let you choose graphics quality, toggle animated citizens and clouds, reduce motion, and set a world population limit.")
 	_help_block(body, "Reading an inspector", "Settlement panels show real numbers: population, satisfaction, food coverage, housing, workforce, trade, services, class contentment, stores, buildings, local culture and faith mix, citizens you can select, and local history. Bars are coloured green, amber, or red by how healthy the value is; charts use yearly snapshots.\n\nCitizen panels show a real individual: age, occupation, class, culture, faith, wealth, aspiration and progress, personality, fears, loyalties, beliefs, family, relationships and life history.\n\nRealm panels list the ruler, goals, government, society type, culture identity, faith and diversity, social classes, settlements, notables, active wars, laws, technology, Great Works, and diplomacy with the exact reasons behind each relation. Religion panels show founders, prophets, deities, doctrines, texts, rituals, festivals, holy sites, clergy, denominations and every realm that follows the faith.")
 	_help_block(body, "Why events happen", "The chronicle records what happened, where, when, who was involved, why it happened (causes), what followed at once (immediate effects), and which later entries it led to. Events come from simulation conditions — harvests, prices, class moods, religious tension, succession, diplomacy and war — not random pop-ups. Use the type filters to trace politics, religion, culture, society, economy, wars and more.")
 	_help_block(body, "Saving and performance", "The world autosaves once per year. You can save into six slots; each write keeps the previous save as a backup, and a damaged file falls back automatically. Display and simulation settings are saved separately. On slower machines choose Low or Medium graphics quality, disable animated citizens or clouds, or set a population limit in Settings.")
@@ -1640,3 +1649,188 @@ func _pause_action(action: String) -> void:
 			app.quit_game()
 		_:
 			app.open_modal(action)
+
+# ------------------------------ FIND ---------------------------------------
+
+func _build_find() -> void:
+	var world: WorldState = app.world if app != null else null
+	if world == null:
+		return
+	var shell: Dictionary = _modal_shell("Directory", "Find realm or settlement", "Type part of a realm, settlement, ruler or culture name, then choose a result to select it and move the map there.", 640, 660)
+	var v: VBoxContainer = shell["v"]
+	_find_edit = LineEdit.new()
+	_find_edit.placeholder_text = "Search realms, settlements, rulers, cultures"
+	_find_edit.text = _find_query
+	_find_edit.clear_button_enabled = true
+	_find_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_find_edit.custom_minimum_size = Vector2(0, 36)
+	_find_edit.add_theme_font_override("font", UITheme.body_font())
+	_find_edit.add_theme_font_size_override("font_size", UITheme.fs(14))
+	_find_edit.add_theme_color_override("font_color", UITheme.text())
+	_find_edit.add_theme_color_override("font_placeholder_color", UITheme.faint())
+	_find_edit.add_theme_color_override("caret_color", UITheme.accent())
+	_find_edit.add_theme_stylebox_override("normal", UIKit.sb(UITheme.inset(), UITheme.border(), 7, 1, 10, 7))
+	_find_edit.add_theme_stylebox_override("focus", UIKit.sb(UITheme.inset(), UITheme.accent(), 7, 1, 10, 7))
+	_find_edit.text_changed.connect(_on_find_changed)
+	_find_edit.text_submitted.connect(_on_find_submitted)
+	v.add_child(_find_edit)
+	_find_status = UIKit.label("", 11, UITheme.faint())
+	v.add_child(_find_status)
+	_find_list = _scroll_body(v)
+	v.add_child(UIKit.hsep())
+	var foot: HBoxContainer = UIKit.hbox(8)
+	var note: Label = UIKit.label("Choose Show to select a result and move the camera. Press / in the game to reopen this list.", 10, UITheme.faint())
+	note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	foot.add_child(note)
+	var close_btn: Button = UIKit.small_button("Close", "secondary", 12)
+	close_btn.custom_minimum_size = Vector2(80, 34)
+	close_btn.pressed.connect(func() -> void: app.close_modal())
+	foot.add_child(close_btn)
+	v.add_child(foot)
+	_find_rebuild_results()
+	if _find_edit != null and is_instance_valid(_find_edit):
+		_find_edit.call_deferred("grab_focus")
+		_find_edit.call_deferred("select_all")
+
+
+func _on_find_changed(text: String) -> void:
+	_find_query = text
+	_find_rebuild_results()
+
+
+func _on_find_submitted(_text: String) -> void:
+	var first: Array = _find_first_match()
+	if not first.is_empty():
+		_find_pick(str(first[0]), int(first[1]))
+
+
+func _find_civ_matches(c: CivilizationState, q: String) -> bool:
+	if q == "":
+		return true
+	if c.name.to_lower().contains(q) or c.culture_name.to_lower().contains(q):
+		return true
+	return c.ruler != null and c.ruler.name.to_lower().contains(q)
+
+
+func _find_settlement_matches(s: SettlementState, q: String, realm_names: Dictionary) -> bool:
+	if q == "":
+		return true
+	if s.name.to_lower().contains(q):
+		return true
+	return str(realm_names.get(s.civ_id, "")).to_lower().contains(q)
+
+
+func _find_matches(world: WorldState) -> Dictionary:
+	var q: String = _find_query.strip_edges().to_lower()
+	var realms: Array[CivilizationState] = []
+	for c: CivilizationState in world.alive_civs():
+		if _find_civ_matches(c, q):
+			realms.append(c)
+	var realm_names: Dictionary = {}
+	for c2: CivilizationState in world.civs:
+		realm_names[c2.id] = c2.name
+	var settlements: Array[SettlementState] = []
+	for s: SettlementState in world.settlements:
+		if s.population >= 1.0 and _find_settlement_matches(s, q, realm_names):
+			settlements.append(s)
+	return {"realms": realms, "settlements": settlements, "realm_names": realm_names}
+
+
+func _find_first_match() -> Array:
+	var world: WorldState = app.world if app != null else null
+	if world == null:
+		return []
+	var found: Dictionary = _find_matches(world)
+	var realms: Array = found["realms"]
+	if not realms.is_empty():
+		return ["civ", (realms[0] as CivilizationState).id]
+	var settlements: Array = found["settlements"]
+	if not settlements.is_empty():
+		return ["settlement", (settlements[0] as SettlementState).id]
+	return []
+
+
+func _find_rebuild_results() -> void:
+	if _find_list == null or not is_instance_valid(_find_list):
+		return
+	UIKit.clear(_find_list)
+	var world: WorldState = app.world if app != null else null
+	if world == null:
+		return
+	var found: Dictionary = _find_matches(world)
+	var realms: Array = found["realms"]
+	var settlements: Array = found["settlements"]
+	var realm_names: Dictionary = found["realm_names"]
+	var q: String = _find_query.strip_edges()
+	var total: int = realms.size() + settlements.size()
+	if q == "":
+		_find_status.text = "%d realms · %d settlements" % [realms.size(), settlements.size()]
+	else:
+		_find_status.text = "%d %s for \"%s\"" % [total, "result" if total == 1 else "results", q]
+	if total == 0:
+		_find_list.add_child(UIKit.wrapped("No realm or settlement matches \"%s\". Check the spelling, or clear the field to list every realm and settlement." % q, 12, UITheme.faint()))
+		return
+	var max_rows: int = 50
+	if not realms.is_empty():
+		_section_label(_find_list, "Realms")
+		var shown: int = mini(realms.size(), max_rows)
+		for i: int in range(shown):
+			var c: CivilizationState = realms[i]
+			var pop: float = 0.0
+			for sid: int in c.settlement_ids:
+				var cs: SettlementState = world.settlement(sid)
+				if cs != null and cs.civ_id == c.id:
+					pop += cs.population
+			_find_add_row(_find_list, "civ", c.id, c.name, "%s · led by %s · %s people" % [GameData.government_name(c.government), c.ruler.name if c.ruler != null else "no ruler", UIKit.fmt_int(pop)], UITheme.civ_color(c))
+		if realms.size() > shown:
+			_find_list.add_child(UIKit.wrapped("%d more realms match. Type more to narrow the list." % (realms.size() - shown), 11, UITheme.faint()))
+	if not settlements.is_empty():
+		_section_label(_find_list, "Settlements")
+		var shown_s: int = mini(settlements.size(), max_rows)
+		for j: int in range(shown_s):
+			var s: SettlementState = settlements[j]
+			var civ: CivilizationState = world.civ(s.civ_id)
+			var rn: String = str(realm_names.get(s.civ_id, "unclaimed"))
+			_find_add_row(_find_list, "settlement", s.id, s.name, "Settlement of %s · %s people" % [rn, UIKit.fmt_int(s.population)], UITheme.civ_color(civ) if civ != null else UITheme.dim())
+		if settlements.size() > shown_s:
+			_find_list.add_child(UIKit.wrapped("%d more settlements match. Type more to narrow the list." % (settlements.size() - shown_s), 11, UITheme.faint()))
+
+
+func _find_add_row(parent: Control, type_name: String, id: int, title: String, detail: String, swatch: Color) -> void:
+	var card: PanelContainer = UIKit.card(8, 6)
+	var row: HBoxContainer = UIKit.hbox(8)
+	card.add_child(row)
+	var dot: PanelContainer = PanelContainer.new()
+	dot.custom_minimum_size = Vector2(10, 10)
+	dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dot.add_theme_stylebox_override("panel", UIKit.sb(swatch, Color(0, 0, 0, 0), 5, 0))
+	row.add_child(dot)
+	var tv: VBoxContainer = UIKit.vbox(1)
+	tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tv.add_child(UIKit.label(title, 13, UITheme.text()))
+	var dl: Label = UIKit.label(detail, 10, UITheme.faint())
+	dl.clip_text = true
+	tv.add_child(dl)
+	row.add_child(tv)
+	var go: Button = UIKit.small_button("Show", "secondary", 11)
+	go.custom_minimum_size = Vector2(58, 28)
+	go.tooltip_text = "Select this %s and move the camera there" % ("realm" if type_name == "civ" else "settlement")
+	var t_copy: String = type_name
+	var i_copy: int = id
+	go.pressed.connect(func() -> void: _find_pick(t_copy, i_copy))
+	row.add_child(go)
+	parent.add_child(card)
+
+
+func _find_pick(type_name: String, id: int) -> void:
+	if app == null or app.world == null:
+		return
+	if type_name == "civ":
+		var c: CivilizationState = app.world.civ(id)
+		if c != null and c.alive:
+			app.jump_to_selection({"type": "civ", "id": id})
+		return
+	if app.world.settlement(id) != null:
+		app.jump_to_selection({"type": "settlement", "id": id})

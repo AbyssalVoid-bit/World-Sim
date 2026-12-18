@@ -91,7 +91,8 @@ an internet connection. Keep the files together in one folder.
   settlements that change with population, tier, culture and buildings. Citizens visibly move
   around their homes. Smooth zoom, pan, focus and follow camera. Quality presets and reduced-motion
   support. Click or double-click citizens, buildings, settlements or districts to inspect or
-  focus; follow a citizen or settlement.
+  focus; follow a citizen or settlement. Use the left rail's **Find…** button or `/` to search
+  realms, settlements, rulers and cultures, then select a result to move the camera there.
 - **Twelve map layers:** Terrain, Political, Population, Climate, Resources, Economy, Infrastructure,
   Trade, Culture, Religion, Society, and Environment. Armies, battles, sieges, occupied districts,
   rebel borders and breakaway realms are drawn over the map on every layer.
@@ -131,6 +132,7 @@ an internet connection. Keep the files together in one folder.
 | Settlement management | Settings |
 | --- | --- |
 | ![Settlement management](docs/screenshots/settlement-actions.png) | ![Settings](docs/screenshots/settings.png) |
+| ![Find realm or settlement dialog](docs/screenshots/find-dialog.png) | |
 
 ## Quick start
 
@@ -208,11 +210,12 @@ Maintainers can rebuild the Windows ZIP and its checksum with `python3 tools/pac
 | `G` | Open God Tools (God Mode only) |
 | `Space` | Pause or resume time |
 | `0`, `1`, `2`, `3` | Pause, slow, normal, fast speed |
+| `/` | Open Find to search for a realm or settlement |
 | `F` | Fit the map to the screen |
 | `T` | Open the chronicle |
 | `Esc` | Close an open window; otherwise return to the world overview; otherwise pause or resume time |
 | Top bar | Pause/speeds, + Month, + Year, + 10 Years, God Tools (God Mode), Powers, Atlas, Save, Settings, Help, Menu |
-| Left rail | Switch between the twelve map layers |
+| Left rail | Switch between the twelve map layers; Find… searches realms and settlements; Fit Map recentres the view |
 
 Full instructions are in the [User Guide](docs/USER_GUIDE.md) and inside the game's **How to Play**
 window.

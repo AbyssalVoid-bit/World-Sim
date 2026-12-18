@@ -597,6 +597,32 @@ func set_selection(sel: Dictionary) -> void:
 		hud.note_inspector_refresh()
 
 
+func jump_to_selection(sel: Dictionary) -> void:
+	# Select a search result and move the camera there, releasing any follow lock.
+	if state != "game" or world == null:
+		return
+	if modal != "":
+		close_modal()
+	if not follow_target.is_empty():
+		follow_target = {}
+		if world_map != null:
+			world_map.set_follow_target({})
+	set_selection(sel)
+	if world_map == null:
+		return
+	var sid: int = -1
+	var t: String = str(sel.get("type", ""))
+	if t == "settlement":
+		sid = int(sel.get("id", -1))
+	elif t == "civ":
+		var c: CivilizationState = world.civ(int(sel.get("id", -1)))
+		if c != null:
+			sid = c.capital_id
+	if sid >= 0:
+		world_map.focus_on_settlement(sid)
+	world_map.queue_redraw()
+
+
 func _validate_selection() -> void:
 	if not _selection_valid(selection):
 		selection = {"type": "world", "id": -1}
@@ -834,6 +860,9 @@ func _input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 			elif ke.keycode == KEY_F:
 				fit_map()
+				get_viewport().set_input_as_handled()
+			elif ke.keycode == KEY_SLASH:
+				open_modal("find")
 				get_viewport().set_input_as_handled()
 			elif ke.keycode == KEY_T:
 				open_modal("chronicle")

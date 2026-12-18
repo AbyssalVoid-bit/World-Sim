@@ -140,7 +140,7 @@ resumes from the new state when the panel closes.
   time pauses automatic time so you can read the results; **+ 10 Years** simulates a decade at once.
 - Right: **God Tools** (God Mode only), **Powers**, **Atlas**, **Save**, **Settings**, **Help**, **Menu**.
 
-Keyboard: `Space` pauses or resumes, `0`–`3` set the speed, `F` fits the map, `T` opens the chronicle, `G` opens God Tools in God Mode, and `Esc` closes an open window; with no window it returns to the world overview, and on the overview it pauses or resumes time.
+Keyboard: `Space` pauses or resumes, `0`–`3` set the speed, `F` fits the map, `T` opens the chronicle, `/` opens Find, `G` opens God Tools in God Mode, and `Esc` closes an open window; with no window it returns to the world overview, and on the overview it pauses or resumes time.
 
 A trade route selected on the Trade layer counts as its first settlement for powers and inspection; selecting a war counts as the war's attacker for realm powers.
 
@@ -163,8 +163,14 @@ A trade route selected on the Trade layer counts as its first settlement for pow
 
 Hover citizens, buildings and districts for layer-aware tooltips. Click a citizen, building,
 settlement or district to inspect it. **Double-click** any of them to smoothly focus the camera.
-**Fit Map** (below the rail) recentres the view; drag to pan and use the wheel to zoom around the
-pointer. The lower-left hint lists the controls. The map itself is a painted, living view:
+**Find…** (below the rail, or the `/` key) opens a search dialog for living realms and
+settlements. Type part of a realm, ruler or culture name to find realms, or part of a settlement
+or realm name to find settlements. Choose **Show** (or press Enter for the first match) to close
+the dialog, select that result, release any camera follow and move the camera to the settlement
+or realm capital. Live counts show the matches, a no-match message names the query, and the last
+query is selected when you reopen the dialog so typing replaces it. **Fit Map** (below the rail)
+recentres the view; drag to pan and use the wheel to zoom around the pointer. The lower-left hint
+lists the controls. The map itself is a painted, living view:
 organic coastlines, textured biomes, individual trees, mountain relief, animated rivers, roads,
 bridges, trade routes, caravans, boats, birds, smoke, fields, ports and settlement buildings that
 grow with population, tier and culture. Completed Great Works stand above their capital as
