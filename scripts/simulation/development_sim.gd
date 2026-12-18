@@ -43,37 +43,20 @@ static func calculate_services(world: WorldState, s: SettlementState) -> Diction
 	if civ.modifiers.is_empty():
 		Effects.refresh(civ)
 	var mods: Dictionary = civ.modifiers
-	var housing: float = 70.0
-	var storage: float = 360.0
-	var health_flat: float = 0.0
-	var water_flat: float = 0.0
-	var education_flat: float = 0.0
-	var research_flat: float = 0.0
-	var admin_flat: float = 0.0
-	var commerce_flat: float = 0.0
-	var order_flat: float = 0.0
-	var legitimacy_flat: float = 0.0
-	var plague_flat: float = 0.0
-	var jobs: float = 0.0
-	for bid: String in s.buildings:
-		var lvl: int = int(s.buildings[bid])
-		if lvl <= 0:
-			continue
-		var bdef: Dictionary = GameData.buildings.get(bid, {})
-		var eff: Dictionary = bdef.get("effects", {})
-		var scale: float = level_scale(lvl)
-		jobs += float(bdef.get("jobs", 0.0)) * (1.0 + 0.4 * float(maxi(0, lvl - 1)))
-		housing += float(eff.get("housing", 0.0)) * scale
-		storage += float(eff.get("storage", 0.0)) * scale
-		health_flat += float(eff.get("health", 0.0)) * scale
-		water_flat += float(eff.get("water", 0.0)) * scale
-		education_flat += float(eff.get("education", 0.0)) * scale
-		research_flat += float(eff.get("research", 0.0)) * scale
-		admin_flat += float(eff.get("admin", 0.0)) * scale
-		commerce_flat += float(eff.get("commerce", 0.0)) * scale
-		order_flat += float(eff.get("order", 0.0)) * scale
-		legitimacy_flat += float(eff.get("legitimacy", 0.0)) * scale
-		plague_flat += float(eff.get("plague_resistance", 0.0)) * scale
+	var plan: Dictionary = world.settlement_plan(s)
+	var svc: Array = plan["svc"]
+	var jobs: float = float(svc[0])
+	var housing: float = 70.0 + float(svc[1])
+	var storage: float = 360.0 + float(svc[2])
+	var health_flat: float = float(svc[3])
+	var water_flat: float = float(svc[4])
+	var education_flat: float = float(svc[5])
+	var research_flat: float = float(svc[6])
+	var admin_flat: float = float(svc[7])
+	var commerce_flat: float = float(svc[8])
+	var order_flat: float = float(svc[9])
+	var legitimacy_flat: float = float(svc[10])
+	var plague_flat: float = float(svc[11])
 	# Water access
 	var drought_hit: float = 0.0
 	if r.anomaly == "drought":
@@ -107,6 +90,8 @@ static func calculate_services(world: WorldState, s: SettlementState) -> Diction
 		s.unemployment = 0.0
 	s.housing_cap = housing
 	s.storage_cap = maxf(120.0, storage * (1.0 + float(mods.get("storage", 0.0))))
+	# A fresh dictionary is required: the old code replaced the map, which also
+	# drops the transient "maintenance" key written during monthly production.
 	var services: Dictionary = {
 		"water": water, "health": health, "education": education, "research": research,
 		"commerce": commerce, "order": order, "admin": admin_flat,

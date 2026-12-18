@@ -1,5 +1,6 @@
 class_name ArmySim
 extends RefCounted
+const Prof = preload("res://scripts/simulation/sim_profiler.gd")
 ## First-class armies, on-map battles and sieges. Armies recruit real people
 ## from settlements, draw upkeep from the treasury, march along land paths,
 ## suffer attrition, fight when hostile armies meet, and besiege settlements.
@@ -533,14 +534,23 @@ static func set_army_target(world: WorldState, army: ArmyState, region_id: int, 
 # ----------------------------- MONTHLY STEP --------------------------------
 
 static func monthly_step(world: WorldState) -> void:
+	var _pt: int = Time.get_ticks_usec() if Prof.enabled else 0
 	_ensure_world(world)
+	if Prof.enabled: Prof.add("army.ensure", _pt); _pt = Time.get_ticks_usec() if Prof.enabled else 0
 	_sync_armies(world)
+	if Prof.enabled: Prof.add("army.sync", _pt); _pt = Time.get_ticks_usec() if Prof.enabled else 0
 	_update_orders(world)
+	if Prof.enabled: Prof.add("army.orders", _pt); _pt = Time.get_ticks_usec() if Prof.enabled else 0
 	_move_armies(world)
+	if Prof.enabled: Prof.add("army.move", _pt); _pt = Time.get_ticks_usec() if Prof.enabled else 0
 	_resolve_battles(world)
+	if Prof.enabled: Prof.add("army.battles", _pt); _pt = Time.get_ticks_usec() if Prof.enabled else 0
 	_start_battles(world)
+	if Prof.enabled: Prof.add("army.start_battles", _pt); _pt = Time.get_ticks_usec() if Prof.enabled else 0
 	_resolve_sieges(world)
+	if Prof.enabled: Prof.add("army.sieges", _pt); _pt = Time.get_ticks_usec() if Prof.enabled else 0
 	_cleanup_armies(world)
+	if Prof.enabled: Prof.add("army.cleanup", _pt)
 
 
 static func _update_orders(world: WorldState) -> void:

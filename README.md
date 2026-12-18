@@ -219,7 +219,7 @@ window.
 
 ## Testing
 
-The repository ships four headless Godot test entry points:
+The repository ships five headless Godot test entry points:
 
 ```bash
 # 952 data, simulation, causality, economy, diplomacy, war, armies, civil wars, Great Works,
@@ -242,7 +242,14 @@ godot --headless --path . --script res://tests/deep_sim_tests.gd
 # God Mode UI smoke: God role/world creation, every God Tools card, citizen/building/religion
 # inspection, new layers, follow camera, settings, + Years
 godot --headless --path . --script res://tests/ui_god_smoke.gd
+
+# Performance benchmark: +1 month, +1 year, +10 years, +100 years, large population, many
+# civilizations, large history, and a 1,000-year stress run (about 4 minutes for a full run;
+# add `-- --only=plus_100_years` or `-- --out=/tmp/perf.json` to select scenarios or save JSON)
+godot --headless --path . --script res://tests/perf_bench.gd
 ```
+
+See `docs/PERF_REPORT.md` for measured before/after results and the profiling method.
 
 Current result on Godot 4.8 Stable (Linux): **952 passed, 0 failed** (914 fast checks plus 38
 soak checks, about 7–8 minutes on the shared VM), deep-system tests pass (**233 checks**), UI smoke

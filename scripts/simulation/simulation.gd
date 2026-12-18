@@ -1,5 +1,6 @@
 class_name Simulation
 extends RefCounted
+const Prof = preload("res://scripts/simulation/sim_profiler.gd")
 ## Orchestrates simulation time. Monthly steps handle economy, population,
 ## technology, conflict, and politics. Quarterly steps handle decisions and
 ## weather. Annual steps handle succession, reforms, and historical snapshots.
@@ -32,61 +33,119 @@ static func advance_month(world: WorldState) -> void:
 		new_year = true
 	world.tick_count += 1
 	# Monthly core systems.
+	var _pt: int = Time.get_ticks_usec() if Prof.enabled else 0
 	EnvironmentSim.monthly_step(world)
+	if Prof.enabled: Prof.add("sim.env", _pt)
+	_pt = Time.get_ticks_usec() if Prof.enabled else 0
 	EconomySim.simulate_month(world)
+	if Prof.enabled: Prof.add("sim.economy", _pt)
+	_pt = Time.get_ticks_usec() if Prof.enabled else 0
 	PopulationSim.simulate_month(world)
+	if Prof.enabled: Prof.add("sim.population", _pt)
+	_pt = Time.get_ticks_usec() if Prof.enabled else 0
 	TechnologySim.simulate_month(world)
+	if Prof.enabled: Prof.add("sim.technology", _pt)
+	_pt = Time.get_ticks_usec() if Prof.enabled else 0
 	ProgressSim.simulate_month(world)
+	if Prof.enabled: Prof.add("sim.progress", _pt)
+	_pt = Time.get_ticks_usec() if Prof.enabled else 0
 	ConflictSim.simulate_month(world)
+	if Prof.enabled: Prof.add("sim.conflict", _pt)
+	_pt = Time.get_ticks_usec() if Prof.enabled else 0
 	PoliticsSim.administer_month(world)
+	if Prof.enabled: Prof.add("sim.politics", _pt)
+	_pt = Time.get_ticks_usec() if Prof.enabled else 0
 	DiplomacySim.simulate_month(world)
+	if Prof.enabled: Prof.add("sim.diplomacy", _pt)
+	_pt = Time.get_ticks_usec() if Prof.enabled else 0
 	SocietySim.monthly_step(world)
+	if Prof.enabled: Prof.add("sim.society", _pt)
+	_pt = Time.get_ticks_usec() if Prof.enabled else 0
 	AmbitionSim.monthly_step(world)
+	if Prof.enabled: Prof.add("sim.ambition", _pt)
 	if world.tick_count % 3 == 0:
+		_pt = Time.get_ticks_usec() if Prof.enabled else 0
 		CultureSim.spread_step(world)
+		if Prof.enabled: Prof.add("sim.culture_q", _pt)
+		_pt = Time.get_ticks_usec() if Prof.enabled else 0
 		ReligionSim.spread_step(world)
+		if Prof.enabled: Prof.add("sim.religion_q", _pt)
+	_pt = Time.get_ticks_usec() if Prof.enabled else 0
 	_handle_food_crises(world)
 	_check_abandoned(world)
+	if Prof.enabled: Prof.add("sim.crises", _pt)
 	# Quarterly strategic evaluation. Construction and expansion choices are
 	# staggered so each realm reviews its works once a year during its quarter.
 	if world.tick_count % 3 == 0:
 		for civ: CivilizationState in world.alive_civs():
 			if (world.tick_count + civ.id * 3) % 12 == 0:
+				_pt = Time.get_ticks_usec() if Prof.enabled else 0
 				CivilizationAI.quarterly_step(world, civ)
+				if Prof.enabled: Prof.add("sim.ai_q", _pt)
+		_pt = Time.get_ticks_usec() if Prof.enabled else 0
 		for civ: CivilizationState in world.alive_civs():
 			if civ.alive:
 				DiplomacySim.quarterly_ai(world, civ)
+		if Prof.enabled: Prof.add("sim.diplo_q", _pt)
+		_pt = Time.get_ticks_usec() if Prof.enabled else 0
 		for civ: CivilizationState in world.alive_civs():
 			if civ.alive:
 				ConflictSim.ai_quarterly(world, civ)
+		if Prof.enabled: Prof.add("sim.war_q", _pt)
 	# Annual institutional updates.
 	if new_year:
 		world._reach_cache.clear()
+		_pt = Time.get_ticks_usec() if Prof.enabled else 0
 		_annual_step(world)
+		if Prof.enabled: Prof.add("sim.annual", _pt)
 
 
 static func _annual_step(world: WorldState) -> void:
+	var _pt: int = Time.get_ticks_usec() if Prof.enabled else 0
 	PopulationSim.annual_step(world)
+	if Prof.enabled: Prof.add("annual.population", _pt)
+	_pt = Time.get_ticks_usec() if Prof.enabled else 0
 	for civ: CivilizationState in world.alive_civs():
 		if civ.alive:
 			AmbitionSim.annual_step(world, civ)
+	if Prof.enabled: Prof.add("annual.ambition", _pt)
+	_pt = Time.get_ticks_usec() if Prof.enabled else 0
 	for civ: CivilizationState in world.alive_civs():
 		if civ.alive:
 			CivilizationAI.annual_step(world, civ)
+	if Prof.enabled: Prof.add("annual.ai", _pt)
+	_pt = Time.get_ticks_usec() if Prof.enabled else 0
 	PoliticsSim.annual_step(world)
+	if Prof.enabled: Prof.add("annual.politics", _pt)
+	_pt = Time.get_ticks_usec() if Prof.enabled else 0
 	GovernmentSim.annual_step(world)
+	if Prof.enabled: Prof.add("annual.government", _pt)
+	_pt = Time.get_ticks_usec() if Prof.enabled else 0
 	CivilWarSim.annual_step(world)
+	if Prof.enabled: Prof.add("annual.civil_war", _pt)
+	_pt = Time.get_ticks_usec() if Prof.enabled else 0
 	CultureSim.annual_step(world)
+	if Prof.enabled: Prof.add("annual.culture", _pt)
+	_pt = Time.get_ticks_usec() if Prof.enabled else 0
 	ReligionSim.annual_step(world)
+	if Prof.enabled: Prof.add("annual.religion", _pt)
+	_pt = Time.get_ticks_usec() if Prof.enabled else 0
 	SocietySim.annual_step(world)
+	if Prof.enabled: Prof.add("annual.society", _pt)
+	_pt = Time.get_ticks_usec() if Prof.enabled else 0
 	TechnologySim.update_world_era(world, true)
+	if Prof.enabled: Prof.add("annual.technology", _pt)
 	# Prune old inactive routes.
+	_pt = Time.get_ticks_usec() if Prof.enabled else 0
 	var kept_routes: Array[TradeRouteState] = []
 	for rt: TradeRouteState in world.trade_routes:
 		if rt.active or world.year - rt.last_year <= 2:
 			kept_routes.append(rt)
 	world.trade_routes = kept_routes
+	if Prof.enabled: Prof.add("annual.routes", _pt)
+	_pt = Time.get_ticks_usec() if Prof.enabled else 0
 	capture_yearly_snapshot(world)
+	if Prof.enabled: Prof.add("annual.snapshot", _pt)
 
 
 static func simulate_years(world: WorldState, years: int) -> void:

@@ -517,6 +517,9 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
   actions (creation, state faith, reform, conversion, long spread runs), all government ids and
   elections/revolutions, every GodMode action and role guard, population-limit behavior, exact
   deep save round-trips, and legacy-save backfill.
+- `tests/perf_bench.gd`: permanent headless benchmark for +1 month, +1 year, +10 years,
+  +100 years, +1,000 years, large population, many civilizations, and large history. It records
+  average/worst month times, static memory, and entity counts; see `docs/PERF_REPORT.md`.
 - `tests/ui_god_smoke.gd`: boots `Main.tscn`, checks the God role in New World, starts a God Mode
   world, opens God Tools, presses every card's core buttons against the live world (technology,
   law, resources, population, faith, culture, government, ruler, treaties, war/peace, golden age,

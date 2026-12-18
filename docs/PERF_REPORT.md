@@ -1,0 +1,120 @@
+# Performance report: CPU threads, caches, and GPU-friendly rendering
+
+Measured on Godot 4.8 Stable, Linux shared VM (AMD Ryzen 7 3800X, 4 logical cores visible,
+8 GB RAM, headless for simulation benchmarks). The baseline is commit `f80bf50` (the build
+before this pass), run from a clean `git worktree` with the same benchmark script and seeds.
+Every benchmark ran with real monthly simulation, no skipped systems, and fixed seeds.
+
+## What was slow
+
+The built-in profiler (`scripts/simulation/sim_profiler.gd`, off by default) and the
+per-system timings identified these main costs around years 100–102 of a standard world:
+
+1. **Economy (about 43% of a month):** per-settlement production, service calculations,
+   trade partner reachability recomputed from scratch, and a trade scan that rescanned all
+   settlements for every good.
+2. **Civilization AI (about 11%):** the quarterly building scan called `can_build` and
+   rebuilt land-reach distances and two-ring region sets repeatedly, and built unused
+   explanation strings for every candidate.
+3. **Population (about 5%):** every settlement recomputed identical realm-level
+   satisfaction terms and reallocated class dictionaries every month.
+4. **Diplomacy, armies, and annual systems:** full border scans, dictionary-heavy
+   context lookups, and ordered-pair reason strings allocated every month.
+5. **Rendering and UI:** the live map layer rebuilt label strings, style boxes, text
+   layouts, and route geometry on every 20 Hz redraw. The HUD restyled its buttons every
+   month, and the map re-sorted settlement labels on every draw.
+
+## What changed
+
+- **Real CPU worker threads (`scripts/simulation/parallel_pool.gd`):** independent settlement
+  production, population needs/demography, and AI building scans run on persistent-free
+  per-phase `Thread` chunks plus the main thread. Results merge in the original settlement
+  and recipe order. Web builds (which have thread support disabled) and single-core machines
+  fall back to the sequential path automatically.
+- **Exact-order arithmetic:** the parallel economy records each supply/demand addition as an
+  ordered operation and replays it on the main thread, so floating-point rounding is
+  bit-identical to sequential execution and to the baseline (verified by hashing the full
+  serialized world after each month for 100 years, standard seed 4242, with threads on).
+- **Metadata and plan caches:** static building/resource metadata tables in `GameData`;
+  per-settlement building plans (service sums, upkeep, recipes) invalidated by a building
+  revision counter; cached border counts, reach distances, two-ring sets, and land-distance
+  tables, all invalidated on ownership or building changes.
+- **Trade:** one scan over settlements per good, sorted compact buyer/seller arrays, integer
+  pair keys, cached partners with a quantized reachability signature, and parallelizable
+  production. Trade rules, prices, routes, and arithmetic order are unchanged.
+- **AI and construction:** cached cost goods and reach sets, quiet build checks, lazy
+  explanation strings, and an AI candidate scan that computes scores in parallel and replays
+  the winning candidate, public works, and RNG draws in the original order.
+- **Smaller hot-loop fixes:** in-place faction updates, cheaper class spread, integer
+  diplomacy keys, cached diplomacy/border contexts, and in-place needs maps.
+- **Rendering and UI:** the static map is already baked once into a GPU texture through
+  GL Compatibility/WebGL 2. On top of that, the live layer now reuses cached label text and
+  sizes, style boxes, measured text widths, route geometry, settlement ranking, and a shared
+  ellipse mesh (`draw_set_transform` instead of rebuilding polygons). The HUD skips unchanged
+  text and restyles buttons only when their state changes, and the total population is cached
+  per simulation tick. Graphics quality settings and all visual elements are unchanged.
+
+## Automated benchmark
+
+`tests/perf_bench.gd` is a permanent headless benchmark. It measures real wall time per
+month, worst month, static memory, and world entity counts. Run it with:
+
+```bash
+godot --headless --path . --script res://tests/perf_bench.gd
+# Or select scenarios / write JSON:
+godot --headless --path . --script res://tests/perf_bench.gd -- \
+  --only=plus_1_month,plus_1_year,plus_10_years,plus_100_years \
+  --out=/tmp/worldseed_perf.json
+```
+
+The full run also includes `large_population` (100-year warm-up, then 10 timed years),
+`many_civs` (64x42 map, 9 civilizations), `large_history` (100-year world with about 1,950
+events before the timed run), and `plus_1000_years` (12,000 months, small map, seed 4242).
+The 1,000-year single run takes about 2.5 minutes on this VM.
+
+### Results
+
+| Scenario | Baseline ms/month | New ms/month | Speedup | Baseline worst month | New worst month |
+|---|---:|---:|---:|---:|---:|
+| +1 Month | 9.02 | 6.21 | 1.45x | 9.02 | 6.21 |
+| +1 Year | 9.11 | 5.55 | 1.64x | 17.61 | 10.59 |
+| +10 Years | 8.42 | 5.92 | 1.42x | 20.14 | 17.45 |
+| +100 Years (standard, 1200 months) | 25.24 | 15.25 | 1.66x | 110.57 | 87.31 |
+| Large population (4,188 → 4,665, 10 years) | 41.28 | 19.90 | 2.07x | 94.14 | 73.62 |
+| Many civilizations (64x42, 9 civs) | 45.00 | 13.11 | 3.43x | 304.49 | 58.70 |
+| Large history (2,003 events, 24 months) | 33.76 | 20.52 | 1.65x | 71.08 | 43.72 |
+| +1,000 Years (small, 12,000 months, 140,276 pop) | 27.29 | 13.26 | 2.06x | 127.51 | 62.26 |
+
+Baseline and new worlds match exactly in population, settlement, event, and route counts
+at the end of every timed scenario, including the 1,000-year world (140,276 people, 8,863
+events, 35 settlements, 241 routes, 2 surviving realms). Raw JSON results are stored in
+`docs/perf_baseline_f80bf50.json` and `docs/perf_after.json`. Memory stayed flat in timed runs (static memory change
+between -17 MB and +1.5 MB); the 1,000-year world had 8,863 events, 2 living civilizations,
+35 settlements, and about 39 MB static memory growth over 12,000 months.
+
+Worst months are annual settlement bookkeeping months, not random stalls in ordinary months.
+
+## Rendering and interface check
+
+The web export was rebuilt and checked in headless Chromium with Playwright at 1440x900.
+The VM has no hardware GPU, so Chromium uses SwiftShader (software WebGL 2). Frame rate
+numbers there are therefore a software-rasterizer floor, not a hardware GPU measurement:
+title screen 13.8 FPS, live map 7.9 FPS (4.5–7.9 across repeated runs), paused map 8.1 FPS.
+The title screen is the
+heaviest relative map view because it redraws the whole backdrop page; this shows that the
+software rasterizer itself is the limit in this VM. No page or script errors occurred, the
+earlier `Thread must have been started` errors disappeared after the web fallback, and the
++10 Years step advanced the world from Year 1 to Year 11, updated the inspector and toast,
+and produced clean screenshots. Hardware GPU performance was not tested in this VM.
+
+## Correctness checks
+
+- Determinism: threads on and threads off produce identical serialized worlds after 20 years.
+- Baseline equivalence: full serialized state hashes match the original build at every year
+  end through 100 simulated years on standard seed 4242 (with threads enabled), including
+  identical final population, events, routes, and prices.
+- `tests/run_tests.gd -- --no-soak`: 914 passed, 0 failed (includes the 94-check realism and
+  documentation guard).
+- `tests/run_tests.gd` (full, with 400-year soak): 952 passed, 0 failed.
+- `tests/deep_sim_tests.gd`: 233 passed, 0 failed.
+- `tests/ui_smoke.gd` and `tests/ui_god_smoke.gd`: 0 errors.

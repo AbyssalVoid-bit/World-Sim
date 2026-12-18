@@ -1,5 +1,6 @@
 class_name DiplomacySim
 extends RefCounted
+const Prof = preload("res://scripts/simulation/sim_profiler.gd")
 ## Diplomatic attitudes, treaties, gifts, embargoes, alliances, and peaceful unions.
 ## Every attitude shows its reasons so the player can understand foreign policy.
 
@@ -126,47 +127,39 @@ static func _pair_key(a: int, b: int) -> String:
 
 
 static func _monthly_context(world: WorldState) -> Dictionary:
-	# One pass per month builds the trade, war, and border tables every pair needs,
-	# instead of scanning all routes, wars, and regions for each ordered pair.
+	# One pass per month builds the trade and war tables using integer pair keys.
+	# Border counts come from the world's cached ownership table.
 	var trade_by_pair: Dictionary = {}
 	for rt: TradeRouteState in world.trade_routes:
 		if not rt.active or rt.a_civ == rt.b_civ:
 			continue
-		var tk: String = _pair_key(rt.a_civ, rt.b_civ)
+		var tk: int = mini(rt.a_civ, rt.b_civ) * 1000 + maxi(rt.a_civ, rt.b_civ)
 		trade_by_pair[tk] = float(trade_by_pair.get(tk, 0.0)) + rt.value
 	var wars: Dictionary = {}
 	for w: WarState in world.wars:
 		if w.active:
-			wars[_pair_key(w.attacker, w.defender)] = true
-	var borders: Dictionary = {}
-	for r: RegionState in world.regions:
-		if not r.land or r.owner < 0:
-			continue
-		var seen_other: Dictionary = {}
-		for nid: int in r.neighbors:
-			var n: RegionState = world.region(nid)
-			if n != null and n.land and n.owner >= 0 and n.owner != r.owner:
-				seen_other[n.owner] = true
-		for other_owner: Variant in seen_other:
-			var bk: String = "%d:%d" % [r.owner, int(other_owner)]
-			borders[bk] = int(borders.get(bk, 0)) + 1
-	return {"trade": trade_by_pair, "wars": wars, "borders": borders}
+			wars[mini(w.attacker, w.defender) * 1000 + maxi(w.attacker, w.defender)] = true
+	return {"trade": trade_by_pair, "wars": wars, "borders": world.border_count_table(true)}
 
 
 static func _ctx_at_war(world: WorldState, ctx: Dictionary, a: int, b: int) -> bool:
 	if ctx.has("wars"):
-		return bool((ctx["wars"] as Dictionary).get(_pair_key(a, b), false))
+		return bool((ctx["wars"] as Dictionary).get(mini(a, b) * 1000 + maxi(a, b), false))
 	return world.at_war(a, b)
 
 
 static func simulate_month(world: WorldState) -> void:
 	var alive: Array[CivilizationState] = world.alive_civs()
+	var _pt: int = Time.get_ticks_usec() if Prof.enabled else 0
 	var ctx: Dictionary = _monthly_context(world)
+	if Prof.enabled: Prof.add("diplo.context", _pt)
+	_pt = Time.get_ticks_usec() if Prof.enabled else 0
 	for i: int in range(alive.size()):
 		for j: int in range(alive.size()):
 			if i == j:
 				continue
 			update_relation(world, alive[i], alive[j], false, ctx)
+	if Prof.enabled: Prof.add("diplo.pairs", _pt)
 	# Goodwill from gifts and envoys decays very slowly.
 	if world.tick_count % 24 == 0:
 		for c: CivilizationState in alive:
@@ -178,6 +171,7 @@ static func update_relation(world: WorldState, civ: CivilizationState, other: Ci
 	if civ == null or other == null or civ.id == other.id:
 		return
 	var key: String = str(other.id)
+	var pk: int = mini(civ.id, other.id) * 1000 + maxi(civ.id, other.id)
 	var target: float = 4.0
 	var reasons: Array[String] = ["Peacetime courtesy (+4)"]
 	# Culture
@@ -188,13 +182,14 @@ static func update_relation(world: WorldState, civ: CivilizationState, other: Ci
 		target += 8.0
 		reasons.append("Kindred language (+8)")
 	# Treaties
-	if civ.treaty_with(other.id, "trade"):
+	var td: Dictionary = civ.treaties.get(key, {})
+	if bool(td.get("trade", false)):
 		target += 10.0
 		reasons.append("Trade agreement (+10)")
-	if civ.treaty_with(other.id, "non_aggression"):
+	if bool(td.get("non_aggression", false)):
 		target += 8.0
 		reasons.append("Non-aggression pact (+8)")
-	if civ.treaty_with(other.id, "alliance"):
+	if bool(td.get("alliance", false)):
 		target += 18.0
 		reasons.append("Alliance (+18)")
 	if _ctx_at_war(world, ctx, civ.id, other.id):
@@ -206,7 +201,7 @@ static func update_relation(world: WorldState, civ: CivilizationState, other: Ci
 	# Trade interdependence (actual monthly flows).
 	var trade_value: float = 0.0
 	if ctx.has("trade"):
-		trade_value = float((ctx["trade"] as Dictionary).get(_pair_key(civ.id, other.id), 0.0))
+		trade_value = float((ctx["trade"] as Dictionary).get(pk, 0.0))
 	else:
 		for rt: TradeRouteState in world.trade_routes:
 			if not rt.active:
@@ -218,17 +213,28 @@ static func update_relation(world: WorldState, civ: CivilizationState, other: Ci
 		target += bonus
 		reasons.append("Mutual trade (+%d)" % int(round(bonus)))
 	# Shared enemies
-	for c: CivilizationState in world.civs:
-		if not c.alive or c.id == civ.id or c.id == other.id:
-			continue
-		if _ctx_at_war(world, ctx, c.id, civ.id) and _ctx_at_war(world, ctx, c.id, other.id):
-			target += 6.0
-			reasons.append("Shared enemy: %s (+6)" % c.name)
-			break
+	if ctx.has("wars"):
+		var war_map: Dictionary = ctx["wars"]
+		for c: CivilizationState in world.civs:
+			if not c.alive or c.id == civ.id or c.id == other.id:
+				continue
+			if war_map.has(mini(c.id, civ.id) * 1000 + maxi(c.id, civ.id)) and war_map.has(mini(c.id, other.id) * 1000 + maxi(c.id, other.id)):
+				target += 6.0
+				reasons.append("Shared enemy: %s (+6)" % c.name)
+				break
+	else:
+		for c: CivilizationState in world.civs:
+			if not c.alive or c.id == civ.id or c.id == other.id:
+				continue
+			if world.at_war(c.id, civ.id) and world.at_war(c.id, other.id):
+				target += 6.0
+				reasons.append("Shared enemy: %s (+6)" % c.name)
+				break
 	# Border friction and threat
 	var border_regions: int = 0
 	if ctx.has("borders"):
-		border_regions = int((ctx["borders"] as Dictionary).get("%d:%d" % [civ.id, other.id], 0))
+		# Directed count: districts of this realm that touch the other realm.
+		border_regions = int((ctx["borders"] as Dictionary).get(civ.id * 1000 + other.id, 0))
 	else:
 		border_regions = world.shared_border_regions(civ.id, other.id).size()
 	if border_regions > 0:

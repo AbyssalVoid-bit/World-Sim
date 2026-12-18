@@ -118,6 +118,7 @@ static func create_civilization(world: WorldState, args: Dictionary = {}) -> Dic
 	s.cohorts = {"children": pop * 0.29, "adults": pop * 0.61, "elders": pop * 0.10}
 	s.classes = PopulationSim.CLASS_BASE_SHARES.duplicate()
 	s.buildings = DEFAULT_BUILDINGS.duplicate()
+	world.touch_buildings(s)
 	s.inventory = WorldGen._initial_inventory(rng, r)
 	s.wealth = maxf(40.0, pop * 0.35)
 	s.infrastructure = 20.0
@@ -132,6 +133,10 @@ static func create_civilization(world: WorldState, args: Dictionary = {}) -> Dic
 	civ.settlement_ids = [s.id]
 	world.rebuild_civ_settlement_lists()
 	r.owner = civ.id
+	world._border_counts_dirty = true
+	world._region_count_cache.clear()
+	world._owner_rev += 1
+	world._reach_dist_cache.clear()
 	r.settlement_id = s.id
 	r.was_settled = true
 	r.owner_history.append({"year": world.year, "civ": civ.id})
@@ -263,6 +268,7 @@ static func found_settlement(world: WorldState, civ_id: int, rid: int, name: Str
 	s.cohorts = {"children": amount * 0.29, "adults": amount * 0.61, "elders": amount * 0.10}
 	s.classes = (civ.classes.duplicate(true) if not civ.classes.is_empty() else PopulationSim.CLASS_BASE_SHARES.duplicate(true))
 	s.buildings = DEFAULT_BUILDINGS.duplicate()
+	world.touch_buildings(s)
 	s.inventory = WorldGen._initial_inventory(rng, r)
 	s.wealth = maxf(30.0, amount * 0.3)
 	s.infrastructure = 15.0
@@ -370,15 +376,7 @@ static func edit_resource(world: WorldState, civ_id: int, sid: int, resource_id:
 
 
 static func _clear_geo_caches(world: WorldState) -> void:
-	world._border_cache.clear()
-	world._land_neighbors_cache.clear()
-	world._land_distance_cache.clear()
-	world._land_distance_depth.clear()
-	world._owned_reach_cache.clear()
-	world._trade_partners_sig = ""
-	world._trade_partner_sets = {}
-	world._reach_cache.clear()
-	world._trade_partners_sig = ""
+	world.invalidate_terrain()
 
 
 static func terraform(world: WorldState, rid: int, op: String, value: float = 0.0) -> Dictionary:
@@ -476,6 +474,10 @@ static func terraform(world: WorldState, rid: int, op: String, value: float = 0.
 			r.deposits = {"stone": 0.3, "clay": 0.35, "iron_ore": 0.2, "copper_ore": 0.22, "coal": 0.15}
 			r.deposit_max = r.deposits.duplicate(true)
 			r.owner = -1
+			world._border_counts_dirty = true
+			world._region_count_cache.clear()
+			world._owner_rev += 1
+			world._reach_dist_cache.clear()
 			r.was_settled = false
 			label = "land rises from the water"
 		"make_bay":

@@ -12,6 +12,7 @@ var cohorts: Dictionary = {"children": 0.0, "adults": 0.0, "elders": 0.0}
 var classes: Dictionary = {}
 var class_satisfaction: Dictionary = {}
 var buildings: Dictionary = {}
+var _plan_rev: int = 0
 var inventory: Dictionary = {}
 var wealth: float = 0.0
 var infrastructure: float = 15.0

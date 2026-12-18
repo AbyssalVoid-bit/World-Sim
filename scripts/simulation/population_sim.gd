@@ -1,5 +1,12 @@
 class_name PopulationSim
 extends RefCounted
+const Pool = preload("res://scripts/simulation/parallel_pool.gd")
+static var use_threads: bool = true
+static var _w_world: Variant = null
+static var _w_active: Array = []
+static var _w_ctx: Dictionary = {}
+static var _w_growth: float = 1.0
+const Prof = preload("res://scripts/simulation/sim_profiler.gd")
 ## Demography, household needs, social classes, satisfaction, and migration.
 ## Population is tracked as age cohorts and social classes, not a single number.
 
@@ -139,25 +146,71 @@ static func simulate_month(world: WorldState) -> void:
 		total_pop += ps.population
 	var pop_cap: int = int(world.settings.get("population_limit", 0))
 	var growth_factor: float = population_limit_factor_for(total_pop, pop_cap)
-	# 1. Needs, class moods, and overall satisfaction.
+	# 1. Needs, class moods, and overall satisfaction. Realm-level terms
+	# (government, ruler traits, laws, war) are computed once per realm and
+	# shared by all of its settlements.
+	var civ_ctx: Dictionary = {}
+	for c: CivilizationState in world.civs:
+		if c.alive:
+			civ_ctx[c.id] = _needs_civ_context(world, c)
+	# Collect active settlements once. Independent settlements can run their
+	# needs and demography updates on worker threads; jobs never share writes
+	# and use no random numbers, so results match sequential execution.
+	var active: Array = []
 	for s: SettlementState in world.settlements:
 		if s.population < 1.0:
 			continue
 		var civ: CivilizationState = world.civ(s.civ_id)
 		if civ == null or not civ.alive:
 			continue
-		_update_needs(world, civ, s)
-	# 2. Births, deaths, aging.
-	for s: SettlementState in world.settlements:
-		if s.population < 1.0:
-			continue
-		var civ: CivilizationState = world.civ(s.civ_id)
-		if civ == null or not civ.alive:
-			continue
-		_demography_month(world, civ, s, growth_factor)
+		active.append(s)
+	if use_threads and active.size() >= 4 and Pool.threads_available():
+		var _tl: int = Time.get_ticks_usec() if Prof.enabled else 0
+		_run_parallel_life(world, active, civ_ctx, growth_factor)
+		if Prof.enabled: Prof.add("pop.life_parallel", _tl)
+	else:
+		var _tn: int = Time.get_ticks_usec() if Prof.enabled else 0
+		for s: SettlementState in active:
+			var civ: CivilizationState = world.civ(s.civ_id)
+			_update_needs(world, civ, s, civ_ctx.get(civ.id, {}) as Dictionary)
+		if Prof.enabled: Prof.add("pop.needs", _tn)
+		# 2. Births, deaths, aging.
+		var _td: int = Time.get_ticks_usec() if Prof.enabled else 0
+		for s: SettlementState in active:
+			var civ: CivilizationState = world.civ(s.civ_id)
+			var ctx: Dictionary = civ_ctx.get(civ.id, {}) as Dictionary
+			var hint: int = (1 if bool(ctx.get("at_war", false)) else 0) if not ctx.is_empty() else -1
+			_demography_month(world, civ, s, growth_factor, hint)
+		if Prof.enabled: Prof.add("pop.demography", _td)
 	# 3. Migration between connected settlements.
 	if world.tick_count % int(MIGRATION["check_every_ticks"]) == 0:
+		var _tm: int = Time.get_ticks_usec() if Prof.enabled else 0
 		_migration_step(world)
+		if Prof.enabled: Prof.add("pop.migration", _tm)
+
+
+static func _run_parallel_life(world: WorldState, active: Array, ctx: Dictionary, growth_factor: float) -> void:
+	_w_world = world
+	_w_active = active
+	_w_ctx = ctx
+	_w_growth = growth_factor
+	Pool.run_chunks(Callable(PopulationSim, "_pop_chunk_job"), active.size())
+	_w_active = []
+	_w_ctx = {}
+
+
+static func _pop_chunk_job(chunk: int, tasks: int) -> void:
+	var w: WorldState = _w_world
+	var count: int = _w_active.size()
+	var start: int = (count * chunk) / tasks
+	var end: int = (count * (chunk + 1)) / tasks
+	for index: int in range(start, end):
+		var s: SettlementState = _w_active[index]
+		var civ: CivilizationState = w.civ(s.civ_id)
+		var ctx: Dictionary = _w_ctx.get(civ.id, {}) as Dictionary
+		_update_needs(w, civ, s, ctx)
+		var hint: int = (1 if bool(ctx.get("at_war", false)) else 0) if not ctx.is_empty() else -1
+		_demography_month(w, civ, s, _w_growth, hint)
 
 
 static func _civ_at_war(world: WorldState, cid: int) -> bool:
@@ -167,41 +220,10 @@ static func _civ_at_war(world: WorldState, cid: int) -> bool:
 	return false
 
 
-static func _update_needs(world: WorldState, civ: CivilizationState, s: SettlementState) -> void:
-	var services: Dictionary = s.services
-	var unemployment: float = s.unemployment
-	var wealth_per_capita: float = s.wealth / maxf(s.population, 1.0)
-	var production_per_capita: float = s.production_value / maxf(s.population, 1.0)
-	var prosperity: float = clampf(0.2 + log(1.0 + wealth_per_capita * 16.0 + production_per_capita * 4.0) * 0.16, 0.0, 1.0)
-	if s.tier == "Town" or s.tier == "City" or s.tier == "Metropolis":
-		prosperity = minf(1.0, prosperity + 0.05)
-	var at_war: bool = _civ_at_war(world, civ.id)
-	var security: float = 0.36 + civ.stability * 0.28 + float(services.get("order", 0.4)) * 0.22
-	security -= civ.war_exhaustion * 0.16
-	if at_war:
-		security -= 0.1
-	security -= civ.unrest * 0.15
-	security = clampf(security, 0.0, 1.0)
-	var employment: float = clampf(1.0 - unemployment * 1.35, 0.0, 1.0)
-	if s.jobs_total <= 0.0:
-		employment = 0.12
-	var community: float = clampf(0.28 + civ.stability * 0.38 + float(services.get("order", 0.4)) * 0.2 + civ.legitimacy * 0.14, 0.0, 1.0)
-	var needs: Dictionary = {
-		"food": clampf(s.last_food_ratio, 0.0, 1.0),
-		"water": clampf(float(services.get("water", 0.6)), 0.0, 1.0),
-		"housing": clampf(float(services.get("housing_ratio", 0.8)), 0.0, 1.0),
-		"clothing": clampf(s.last_clothing_ratio, 0.0, 1.0),
-		"comfort": clampf(float(s.needs.get("comfort", 0.5)), 0.0, 1.0),
-		"health": clampf(float(services.get("health", 0.5)), 0.0, 1.0),
-		"education": clampf(float(services.get("education", 0.3)), 0.0, 1.0),
-		"security": security, "employment": employment, "prosperity": prosperity,
-		"community": community
-	}
-	s.needs = needs
-	var base: float = 0.0
-	for key: String in NEED_WEIGHTS:
-		base += float(NEED_WEIGHTS[key]) * float(needs.get(key, 0.5))
-	# Class-specific political and economic feelings.
+static func _needs_civ_context(world: WorldState, civ: CivilizationState) -> Dictionary:
+	# Realm-level satisfaction terms that are identical for every settlement of
+	# a realm this month. Values are stored separately so the per-class
+	# arithmetic below keeps the exact original operation order.
 	var gov: Dictionary = civ.government_def()
 	var gmods: Dictionary = gov.get("modifiers", {})
 	var lower_gov: float = float(gmods.get("lower_satisfaction", 0.0))
@@ -213,6 +235,75 @@ static func _update_needs(world: WorldState, civ: CivilizationState, s: Settleme
 			ruler_just = 0.035
 		if civ.ruler.traits.has("greedy"):
 			ruler_greed = 0.03
+	var law_classes: Array = []
+	var active_laws: Array[String] = []
+	for lid: String in civ.laws:
+		if bool(civ.laws[lid]):
+			active_laws.append(lid)
+			law_classes.append(GameData.laws.get(lid, {}).get("classes", {}))
+	return {
+		"at_war": _civ_at_war(world, civ.id),
+		"lower_bonus": lower_gov + ruler_just - ruler_greed,
+		"merchant_sat": float(gmods.get("merchant_satisfaction", 0.0)),
+		"scholar_sat": float(gmods.get("scholar_satisfaction", 0.0)),
+		"landowner_sat": float(gmods.get("landowner_satisfaction", 0.0)),
+		"tax_pressure": tax_pressure,
+		"law_classes": law_classes,
+		"active_laws": active_laws,
+		"land_reform": civ.has_law("land_reform"),
+		"commerce_bonus": civ.modifier("commerce") > 0.15,
+		"research_bonus": civ.modifier("research_rate") > 0.15,
+	}
+
+
+static func _update_needs(world: WorldState, civ: CivilizationState, s: SettlementState, civ_ctx: Dictionary = {}) -> void:
+	if civ_ctx.is_empty():
+		civ_ctx = _needs_civ_context(world, civ)
+	var services: Dictionary = s.services
+	var unemployment: float = s.unemployment
+	var wealth_per_capita: float = s.wealth / maxf(s.population, 1.0)
+	var production_per_capita: float = s.production_value / maxf(s.population, 1.0)
+	var prosperity: float = clampf(0.2 + log(1.0 + wealth_per_capita * 16.0 + production_per_capita * 4.0) * 0.16, 0.0, 1.0)
+	if s.tier == "Town" or s.tier == "City" or s.tier == "Metropolis":
+		prosperity = minf(1.0, prosperity + 0.05)
+	var at_war: bool = bool(civ_ctx["at_war"])
+	var order: float = float(services.get("order", 0.4))
+	var security: float = 0.36 + civ.stability * 0.28 + order * 0.22
+	security -= civ.war_exhaustion * 0.16
+	if at_war:
+		security -= 0.1
+	security -= civ.unrest * 0.15
+	security = clampf(security, 0.0, 1.0)
+	var employment: float = clampf(1.0 - unemployment * 1.35, 0.0, 1.0)
+	if s.jobs_total <= 0.0:
+		employment = 0.12
+	var community: float = clampf(0.28 + civ.stability * 0.38 + order * 0.2 + civ.legitimacy * 0.14, 0.0, 1.0)
+	var needs: Dictionary = s.needs
+	if needs.is_empty():
+		needs = {}
+	needs["food"] = clampf(s.last_food_ratio, 0.0, 1.0)
+	needs["water"] = clampf(float(services.get("water", 0.6)), 0.0, 1.0)
+	needs["housing"] = clampf(float(services.get("housing_ratio", 0.8)), 0.0, 1.0)
+	needs["clothing"] = clampf(s.last_clothing_ratio, 0.0, 1.0)
+	needs["comfort"] = clampf(float(needs.get("comfort", 0.5)), 0.0, 1.0)
+	needs["health"] = clampf(float(services.get("health", 0.5)), 0.0, 1.0)
+	needs["education"] = clampf(float(services.get("education", 0.3)), 0.0, 1.0)
+	needs["security"] = security
+	needs["employment"] = employment
+	needs["prosperity"] = prosperity
+	needs["community"] = community
+	s.needs = needs
+	var base: float = 0.0
+	for key: String in NEED_WEIGHTS:
+		base += float(NEED_WEIGHTS[key]) * float(needs.get(key, 0.5))
+	# Class-specific political and economic feelings. Realm terms are cached;
+	# the additions stay in the original order so rounding is unchanged.
+	var low_bonus: float = float(civ_ctx["lower_bonus"])
+	var tax_pressure: float = float(civ_ctx["tax_pressure"])
+	var law_classes: Array = civ_ctx["law_classes"]
+	var land_reform: bool = bool(civ_ctx["land_reform"])
+	var commerce_bonus: bool = bool(civ_ctx["commerce_bonus"])
+	var research_bonus: bool = bool(civ_ctx["research_bonus"])
 	var total_sat: float = 0.0
 	var total_share: float = 0.0
 	for class_id: String in GameData.CLASS_IDS:
@@ -221,28 +312,24 @@ static func _update_needs(world: WorldState, civ: CivilizationState, s: Settleme
 			continue
 		var csat: float = base
 		if class_id in ["farmers", "laborers", "artisans"]:
-			csat += lower_gov + ruler_just - ruler_greed
+			csat += low_bonus
 		elif class_id == "merchants":
-			csat += float(gmods.get("merchant_satisfaction", 0.0))
+			csat += float(civ_ctx["merchant_sat"])
 		elif class_id == "scholars":
-			csat += float(gmods.get("scholar_satisfaction", 0.0))
+			csat += float(civ_ctx["scholar_sat"])
 		elif class_id == "landowners":
-			csat += float(gmods.get("landowner_satisfaction", 0.0))
-		# Laws: support and opposition by class.
-		for lid: String in civ.laws:
-			if bool(civ.laws[lid]):
-				var cls: Dictionary = GameData.laws.get(lid, {}).get("classes", {})
-				csat += float(cls.get(class_id, 0.0))
-		# Taxes and war weigh differently on each group.
+			csat += float(civ_ctx["landowner_sat"])
+		for cls: Variant in law_classes:
+			csat += float((cls as Dictionary).get(class_id, 0.0))
 		var sensitivity: float = float(GameData.CLASS_SENSITIVITY.get(class_id, 0.8))
 		csat -= tax_pressure * sensitivity * 2.1
 		csat -= civ.war_exhaustion * (0.22 if class_id in ["laborers", "farmers"] else 0.14)
 		csat += (civ.stability - 0.5) * 0.16 + (civ.legitimacy - 0.5) * 0.1
-		if class_id == "landowners" and civ.has_law("land_reform"):
+		if class_id == "landowners" and land_reform:
 			csat -= 0.04
-		if class_id == "merchants" and civ.modifier("commerce") > 0.15:
+		if class_id == "merchants" and commerce_bonus:
 			csat += 0.03
-		if class_id == "scholars" and civ.modifier("research_rate") > 0.15:
+		if class_id == "scholars" and research_bonus:
 			csat += 0.03
 		csat = clampf(csat, 0.0, 1.0)
 		s.class_satisfaction[class_id] = csat
@@ -255,7 +342,7 @@ static func _update_needs(world: WorldState, civ: CivilizationState, s: Settleme
 	s.unrest = clampf(s.unrest * 0.94 + maxf(0.0, 0.38 - s.satisfaction) * 0.12, 0.0, 1.0)
 
 
-static func _demography_month(world: WorldState, civ: CivilizationState, s: SettlementState, growth_factor: float = 1.0) -> void:
+static func _demography_month(world: WorldState, civ: CivilizationState, s: SettlementState, growth_factor: float = 1.0, at_war_hint: int = -1) -> void:
 	var d: Dictionary = DEMOGRAPHY
 	var children: float = float(s.cohorts.get("children", s.population * float(d["cohort_children"])))
 	var adults: float = float(s.cohorts.get("adults", s.population * float(d["cohort_adults"])))
@@ -266,7 +353,7 @@ static func _demography_month(world: WorldState, civ: CivilizationState, s: Sett
 	var health: float = float(needs.get("health", 0.5))
 	var prosperity: float = float(needs.get("prosperity", 0.5))
 	var community: float = float(needs.get("community", 0.5))
-	var at_war: bool = _civ_at_war(world, civ.id)
+	var at_war: bool = _civ_at_war(world, civ.id) if at_war_hint < 0 else at_war_hint == 1
 	# Births respond to food, housing, health, and hope. Fertility drops steeply
 	# when food is short, so populations settle near what their land can feed
 	# instead of growing into permanent famine.
@@ -290,7 +377,7 @@ static func _demography_month(world: WorldState, civ: CivilizationState, s: Sett
 	s.tier = s.tier_for_population(s.population)
 	# Keep class shares consistent even if population collapses quickly.
 	if s.population > 1.0:
-		s.classes = _normalized_classes(s.classes)
+		_normalize_classes_in_place(s.classes)
 
 
 static func _migration_step(world: WorldState) -> void:
@@ -485,6 +572,21 @@ static func _update_class_structure(civ: CivilizationState, s: SettlementState) 
 		var current: float = float(s.classes.get(cid, float(CLASS_BASE_SHARES.get(cid, 0.1))))
 		s.classes[cid] = current + (float(desired.get(cid, 0.0)) - current) * 0.22
 	s.classes = _normalized_classes(s.classes)
+
+
+static func _normalize_classes_in_place(classes: Dictionary) -> void:
+	var total: float = 0.0
+	for cid: String in GameData.CLASS_IDS:
+		var v: float = maxf(0.0001, float(classes.get(cid, 0.0001)))
+		classes[cid] = v
+		total += v
+	if total <= 0.0:
+		classes.clear()
+		for cid: String in GameData.CLASS_IDS:
+			classes[cid] = float(CLASS_BASE_SHARES.get(cid, 0.1))
+		return
+	for cid: String in GameData.CLASS_IDS:
+		classes[cid] = float(classes[cid]) / total
 
 
 static func _normalized_classes(classes: Dictionary) -> Dictionary:

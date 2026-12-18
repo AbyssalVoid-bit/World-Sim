@@ -1,5 +1,6 @@
 class_name ConflictSim
 extends RefCounted
+const Prof = preload("res://scripts/simulation/sim_profiler.gd")
 ## Abstract strategic conflict: war declarations, quarterly battles, casualties,
 ## occupation of border districts, peace treaties, and state collapse.
 
@@ -156,8 +157,13 @@ static func _call_allies(world: WorldState, attacker: CivilizationState, defende
 static func simulate_month(world: WorldState) -> void:
 	# First-class armies march, fight and besiege on the map; internal revolts
 	# check their win conditions.
+	var _pt: int = Time.get_ticks_usec() if Prof.enabled else 0
 	ArmySim.monthly_step(world)
+	if Prof.enabled: Prof.add("conflict.army", _pt)
+	_pt = Time.get_ticks_usec() if Prof.enabled else 0
 	CivilWarSim.monthly_step(world)
+	if Prof.enabled: Prof.add("conflict.civil_war", _pt)
+	_pt = Time.get_ticks_usec() if Prof.enabled else 0
 	for wi: int in range(world.wars.size()):
 		var war: WarState = world.wars[wi]
 		if not war.active:
@@ -178,6 +184,8 @@ static func simulate_month(world: WorldState) -> void:
 				make_peace(world, war, "Both sides were exhausted after %d years of war." % duration, false)
 			elif peace_reason == "broken":
 				make_peace(world, war, "One side broke completely and accepted terms.", false)
+	if Prof.enabled: Prof.add("conflict.wars", _pt)
+	_pt = Time.get_ticks_usec() if Prof.enabled else 0
 	# Reflect active wars in civilization war exhaustion.
 	for c: CivilizationState in world.civs:
 		if not c.alive:
@@ -188,6 +196,7 @@ static func simulate_month(world: WorldState) -> void:
 				max_exh = maxf(max_exh, war_exhaustion_for(w, c.id))
 		if max_exh > 0.0:
 			c.war_exhaustion = clampf(maxf(c.war_exhaustion * 0.9, max_exh), 0.0, 1.0)
+	if Prof.enabled: Prof.add("conflict.exhaustion", _pt)
 
 
 static func _latest_war_event_id(world: WorldState, war: WarState) -> int:

@@ -75,6 +75,37 @@ All notable changes to WORLDSEED are recorded here. The format follows
 
 ### Changed
 
+- **Performance pass: CPU threads, exact-order caches, and lower draw cost:**
+  - Settlement production, population needs/demography, and quarterly AI building scans now
+    run on independent worker threads on desktop builds (`scripts/simulation/parallel_pool.gd`),
+    with main-thread merges in the original order. Web builds fall back to the sequential path
+    because the web preset has threads disabled. Ordered supply/demand operations make the
+    parallel economy bit-identical to sequential execution.
+  - New caches: static building/resource metadata, per-settlement building plans (services,
+    upkeep, recipes) keyed by a building revision, border tables, reach distances, two-ring
+    region sets, and land-distance tables; each is invalidated on the matching ownership or
+    building change. Trade uses compact sorted buyer/seller arrays, cached partners with a
+    quantized reachability signature, and integer pair keys; AI and construction reuse cost
+    goods and reach sets and build explanation strings only for the chosen candidate.
+  - Rendering and HUD: the live map reuses label text/sizes, style boxes, measured text widths,
+    route geometry, settlement ranking, and a shared ellipse mesh; the top bar skips unchanged
+    text, caches total population per tick, and restyles buttons only when their state changes.
+    No visual elements or graphics quality settings were reduced.
+  - Added a permanent benchmark `tests/perf_bench.gd` and a full report in
+    `docs/PERF_REPORT.md`. Against commit `f80bf50`, average month time fell from 25.24 ms to
+    15.25 ms over +100 years (1.66x), from 41.28 ms to 19.90 ms with a large population
+    (2.07x), from 45.00 ms to 13.11 ms with 9 civilizations on a 64x42 map (3.43x), and from
+    33.76 ms to 20.52 ms with a 100-year event history (1.65x), and from 27.29 ms to 13.26 ms
+    over +1,000 years (2.06x). Serialized world state stays bit-identical to the baseline
+    through 100 years. Raw results: `docs/perf_baseline_f80bf50.json`, `docs/perf_after.json`.
+  - Correctness hardening: `land_distance()` now clips cached deeper tables to the caller's
+    `max_depth`; terrain edits from God Mode clear every geometry, reach, border, trade-partner
+    and army-path cache through one `WorldState.invalidate_terrain()` helper; abandoned
+    settlements drop their plan cache; and forced HUD refreshes clear the cached population so
+    God Mode population edits update the top bar at once.
+  - Verified: 914 fast checks, 952 full checks including the 400-year soak, 233 deep checks,
+    and both UI smokes pass; determinism with threads on/off matches and a 1,200-month
+    standard-seed state hash still matches the baseline after the hardening fixes.
 - **Visual clarity and responsiveness overhaul:**
   - **Sharp rendering:** the world map now draws static terrain, settlements and borders into
     a crisp native-resolution baked texture (SubViewport, redrawn on pan/zoom settle and content

@@ -441,6 +441,7 @@ static func _found_rebel_settlement(world: WorldState, rebel: CivilizationState,
 	s.classes = (rebel.classes.duplicate(true) if not rebel.classes.is_empty() else PopulationSim.CLASS_BASE_SHARES.duplicate(true))
 	s.class_satisfaction = rebel.class_satisfaction.duplicate(true)
 	s.buildings = GodMode.DEFAULT_BUILDINGS.duplicate()
+	world.touch_buildings(s)
 	s.inventory = WorldGen._initial_inventory(rng, region)
 	s.wealth = maxf(25.0, moved * 0.28)
 	s.infrastructure = 14.0

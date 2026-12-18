@@ -153,28 +153,49 @@ func _update_topbar() -> void:
 		role_text = "God Mode"
 	if _god_btn != null and is_instance_valid(_god_btn):
 		_god_btn.visible = app.is_god()
-	_lbl_world.text = w.world_name
-	if _step_progress_text != "":
-		_lbl_date.text = _step_progress_text
-	else:
-		_lbl_date.text = "%s %d · Year %d  |  %s  |  %s  |  %s people" % [
+	if _lbl_world.text != w.world_name:
+		_lbl_world.text = w.world_name
+	var date_text: String = _step_progress_text
+	if date_text == "":
+		date_text = "%s %d · Year %d  |  %s  |  %s  |  %s people" % [
 			WorldState.MONTH_NAMES[clampi(w.month, 0, 11)], 15, w.year, w.era_name,
 			role_text, UIKit.fmt_int(_total_pop())]
-	_pause_btn.text = "Resume" if app.speed == 0 else "Pause"
-	UIKit.style_button(_pause_btn, "active" if app.speed == 0 else "secondary", 12)
+	if _last_date_text != date_text:
+		_last_date_text = date_text
+		_lbl_date.text = date_text
+	var pause_text: String = "Resume" if app.speed == 0 else "Pause"
+	if _last_pause_text != pause_text:
+		_last_pause_text = pause_text
+		_pause_btn.text = pause_text
+	_style_button_cached(_pause_btn, "active" if app.speed == 0 else "secondary")
 	for sp: int in _speed_buttons:
-		UIKit.style_button(_speed_buttons[sp], "active" if app.speed == sp else "secondary", 12)
+		_style_button_cached(_speed_buttons[sp], "active" if app.speed == sp else "secondary")
 	if _topbar != null and is_instance_valid(_topbar):
 		_topbar.visible = true
 
 
 func _total_pop() -> float:
-	var p: float = 0.0
 	if app == null or app.world == null:
 		return 0.0
-	for s: SettlementState in app.world.settlements:
+	var w: WorldState = app.world
+	if _pop_world == w and _pop_tick == w.tick_count:
+		return _pop_value
+	var p: float = 0.0
+	for s: SettlementState in w.settlements:
 		p += s.population
+	_pop_world = w
+	_pop_tick = w.tick_count
+	_pop_value = p
 	return p
+
+
+func _style_button_cached(b: Button, variant: String) -> void:
+	if b == null or not is_instance_valid(b):
+		return
+	if str(b.get_meta("ui_style_key", "")) == variant:
+		return
+	b.set_meta("ui_style_key", variant)
+	UIKit.style_button(b, variant, 12)
 
 
 # ------------------------------ LEFT RAIL ---------------------------------
@@ -296,7 +317,9 @@ func _update_ticker() -> void:
 		var e: Dictionary = w.events[w.events.size() - 1]
 		_ticker_event_id = int(e.get("id", 0))
 		text = "Year %d — %s" % [int(e.get("year", w.year)), str(e.get("title", ""))]
-	_ticker_btn.text = text
+	if _last_ticker_text != text:
+		_last_ticker_text = text
+		_ticker_btn.text = text
 
 
 # ------------------------------ REFRESH -----------------------------------
@@ -308,11 +331,26 @@ func refresh_speed() -> void:
 const INSPECTOR_MIN_INTERVAL_MS: int = 350
 var _last_inspector_ms: int = -100000
 var _step_progress_text: String = ""
+var _last_world_text: String = ""
+var _last_date_text: String = ""
+var _last_pause_text: String = ""
+var _last_ticker_text: String = ""
+var _pop_world: WorldState = null
+var _pop_tick: int = -1
+var _pop_value: float = 0.0
 
 
 func refresh_all() -> void:
 	if not _built:
 		return
+	_pop_world = null
+	_last_world_text = ""
+	_last_date_text = ""
+	_last_pause_text = ""
+	_last_ticker_text = ""
+	for b: Button in [_pause_btn]:
+		if b != null and is_instance_valid(b):
+			b.set_meta("ui_style_key", "")
 	update_layer_buttons()
 	_update_topbar()
 	_update_ticker()
@@ -336,6 +374,10 @@ func refresh_step_progress(done: int, total: int) -> void:
 func refresh_live(force_inspector: bool = false, throttled_inspector: bool = true) -> void:
 	if not _built:
 		return
+	if force_inspector:
+		# Immediate refreshes follow actions such as God Mode population edits
+		# that can change population without advancing the tick counter.
+		_pop_world = null
 	_update_topbar()
 	_update_ticker()
 	if inspector == null:

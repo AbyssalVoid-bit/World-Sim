@@ -1,5 +1,6 @@
 class_name PoliticsSim
 extends RefCounted
+const Prof = preload("res://scripts/simulation/sim_profiler.gd")
 ## Government legitimacy, stability, taxation, laws, factions, reforms,
 ## succession, and political crises. Changes have visible causes and effects.
 
@@ -19,7 +20,9 @@ static func administer_month(world: WorldState) -> void:
 	for civ: CivilizationState in world.civs:
 		if not civ.alive:
 			continue
+		var _pt: int = Time.get_ticks_usec() if Prof.enabled else 0
 		_update_politics(world, civ)
+		if Prof.enabled: Prof.add("politics.civ", _pt)
 
 
 static func _update_politics(world: WorldState, civ: CivilizationState) -> void:
@@ -73,14 +76,20 @@ static func _update_politics(world: WorldState, civ: CivilizationState) -> void:
 
 
 static func _class_spread(civ: CivilizationState) -> float:
-	var vals: Array[float] = []
+	var lo: float = 2.0
+	var hi: float = -1.0
+	var n: int = 0
 	for cid: String in GameData.CLASS_IDS:
 		if float(civ.classes.get(cid, 0.0)) > 0.04 and civ.class_satisfaction.has(cid):
-			vals.append(float(civ.class_satisfaction[cid]))
-	if vals.size() < 2:
+			var v: float = float(civ.class_satisfaction[cid])
+			if v < lo:
+				lo = v
+			if v > hi:
+				hi = v
+			n += 1
+	if n < 2:
 		return 0.0
-	vals.sort()
-	return clampf(vals[vals.size() - 1] - vals[0], 0.0, 1.0)
+	return clampf(hi - lo, 0.0, 1.0)
 
 
 static func _update_factions(civ: CivilizationState) -> void:
@@ -117,11 +126,12 @@ static func _update_factions(civ: CivilizationState) -> void:
 	if total <= 0.0:
 		return
 	for cid: String in GameData.CLASS_IDS:
-		civ.factions[cid] = {
-			"power": float(powers.get(cid, 0.0)) / total,
-			"loyalty": float(civ.class_satisfaction.get(cid, 0.5)),
-			"interest": str(FACTION_INTERESTS.get(cid, ""))
-		}
+		var entry: Dictionary = civ.factions.get(cid, {})
+		if entry.is_empty():
+			entry = {"power": 0.0, "loyalty": 0.5, "interest": str(FACTION_INTERESTS.get(cid, ""))}
+			civ.factions[cid] = entry
+		entry["power"] = float(powers.get(cid, 0.0)) / total
+		entry["loyalty"] = float(civ.class_satisfaction.get(cid, 0.5))
 
 
 static func _update_military(world: WorldState, civ: CivilizationState, total_pop: float) -> void:

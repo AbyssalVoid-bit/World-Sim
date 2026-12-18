@@ -24,6 +24,12 @@ static var _loaded: bool = false
 static var _load_error: String = ""
 static var _food_cache: Array[String] = []
 static var _food_lookup: Dictionary = {}
+# Cached read-only views of the data packs for hot simulation loops.
+static var data_version: int = 0
+static var building_meta: Dictionary = {}
+static var building_ids: Array[String] = []
+static var resource_ids: Array[String] = []
+static var resource_meta: Dictionary = {}
 
 const CLASS_IDS: Array[String] = ["farmers", "laborers", "artisans", "merchants", "scholars", "officials", "landowners"]
 const GREAT_WORK_BRANCHES: Array[String] = ["commerce", "industry", "civic"]
@@ -86,7 +92,62 @@ static func load_all(force: bool = false) -> bool:
 		push_error("GameData validation failed: " + _load_error)
 		return false
 	_loaded = true
+	data_version += 1
+	_food_cache.clear()
+	_food_lookup.clear()
+	food_ids()
+	_build_meta_cache()
 	return true
+
+
+static func _build_meta_cache() -> void:
+	building_meta.clear()
+	building_ids.clear()
+	for bid: String in buildings:
+		building_ids.append(bid)
+		var b: Dictionary = buildings[bid]
+		var eff: Dictionary = b.get("effects", {})
+		var recipe: Dictionary = b.get("recipe", {})
+		building_meta[bid] = {
+			"upkeep": float(b.get("upkeep", 0.0)),
+			"jobs": float(b.get("jobs", 0.0)),
+			"max_level": int(b.get("max_level", 1)),
+			"has_recipe": not recipe.is_empty(),
+			"recipe": recipe,
+			"output": str(recipe.get("output", "")),
+			"amount": float(recipe.get("amount", 0.0)),
+			"inputs": recipe.get("inputs", {}),
+			"need": str(recipe.get("need", "")),
+			"eff_housing": float(eff.get("housing", 0.0)),
+			"eff_storage": float(eff.get("storage", 0.0)),
+			"eff_health": float(eff.get("health", 0.0)),
+			"eff_water": float(eff.get("water", 0.0)),
+			"eff_education": float(eff.get("education", 0.0)),
+			"eff_research": float(eff.get("research", 0.0)),
+			"eff_admin": float(eff.get("admin", 0.0)),
+			"eff_commerce": float(eff.get("commerce", 0.0)),
+			"eff_order": float(eff.get("order", 0.0)),
+			"eff_legitimacy": float(eff.get("legitimacy", 0.0)),
+			"eff_plague": float(eff.get("plague_resistance", 0.0)),
+		}
+	resource_ids.clear()
+	resource_meta.clear()
+	for rid: String in resources:
+		var r: Dictionary = resources[rid]
+		resource_ids.append(rid)
+		resource_meta[rid] = {
+			"base_price": float(r.get("base_price", 1.0)),
+			"nutrition": float(r.get("nutrition", 1.0)),
+			"is_food": bool(_food_lookup.has(rid)),
+			"is_durable": bool(rid in ["tools", "stone", "clay", "iron_ore", "copper_ore", "coal", "iron", "copper", "building_materials", "lumber", "timber"]),
+		}
+
+
+static func ensure_meta() -> void:
+	if building_meta.size() != buildings.size() or resource_meta.size() != resources.size():
+		if _food_cache.is_empty():
+			food_ids()
+		_build_meta_cache()
 
 
 static func load_error() -> String:

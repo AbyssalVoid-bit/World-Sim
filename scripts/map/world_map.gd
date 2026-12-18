@@ -105,6 +105,21 @@ var _bake_content_sig: String = ""
 var _bake_camera_pan: Vector2 = Vector2.ZERO
 var _bake_camera_zoom: float = -1.0
 const BAKE_MIN_INTERVAL_MS: int = 160
+# Per-frame draw caches: avoid rebuilding text layout, styleboxes and route
+# geometry 20 times per second when the world and camera did not change.
+var _stats_world: WorldState = null
+var _stats_tick: int = -1
+var _stats_count: int = -1
+var _label_sb_shadow: StyleBoxFlat = null
+var _label_sb_normal: StyleBoxFlat = null
+var _label_sb_sel: StyleBoxFlat = null
+var _label_sb_hc: bool = false
+var _label_cache: Dictionary = {}
+var _geo_cache: Dictionary = {}
+var _geo_key: String = ""
+var _width_cache: Dictionary = {}
+var _pill_style_cache: Dictionary = {}
+var _ellipse_unit: PackedVector2Array = PackedVector2Array()
 
 
 func _ready() -> void:
@@ -155,6 +170,8 @@ func _on_resized() -> void:
 
 
 func apply_settings(settings: Dictionary) -> void:
+	_width_cache.clear()
+	_label_sb_shadow = null
 	quality = str(settings.get("graphics_quality", "high"))
 	if not quality in ["low", "medium", "high"]:
 		quality = "high"
@@ -187,6 +204,11 @@ func set_world(new_world: WorldState) -> void:
 	_cam_target_zoom = -1.0
 	_bake_dirty = true
 	_bake_content_sig = ""
+	_stats_world = null
+	_stats_tick = -1
+	_label_cache.clear()
+	_geo_cache.clear()
+	_width_cache.clear()
 	_bake_camera_zoom = -1.0
 	if not bake_mode:
 		_build_features()
@@ -216,6 +238,9 @@ func set_follow_target(sel: Dictionary) -> void:
 
 
 func refresh() -> void:
+	_stats_tick = -1
+	_label_cache.clear()
+	_geo_cache.clear()
 	_check_settlement_features()
 	if not bake_mode:
 		_bake_dirty = true
@@ -940,10 +965,35 @@ func _battle_core_at(pos: Vector2) -> int:
 	return best
 
 
+func _text_width(text: String, fs_i: int) -> float:
+	var key: String = "%d|%s" % [fs_i, text]
+	var w: Variant = _width_cache.get(key)
+	if w != null:
+		return float(w)
+	var font: Font = UITheme.body_font()
+	var measured: float = font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_i).x
+	if _width_cache.size() > 900:
+		_width_cache.clear()
+	_width_cache[key] = measured
+	return measured
+
+
+func _pill_style(bg: Color, border: Color) -> StyleBoxFlat:
+	var key: String = "%s|%s" % [bg.to_html(), border.to_html()]
+	var sb: Variant = _pill_style_cache.get(key)
+	if sb != null:
+		return sb
+	if _pill_style_cache.size() > 64:
+		_pill_style_cache.clear()
+	var made: StyleBoxFlat = UIKit.sb(bg, border, 6, 1)
+	_pill_style_cache[key] = made
+	return made
+
+
 func _military_font_text(pos: Vector2, text: String, w: float, size_px: float, col: Color) -> void:
 	var font: Font = UITheme.body_font()
 	var fs_i: int = UITheme.fs(int(round(size_px)))
-	var measured: float = maxf(w, font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_i).x + 10.0)
+	var measured: float = maxf(w, _text_width(text, fs_i) + 10.0)
 	var x: float = pos.x + (w - measured) * 0.5
 	var outline: int = clampi(int(round(float(fs_i) * 0.3)), 3, 6)
 	draw_string_outline(font, Vector2(x, pos.y), text, HORIZONTAL_ALIGNMENT_CENTER, measured, fs_i, outline, Color(0.025, 0.04, 0.055, 0.92))
@@ -953,18 +1003,18 @@ func _military_font_text(pos: Vector2, text: String, w: float, size_px: float, c
 func _military_pill(center: Vector2, text: String, size_px: float, col: Color, border: Color, bg: Color = Color(0.045, 0.062, 0.082, 0.9)) -> void:
 	var font: Font = UITheme.body_font()
 	var fs_i: int = UITheme.fs(int(round(size_px)))
-	var tw: float = font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_i).x
+	var tw: float = _text_width(text, fs_i)
 	var pad_x: float = 9.0
 	var ph: float = float(fs_i) + 10.0
 	var rect: Rect2 = Rect2(center.x - tw * 0.5 - pad_x, center.y - ph * 0.5, tw + pad_x * 2.0, ph)
-	draw_style_box(UIKit.sb(bg, border, 6, 1), rect)
+	draw_style_box(_pill_style(bg, border), rect)
 	draw_string(font, Vector2(center.x - tw * 0.5, center.y + float(fs_i) * 0.34), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_i, col)
 
 
 func _pill_rect(center: Vector2, text: String, size_px: float) -> Rect2:
 	var font: Font = UITheme.body_font()
 	var fs_i: int = UITheme.fs(int(round(size_px)))
-	var tw: float = font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_i).x
+	var tw: float = _text_width(text, fs_i)
 	var pad_x: float = 9.0
 	var ph: float = float(fs_i) + 10.0
 	return Rect2(center.x - tw * 0.5 - pad_x, center.y - ph * 0.5, tw + pad_x * 2.0, ph)
@@ -973,7 +1023,7 @@ func _pill_rect(center: Vector2, text: String, size_px: float) -> Rect2:
 func _military_font_rect(pos: Vector2, text: String, w: float, size_px: float) -> Rect2:
 	var font: Font = UITheme.body_font()
 	var fs_i: int = UITheme.fs(int(round(size_px)))
-	var measured: float = maxf(w, font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_i).x + 10.0)
+	var measured: float = maxf(w, _text_width(text, fs_i) + 10.0)
 	var x: float = pos.x + (w - measured) * 0.5
 	return Rect2(x, pos.y - float(fs_i) * 0.85, measured, float(fs_i) * 1.15)
 
@@ -1713,6 +1763,7 @@ func _draw() -> void:
 	# this pass only draws live overlays.
 	_prepare_stats()
 	var rad: float = R * zoom
+	_geo_key = "%s|%.4f|%s|%d" % [str(pan), zoom, str(size), world.tick_count]
 	if layer == "trade" or layer == "economy":
 		_draw_trade_flows(rad)
 	_draw_selection(rad)
@@ -1750,6 +1801,11 @@ func _is_data_layer() -> bool:
 
 
 func _prepare_stats() -> void:
+	if world == _stats_world and world.tick_count == _stats_tick and world.settlements.size() == _stats_count:
+		return
+	_stats_world = world
+	_stats_tick = world.tick_count
+	_stats_count = world.settlements.size()
 	_max_pop = 1.0
 	_max_prod = 1.0
 	_label_ids.clear()
@@ -2481,6 +2537,9 @@ func _draw_ambient_motion(rad: float) -> void:
 
 
 func _draw_route_geometry(rt: TradeRouteState, rad: float) -> Dictionary:
+	var cached: Dictionary = _geo_cache.get(rt.id, {})
+	if not cached.is_empty() and str(cached.get("k", "")) == _geo_key and int(cached.get("sa", -1)) == rt.a_settlement and int(cached.get("sb", -1)) == rt.b_settlement:
+		return cached
 	var sa: SettlementState = world.settlement(rt.a_settlement)
 	var sb: SettlementState = world.settlement(rt.b_settlement)
 	if sa == null or sb == null:
@@ -2496,7 +2555,11 @@ func _draw_route_geometry(rt: TradeRouteState, rad: float) -> Dictionary:
 		return {}
 	var bend: float = minf(rad * 3.6, dist * 0.16) * (1.0 if rt.a_settlement < rt.b_settlement else -1.0)
 	var mid: Vector2 = (a + b) * 0.5 + (b - a).orthogonal().normalized() * bend
-	return {"a": a, "b": b, "mid": mid, "dist": dist}
+	var out: Dictionary = {"a": a, "b": b, "mid": mid, "dist": dist, "k": _geo_key, "sa": rt.a_settlement, "sb": rt.b_settlement}
+	if _geo_cache.size() > 2400:
+		_geo_cache.clear()
+	_geo_cache[rt.id] = out
+	return out
 
 
 func _bezier_pts(a: Vector2, mid: Vector2, b: Vector2, steps: int = 14) -> PackedVector2Array:
@@ -3143,9 +3206,15 @@ func _draw_settlement_labels(rad: float) -> void:
 	var sel_sid: int = int(selected.get("id", -1)) if str(selected.get("type", "")) == "settlement" else -1
 	if str(selected.get("type", "")) == "building":
 		sel_sid = int(selected.get("sid", -1))
-	var sb_shadow: StyleBoxFlat = UIKit.sb(Color(0, 0, 0, 0.25), Color(0, 0, 0, 0), 6, 0)
-	var sb_normal: StyleBoxFlat = UIKit.sb(Color(0.045, 0.07, 0.09, 0.86) if not UITheme.high_contrast else Color(0.0, 0.0, 0.0, 0.95), Color(1, 1, 1, 0.14), 6, 1)
-	var sb_sel: StyleBoxFlat = UIKit.sb(Color(UITheme.accent().r * 0.22, UITheme.accent().g * 0.2, UITheme.accent().b * 0.15, 0.95), UITheme.accent(), 6, 1)
+	if _label_sb_shadow == null or _label_sb_hc != UITheme.high_contrast:
+		_label_sb_hc = UITheme.high_contrast
+		_label_sb_shadow = UIKit.sb(Color(0, 0, 0, 0.25), Color(0, 0, 0, 0), 6, 0)
+		_label_sb_normal = UIKit.sb(Color(0.045, 0.07, 0.09, 0.86) if not UITheme.high_contrast else Color(0.0, 0.0, 0.0, 0.95), Color(1, 1, 1, 0.14), 6, 1)
+		_label_sb_sel = UIKit.sb(Color(UITheme.accent().r * 0.22, UITheme.accent().g * 0.2, UITheme.accent().b * 0.15, 0.95), UITheme.accent(), 6, 1)
+	var sb_shadow: StyleBoxFlat = _label_sb_shadow
+	var sb_normal: StyleBoxFlat = _label_sb_normal
+	var sb_sel: StyleBoxFlat = _label_sb_sel
+	var label_key: String = "%d|%s|%d" % [world.tick_count, layer, fs]
 	for s: SettlementState in world.settlements:
 		var r: RegionState = world.region(s.region_id)
 		if r == null:
@@ -3159,26 +3228,34 @@ func _draw_settlement_labels(rad: float) -> void:
 		var show_label: bool = show_all or is_cap or _label_ids.has(s.id) or s.id == sel_sid or s.id == _hover_settlement
 		if not show_label:
 			continue
-		var txt: String = s.name
-		match layer:
-			"population":
-				txt = "%s · %s" % [s.name, UIKit.fmt_int(s.population)]
-			"economy":
-				txt = "%s · %s/mo" % [s.name, UIKit.fmt_int(s.production_value)]
-			"infrastructure":
-				txt = "%s · %d%%" % [s.name, int(round(s.infrastructure))]
-			"trade":
-				txt = "%s · %s/mo" % [s.name, UIKit.fmt_int(s.trade_volume)]
-			"environment":
-				if r.anomaly != "":
-					txt = "%s · %s" % [s.name, r.anomaly_display()]
-			"religion":
-				if civ != null:
-					txt = "%s · %s" % [s.name, ReligionSim.religion_name(world, civ.religion_id)]
-			"society":
-				if civ != null:
-					txt = "%s · %s" % [s.name, SocietySim.society_name(civ.society_type)]
-		var tsize: Vector2 = font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
+		var cached: Dictionary = _label_cache.get(s.id, {})
+		var txt: String = ""
+		var tsize: Vector2 = Vector2.ZERO
+		if not cached.is_empty() and str(cached["key"]) == label_key:
+			txt = str(cached["txt"])
+			tsize = cached["size"]
+		else:
+			txt = s.name
+			match layer:
+				"population":
+					txt = "%s · %s" % [s.name, UIKit.fmt_int(s.population)]
+				"economy":
+					txt = "%s · %s/mo" % [s.name, UIKit.fmt_int(s.production_value)]
+				"infrastructure":
+					txt = "%s · %d%%" % [s.name, int(round(s.infrastructure))]
+				"trade":
+					txt = "%s · %s/mo" % [s.name, UIKit.fmt_int(s.trade_volume)]
+				"environment":
+					if r.anomaly != "":
+						txt = "%s · %s" % [s.name, r.anomaly_display()]
+				"religion":
+					if civ != null:
+						txt = "%s · %s" % [s.name, ReligionSim.religion_name(world, civ.religion_id)]
+				"society":
+					if civ != null:
+						txt = "%s · %s" % [s.name, SocietySim.society_name(civ.society_type)]
+			tsize = font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
+			_label_cache[s.id] = {"key": label_key, "txt": txt, "size": tsize}
 		var star_pad: float = 10.0 if is_cap else 0.0
 		var label_y: float = c.y + sr * 1.08 + 7.0
 		var lx: float = c.x - (tsize.x + star_pad) * 0.5 + star_pad
@@ -3561,11 +3638,20 @@ func _draw_person(p: Vector2, sz: float, base_col: Color, class_id: String, high
 # ----------------------------- ATMOSPHERE --------------------------------
 
 func _draw_ellipse(center: Vector2, rx: float, ry: float, col: Color, points: int = 18) -> void:
-	var pts: PackedVector2Array = PackedVector2Array()
-	for i: int in range(points):
-		var ang: float = TAU * float(i) / float(points)
-		pts.append(center + Vector2(cos(ang) * rx, sin(ang) * ry))
-	draw_colored_polygon(pts, col)
+	if points != 18:
+		var pts: PackedVector2Array = PackedVector2Array()
+		for i: int in range(points):
+			var ang: float = TAU * float(i) / float(points)
+			pts.append(center + Vector2(cos(ang) * rx, sin(ang) * ry))
+		draw_colored_polygon(pts, col)
+		return
+	if _ellipse_unit.is_empty():
+		for i: int in range(18):
+			var ang: float = TAU * float(i) / 18.0
+			_ellipse_unit.append(Vector2(cos(ang), sin(ang)))
+	draw_set_transform(center, 0.0, Vector2(rx, ry))
+	draw_colored_polygon(_ellipse_unit, col)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
 func _draw_atmosphere(rad: float) -> void:

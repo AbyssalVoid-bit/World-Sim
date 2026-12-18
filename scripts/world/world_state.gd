@@ -59,6 +59,14 @@ var _land_distance_depth: Dictionary = {}
 var _owned_reach_cache: Dictionary = {}
 var _reach_cache: Dictionary = {}
 var _border_cache: Dictionary = {}
+var _border_counts_cache: Dictionary = {}
+var _border_counts_land_cache: Dictionary = {}
+var _border_counts_dirty: bool = true
+var _region_count_cache: Dictionary = {}
+var _settlement_plan_cache: Dictionary = {}
+var _owner_rev: int = 0
+var _reach_dist_cache: Dictionary = {}
+var _two_ring_cache: Dictionary = {}
 # Non-serialized lookup caches. Rebuilt lazily when the underlying lists change.
 var _settlement_index: Dictionary = {}
 var _land_neighbors_cache: Dictionary = {}
@@ -148,10 +156,13 @@ func civ_settlements(cid: int) -> Array[SettlementState]:
 
 
 func region_count(cid: int) -> int:
+	if _region_count_cache.has(cid):
+		return int(_region_count_cache[cid])
 	var n: int = 0
 	for r: RegionState in regions:
 		if r.owner == cid:
 			n += 1
+	_region_count_cache[cid] = n
 	return n
 
 
@@ -206,24 +217,15 @@ func hex_distance(a_rid: int, b_rid: int) -> float:
 func land_distance(from_rid: int, to_rid: int, max_depth: int = 99) -> int:
 	if from_rid == to_rid:
 		return 0
-	var a: RegionState = region(from_rid)
-	if a == null or not a.land:
+	# Reuse the shared breadth-first table. It is cached per source region and
+	# only rebuilt when a caller asks for a deeper horizon, so repeated army,
+	# migration and diplomatic checks do not each run their own BFS.
+	var d: int = int(land_distance_table(from_rid, max_depth).get(to_rid, -1))
+	# A cached table built for a deeper horizon must still respect this call's
+	# limit, exactly like a fresh breadth-first search would.
+	if d > max_depth:
 		return -1
-	var seen: Dictionary = {from_rid: true}
-	var frontier: Array[int] = [from_rid]
-	var depth: int = 0
-	while not frontier.is_empty() and depth < max_depth:
-		depth += 1
-		var next: Array[int] = []
-		for rid: int in frontier:
-			for nid: int in land_neighbors(rid):
-				if nid == to_rid:
-					return depth
-				if not seen.has(nid):
-					seen[nid] = true
-					next.append(nid)
-		frontier = next
-	return -1
+	return d
 
 
 
@@ -252,6 +254,25 @@ func land_distance_table(from_rid: int, max_depth: int) -> Dictionary:
 	_land_distance_cache[from_rid] = dist
 	_land_distance_depth[from_rid] = max_depth
 	return dist
+
+
+func invalidate_terrain() -> void:
+	# One place for every cache that depends on land shape, ownership, or
+	# settlement reach. Used by God Mode terraforming and other rare map edits.
+	_border_cache.clear()
+	_border_counts_dirty = true
+	_region_count_cache.clear()
+	_owner_rev += 1
+	_reach_dist_cache.clear()
+	_two_ring_cache.clear()
+	_trade_partners_sig = ""
+	_trade_partner_sets = {}
+	_owned_reach_cache.clear()
+	_reach_cache.clear()
+	_land_neighbors_cache.clear()
+	_land_distance_cache.clear()
+	_land_distance_depth.clear()
+	_army_path_cache.clear()
 
 
 func owned_reach_from(civ_id: int, from_rid: int) -> Dictionary:
@@ -302,22 +323,37 @@ func active_wars() -> Array[WarState]:
 func border_contact(a: int, b: int) -> bool:
 	if a == b or a < 0 or b < 0:
 		return false
-	var key: int = mini(a, b) * 1000 + maxi(a, b)
-	if _border_cache.has(key):
-		return bool(_border_cache[key])
-	var found: bool = false
+	return border_count_table().has(mini(a, b) * 1000 + maxi(a, b))
+
+
+func border_count_table(land_only: bool = false) -> Dictionary:
+	# Shared border tables for every pair of realm owners, rebuilt in one pass
+	# only after an owner changes. The plain table is unordered (used by
+	# border_contact). The land-only table keeps directed keys (owner * 1000 +
+	# neighbor owner) and land filtering, matching diplomacy border friction.
+	if not _border_counts_dirty:
+		return _border_counts_land_cache if land_only else _border_counts_cache
+	_border_counts_cache.clear()
+	_border_counts_land_cache.clear()
 	for r: RegionState in regions:
-		if r.owner != a:
+		if r.owner < 0:
 			continue
+		var seen: Dictionary = {}
+		var seen_land: Dictionary = {}
 		for nid: int in r.neighbors:
 			var n: RegionState = region(nid)
-			if n != null and n.owner == b:
-				found = true
-				break
-		if found:
-			break
-	_border_cache[key] = found
-	return found
+			if n != null and n.owner >= 0 and n.owner != r.owner:
+				seen[n.owner] = true
+				if r.land and n.land:
+					seen_land[n.owner] = true
+		for other: Variant in seen:
+			var k: int = mini(r.owner, int(other)) * 1000 + maxi(r.owner, int(other))
+			_border_counts_cache[k] = int(_border_counts_cache.get(k, 0)) + 1
+		for other2: Variant in seen_land:
+			var k2: int = r.owner * 1000 + int(other2)
+			_border_counts_land_cache[k2] = int(_border_counts_land_cache.get(k2, 0)) + 1
+	_border_counts_dirty = false
+	return _border_counts_land_cache if land_only else _border_counts_cache
 
 
 func shared_border_regions(a: int, b: int) -> Array[int]:
@@ -350,12 +386,97 @@ func season_name() -> String:
 	return SEASON_NAMES[clampi(month, 0, 11)]
 
 
+func touch_buildings(s: SettlementState) -> void:
+	s._plan_rev += 1
+
+
+static func _plan_kind(bid: String) -> int:
+	match bid:
+		"cropland": return 1
+		"market_garden": return 2
+		"orchard": return 3
+		"pasture": return 4
+		"lumber_camp": return 5
+		"quarry", "clay_pit", "iron_mine", "copper_mine", "coal_mine": return 6
+		"iron_smelter": return 7
+		"copper_smelter": return 8
+		"smithy", "forge": return 9
+		"mason": return 10
+		"kiln": return 11
+		_: return 0
+
+
+func settlement_plan(s: SettlementState) -> Dictionary:
+	# Building-derived constants for a settlement. Rebuilt only when that
+	# settlement's building levels change (tracked by its plan revision).
+	var hit: Variant = _settlement_plan_cache.get(s.id)
+	if hit != null and int((hit as Dictionary)["rev"]) == s._plan_rev:
+		return hit
+	if GameData.building_meta.size() != GameData.buildings.size():
+		GameData.ensure_meta()
+	var bmeta: Dictionary = GameData.building_meta
+	var jobs: float = 0.0
+	var housing: float = 0.0
+	var storage: float = 0.0
+	var health: float = 0.0
+	var water: float = 0.0
+	var education: float = 0.0
+	var research: float = 0.0
+	var admin: float = 0.0
+	var commerce: float = 0.0
+	var order: float = 0.0
+	var legitimacy: float = 0.0
+	var plague: float = 0.0
+	var upkeep: float = 0.0
+	var recipes: Array = []
+	for bid: String in s.buildings:
+		var lvl: int = int(s.buildings[bid])
+		var m: Dictionary = bmeta.get(bid, {})
+		if m.is_empty():
+			continue
+		if lvl > 0:
+			var lvl_extra: float = float(lvl - 1)
+			var scale: float = 1.0 + 0.45 * lvl_extra
+			var jobs_mul: float = 1.0 + 0.4 * lvl_extra
+			jobs += float(m["jobs"]) * jobs_mul
+			housing += float(m["eff_housing"]) * scale
+			storage += float(m["eff_storage"]) * scale
+			health += float(m["eff_health"]) * scale
+			water += float(m["eff_water"]) * scale
+			education += float(m["eff_education"]) * scale
+			research += float(m["eff_research"]) * scale
+			admin += float(m["eff_admin"]) * scale
+			commerce += float(m["eff_commerce"]) * scale
+			order += float(m["eff_order"]) * scale
+			legitimacy += float(m["eff_legitimacy"]) * scale
+			plague += float(m["eff_plague"]) * scale
+			upkeep += float(m["upkeep"]) * (1.0 + 0.35 * lvl_extra)
+		if bool(m["has_recipe"]):
+			if lvl <= 0:
+				continue
+			var inputs: Dictionary = m["inputs"]
+			var dep_key: String = ""
+			if bid == "quarry" or bid == "clay_pit" or bid == "iron_mine" or bid == "copper_mine" or bid == "coal_mine":
+				dep_key = str(m["need"]).replace("deposit:", "")
+			recipes.append([_plan_kind(bid), lvl, str(m["output"]), inputs, dep_key, float(m["amount"])])
+	var plan: Dictionary = {
+		"rev": s._plan_rev,
+		"svc": [jobs, housing, storage, health, water, education, research, admin, commerce, order, legitimacy, plague],
+		"upkeep": upkeep, "recipes": recipes
+	}
+	_settlement_plan_cache[s.id] = plan
+	return plan
+
+
 func set_region_owner(rid: int, new_owner: int, record: bool = true) -> void:
 	var r: RegionState = region(rid)
 	if r == null or r.owner == new_owner:
 		return
 	r.owner = new_owner
 	_border_cache.clear()
+	_border_counts_dirty = true
+	_region_count_cache.clear()
+	_owner_rev += 1
 	_trade_partners_sig = ""
 	_trade_partner_sets = {}
 	_owned_reach_cache = {}
@@ -709,6 +830,11 @@ static func from_dict(d: Dictionary) -> WorldState:
 	w._trade_partners_sig = ""
 	w._reach_cache.clear()
 	w._border_cache.clear()
+	w._border_counts_dirty = true
+	w._region_count_cache.clear()
+	w._owner_rev += 1
+	w._reach_dist_cache.clear()
+	w._two_ring_cache.clear()
 	return w
 
 

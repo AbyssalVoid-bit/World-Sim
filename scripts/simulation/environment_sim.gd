@@ -1,5 +1,6 @@
 class_name EnvironmentSim
 extends RefCounted
+const Prof = preload("res://scripts/simulation/sim_profiler.gd")
 ## Climate seasons, weather anomalies, natural disasters, epidemics, and slow
 ## environmental change (forests, soil, pollution, mineral depletion).
 
@@ -136,7 +137,9 @@ static func monthly_step(world: WorldState) -> void:
 				s.epidemic_severity = 0.0
 				s.epidemic_event = 0
 	if world.month in CLIMATE["quarter_months"]:
+		var _pt: int = Time.get_ticks_usec() if Prof.enabled else 0
 		_quarterly_step(world)
+		if Prof.enabled: Prof.add("env.quarterly", _pt)
 
 
 static func _quarterly_step(world: WorldState) -> void:
@@ -391,9 +394,11 @@ static func _check_earthquake(world: WorldState, r: RegionState, s: SettlementSt
 		var lvl: int = int(s.buildings.get(bid, 0))
 		if lvl > 1:
 			s.buildings[bid] = lvl - 1
+			world.touch_buildings(s)
 			damaged = GameData.building_name(bid)
 		elif rng.randf() < 0.28:
 			s.buildings.erase(bid)
+			world.touch_buildings(s)
 			damaged = GameData.building_name(bid)
 	var causes: Array[String] = ["Tectonic strain beneath the region released in a sudden earthquake."]
 	if r.biome == "mountains" or r.elevation > 0.55:
