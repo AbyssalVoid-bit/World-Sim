@@ -1,35 +1,687 @@
 {
   "buildings": {
-    "house": {"name": "Houses", "category": "Housing", "description": "Timber-and-clay homes that give families room to grow.", "cost": {"goods": {"timber": 14, "clay": 6}, "gold": 35}, "upkeep": 0.3, "jobs": 0, "max_level": 3, "requires_tech": "", "effects": {"housing": 3300}},
-    "cropland": {"name": "Croplands", "category": "Food", "description": "Grain fields worked by farming households. Output depends on soil and weather.", "cost": {"goods": {"timber": 14, "stone": 4}, "gold": 35}, "upkeep": 1.2, "jobs": 20, "max_level": 3, "requires_tech": "", "recipe": {"output": "grain", "amount": 18, "inputs": {}, "need": "farmland"}},
-    "market_garden": {"name": "Market Gardens", "category": "Food", "description": "Intensive vegetable plots near water and homes.", "cost": {"goods": {"timber": 10}, "gold": 30}, "upkeep": 1.0, "jobs": 14, "max_level": 3, "requires_tech": "", "recipe": {"output": "vegetables", "amount": 15, "inputs": {}, "need": "farmland"}},
-    "orchard": {"name": "Orchards", "category": "Food", "description": "Fruit trees that reward steady rainfall and mild seasons.", "cost": {"goods": {"timber": 16}, "gold": 38}, "upkeep": 1.0, "jobs": 14, "max_level": 3, "requires_tech": "", "recipe": {"output": "fruit", "amount": 12, "inputs": {}, "need": "orchard"}},
-    "pasture": {"name": "Pastures", "category": "Food", "description": "Herds of cattle, sheep, and goats for meat, wool, and hides.", "cost": {"goods": {"timber": 18}, "gold": 36}, "upkeep": 1.0, "jobs": 16, "max_level": 3, "requires_tech": "", "recipe": {"output": "livestock", "amount": 16, "inputs": {}, "need": "pasture"}},
-    "lumber_camp": {"name": "Lumber Camps", "category": "Extraction", "description": "Woodcutters felling timber. Heavy cutting thins the forest unless it is managed.", "cost": {"goods": {}, "gold": 42}, "upkeep": 0.8, "jobs": 14, "max_level": 3, "requires_tech": "", "recipe": {"output": "timber", "amount": 18, "inputs": {}, "need": "forest"}},
-    "quarry": {"name": "Quarries", "category": "Extraction", "description": "Pits and cutting yards that yield stone for building.", "cost": {"goods": {"timber": 10}, "gold": 44}, "upkeep": 1.0, "jobs": 14, "max_level": 3, "requires_tech": "", "recipe": {"output": "stone", "amount": 12, "inputs": {}, "need": "deposit:stone"}},
-    "clay_pit": {"name": "Clay Pits", "category": "Extraction", "description": "River-mud and clay banks dug for pottery and mortar.", "cost": {"goods": {"timber": 6}, "gold": 32}, "upkeep": 0.7, "jobs": 12, "max_level": 3, "requires_tech": "", "recipe": {"output": "clay", "amount": 13, "inputs": {}, "need": "deposit:clay"}},
-    "iron_mine": {"name": "Iron Mines", "category": "Extraction", "description": "Deep shafts following dark iron seams.", "cost": {"goods": {"tools": 4, "timber": 12}, "gold": 70}, "upkeep": 1.4, "jobs": 18, "max_level": 3, "requires_tech": "", "recipe": {"output": "iron_ore", "amount": 10, "inputs": {}, "need": "deposit:iron_ore"}},
-    "copper_mine": {"name": "Copper Mines", "category": "Extraction", "description": "Tunnels chasing reddish copper veins.", "cost": {"goods": {"timber": 12, "clay": 4}, "gold": 68}, "upkeep": 1.4, "jobs": 16, "max_level": 3, "requires_tech": "", "recipe": {"output": "copper_ore", "amount": 8, "inputs": {}, "need": "deposit:copper_ore"}},
-    "coal_mine": {"name": "Coal Mines", "category": "Extraction", "description": "Pits that yield dense black fuel for smelters and forges.", "cost": {"goods": {"tools": 3, "timber": 12}, "gold": 60}, "upkeep": 1.2, "jobs": 16, "max_level": 3, "requires_tech": "", "recipe": {"output": "coal", "amount": 13, "inputs": {}, "need": "deposit:coal"}},
-    "sawmill": {"name": "Sawmills", "category": "Industry", "description": "Turns raw timber into sawn lumber with water or muscle power.", "cost": {"goods": {"timber": 12, "stone": 6}, "gold": 55}, "upkeep": 1.2, "jobs": 12, "max_level": 3, "requires_tech": "", "recipe": {"output": "lumber", "amount": 9, "inputs": {"timber": 10}, "need": ""}},
-    "mill": {"name": "Mills", "category": "Industry", "description": "Grinds grain into flour for bakers and porridge kitchens.", "cost": {"goods": {"stone": 10, "timber": 8}, "gold": 55}, "upkeep": 1.1, "jobs": 9, "max_level": 3, "requires_tech": "", "recipe": {"output": "flour", "amount": 11, "inputs": {"grain": 15}, "need": ""}},
-    "bakery": {"name": "Bakeries", "category": "Food", "description": "Wood-fired ovens that bake flour into bread.", "cost": {"goods": {"stone": 12, "timber": 6}, "gold": 60}, "upkeep": 1.2, "jobs": 10, "max_level": 3, "requires_tech": "", "recipe": {"output": "bread", "amount": 14, "inputs": {"flour": 10}, "need": ""}},
-    "copper_smelter": {"name": "Copper Smelters", "category": "Industry", "description": "Charcoal furnaces that smelt copper ore into copper.", "cost": {"goods": {"stone": 14, "clay": 8}, "gold": 80}, "upkeep": 1.5, "jobs": 14, "max_level": 3, "requires_tech": "bronze_working", "recipe": {"output": "copper", "amount": 7, "inputs": {"copper_ore": 11}, "need": ""}},
-    "smithy": {"name": "Smithies", "category": "Industry", "description": "Bronze-working shops that forge tools from copper and lumber.", "cost": {"goods": {"stone": 10, "timber": 10}, "gold": 70}, "upkeep": 1.3, "jobs": 12, "max_level": 3, "requires_tech": "bronze_working", "recipe": {"output": "tools", "amount": 5, "inputs": {"copper": 4, "lumber": 2}, "need": ""}},
-    "iron_smelter": {"name": "Iron Smelters", "category": "Industry", "description": "Hot furnaces that turn iron ore and coal into wrought iron.", "cost": {"goods": {"stone": 18, "tools": 4}, "gold": 95}, "upkeep": 1.8, "jobs": 16, "max_level": 3, "requires_tech": "iron_working", "recipe": {"output": "iron", "amount": 7, "inputs": {"iron_ore": 13, "coal": 4}, "need": ""}},
-    "forge": {"name": "Iron Forges", "category": "Industry", "description": "Iron-working forges producing strong tools for mines, farms, and armies.", "cost": {"goods": {"stone": 14, "tools": 4}, "gold": 95}, "upkeep": 1.6, "jobs": 14, "max_level": 3, "requires_tech": "iron_working", "recipe": {"output": "tools", "amount": 7, "inputs": {"iron": 4, "coal": 1, "lumber": 2}, "need": ""}},
-    "tailor": {"name": "Tailors", "category": "Industry", "description": "Workshops that turn wool and hides into clothing.", "cost": {"goods": {"timber": 8}, "gold": 50}, "upkeep": 1.0, "jobs": 13, "max_level": 3, "requires_tech": "", "recipe": {"output": "clothing", "amount": 7, "inputs": {"livestock": 5}, "need": ""}},
-    "carpenter": {"name": "Carpenters", "category": "Industry", "description": "Joiners shaping lumber into furniture.", "cost": {"goods": {"timber": 12}, "gold": 55}, "upkeep": 1.1, "jobs": 12, "max_level": 3, "requires_tech": "", "recipe": {"output": "furniture", "amount": 5, "inputs": {"lumber": 6}, "need": ""}},
-    "mason": {"name": "Masons' Yards", "category": "Industry", "description": "Stone-cutters and mortar-makers producing building materials.", "cost": {"goods": {"timber": 8, "clay": 4}, "gold": 75}, "upkeep": 1.4, "jobs": 14, "max_level": 3, "requires_tech": "masonry", "recipe": {"output": "building_materials", "amount": 6, "inputs": {"stone": 7, "clay": 2}, "need": ""}},
-    "kiln": {"name": "Kilns", "category": "Industry", "description": "Clamp kilns firing clay into pottery.", "cost": {"goods": {"stone": 6}, "gold": 50}, "upkeep": 1.0, "jobs": 10, "max_level": 3, "requires_tech": "", "recipe": {"output": "pottery", "amount": 6, "inputs": {"clay": 5}, "need": ""}},
-    "market": {"name": "Marketplaces", "category": "Trade & Storage", "description": "Stalls and weigh-houses. Raises commerce, tax income, and local storage.", "cost": {"goods": {"timber": 16, "stone": 6}, "gold": 70}, "upkeep": 1.3, "jobs": 12, "max_level": 3, "requires_tech": "", "effects": {"commerce": 0.12, "storage": 120}},
-    "warehouse": {"name": "Warehouses", "category": "Trade & Storage", "description": "Dry, guarded storehouses. Greatly expands storage and cuts spoilage.", "cost": {"goods": {"timber": 18, "stone": 6}, "gold": 55}, "upkeep": 0.8, "jobs": 5, "max_level": 3, "requires_tech": "", "effects": {"storage": 550}},
-    "well": {"name": "Wells", "category": "Civic", "description": "Clean public wells, improving water access and community health.", "cost": {"goods": {"stone": 12}, "gold": 32}, "upkeep": 0.4, "jobs": 6, "max_level": 3, "requires_tech": "", "effects": {"water": 0.2, "health": 0.05}},
-    "waterworks": {"name": "Waterworks", "category": "Civic", "description": "Channels, cisterns, and aqueducts that bring clean water to crowded streets.", "cost": {"goods": {"stone": 22, "building_materials": 6, "tools": 2}, "gold": 90}, "upkeep": 1.5, "jobs": 10, "max_level": 3, "requires_tech": "aqueducts", "effects": {"water": 0.3, "health": 0.12}},
-    "school": {"name": "Schools", "category": "Civic", "description": "Halls of letters and numbers. Raise education and research.", "cost": {"goods": {"timber": 14, "stone": 8}, "gold": 70}, "upkeep": 1.2, "jobs": 8, "max_level": 3, "requires_tech": "writing", "effects": {"education": 0.2, "research": 0.35}},
-    "hospital": {"name": "Hospices", "category": "Civic", "description": "Herbalists and healers tending the sick and teaching basic care.", "cost": {"goods": {"timber": 16, "clay": 8}, "gold": 80}, "upkeep": 1.4, "jobs": 10, "max_level": 3, "requires_tech": "herbalism", "effects": {"health": 0.12, "plague_resistance": 0.1}},
-    "council_hall": {"name": "Council Hall", "category": "Civic", "description": "Seat of local government. Raises administrative capacity and public order.", "cost": {"goods": {"timber": 18, "stone": 10}, "gold": 75}, "upkeep": 1.2, "jobs": 8, "max_level": 3, "requires_tech": "", "effects": {"admin": 2.0, "legitimacy": 0.015, "order": 0.05}},
-    "library": {"name": "Libraries", "category": "Civic", "description": "Collections of scrolls and scholars. A powerhouse of research and learning.", "cost": {"goods": {"stone": 16, "timber": 10, "building_materials": 4}, "gold": 100}, "upkeep": 1.5, "jobs": 8, "max_level": 3, "requires_tech": "writing", "effects": {"research": 1.1, "education": 0.06}}
+    "house": {
+      "name": "Houses",
+      "category": "Housing",
+      "description": "Timber-and-clay homes that give families room to grow.",
+      "cost": {
+        "goods": {
+          "timber": 10,
+          "lumber": 1,
+          "clay": 4
+        },
+        "gold": 35
+      },
+      "upkeep": 0.3,
+      "jobs": 0,
+      "max_level": 3,
+      "requires_tech": "",
+      "effects": {
+        "housing": 3300
+      }
+    },
+    "cropland": {
+      "name": "Croplands",
+      "category": "Food",
+      "description": "Grain fields worked by farming households. Output depends on soil and weather.",
+      "cost": {
+        "goods": {
+          "timber": 14,
+          "stone": 4
+        },
+        "gold": 35
+      },
+      "upkeep": 1.2,
+      "jobs": 20,
+      "max_level": 3,
+      "requires_tech": "",
+      "recipe": {
+        "output": "grain",
+        "amount": 18,
+        "inputs": {},
+        "need": "farmland"
+      }
+    },
+    "market_garden": {
+      "name": "Market Gardens",
+      "category": "Food",
+      "description": "Intensive vegetable plots near water and homes.",
+      "cost": {
+        "goods": {
+          "timber": 10
+        },
+        "gold": 30
+      },
+      "upkeep": 1.0,
+      "jobs": 14,
+      "max_level": 3,
+      "requires_tech": "",
+      "recipe": {
+        "output": "vegetables",
+        "amount": 15,
+        "inputs": {},
+        "need": "farmland"
+      }
+    },
+    "orchard": {
+      "name": "Orchards",
+      "category": "Food",
+      "description": "Fruit trees that reward steady rainfall and mild seasons.",
+      "cost": {
+        "goods": {
+          "timber": 16
+        },
+        "gold": 38
+      },
+      "upkeep": 1.0,
+      "jobs": 14,
+      "max_level": 3,
+      "requires_tech": "",
+      "recipe": {
+        "output": "fruit",
+        "amount": 12,
+        "inputs": {},
+        "need": "orchard"
+      }
+    },
+    "pasture": {
+      "name": "Pastures",
+      "category": "Food",
+      "description": "Herds of cattle, sheep, and goats for meat, wool, and hides.",
+      "cost": {
+        "goods": {
+          "timber": 18
+        },
+        "gold": 36
+      },
+      "upkeep": 1.0,
+      "jobs": 16,
+      "max_level": 3,
+      "requires_tech": "",
+      "recipe": {
+        "output": "livestock",
+        "amount": 16,
+        "inputs": {},
+        "need": "pasture"
+      }
+    },
+    "lumber_camp": {
+      "name": "Lumber Camps",
+      "category": "Extraction",
+      "description": "Woodcutters felling timber. Heavy cutting thins the forest unless it is managed.",
+      "cost": {
+        "goods": {},
+        "gold": 42
+      },
+      "upkeep": 0.8,
+      "jobs": 14,
+      "max_level": 3,
+      "requires_tech": "",
+      "recipe": {
+        "output": "timber",
+        "amount": 18,
+        "inputs": {},
+        "need": "forest"
+      }
+    },
+    "quarry": {
+      "name": "Quarries",
+      "category": "Extraction",
+      "description": "Pits and cutting yards that yield stone for building.",
+      "cost": {
+        "goods": {
+          "timber": 10
+        },
+        "gold": 44
+      },
+      "upkeep": 1.0,
+      "jobs": 14,
+      "max_level": 3,
+      "requires_tech": "",
+      "recipe": {
+        "output": "stone",
+        "amount": 12,
+        "inputs": {},
+        "need": "deposit:stone"
+      }
+    },
+    "clay_pit": {
+      "name": "Clay Pits",
+      "category": "Extraction",
+      "description": "River-mud and clay banks dug for pottery and mortar.",
+      "cost": {
+        "goods": {
+          "timber": 6
+        },
+        "gold": 32
+      },
+      "upkeep": 0.7,
+      "jobs": 12,
+      "max_level": 3,
+      "requires_tech": "",
+      "recipe": {
+        "output": "clay",
+        "amount": 13,
+        "inputs": {},
+        "need": "deposit:clay"
+      }
+    },
+    "iron_mine": {
+      "name": "Iron Mines",
+      "category": "Extraction",
+      "description": "Deep shafts following dark iron seams.",
+      "cost": {
+        "goods": {
+          "tools": 4,
+          "timber": 12
+        },
+        "gold": 70
+      },
+      "upkeep": 1.4,
+      "jobs": 18,
+      "max_level": 3,
+      "requires_tech": "",
+      "recipe": {
+        "output": "iron_ore",
+        "amount": 10,
+        "inputs": {},
+        "need": "deposit:iron_ore"
+      }
+    },
+    "copper_mine": {
+      "name": "Copper Mines",
+      "category": "Extraction",
+      "description": "Tunnels chasing reddish copper veins.",
+      "cost": {
+        "goods": {
+          "timber": 12,
+          "clay": 4
+        },
+        "gold": 68
+      },
+      "upkeep": 1.4,
+      "jobs": 16,
+      "max_level": 3,
+      "requires_tech": "",
+      "recipe": {
+        "output": "copper_ore",
+        "amount": 8,
+        "inputs": {},
+        "need": "deposit:copper_ore"
+      }
+    },
+    "coal_mine": {
+      "name": "Coal Mines",
+      "category": "Extraction",
+      "description": "Pits that yield dense black fuel for smelters and forges.",
+      "cost": {
+        "goods": {
+          "tools": 3,
+          "timber": 12
+        },
+        "gold": 60
+      },
+      "upkeep": 1.2,
+      "jobs": 16,
+      "max_level": 3,
+      "requires_tech": "",
+      "recipe": {
+        "output": "coal",
+        "amount": 13,
+        "inputs": {},
+        "need": "deposit:coal"
+      }
+    },
+    "sawmill": {
+      "name": "Sawmills",
+      "category": "Industry",
+      "description": "Turns raw timber into sawn lumber with water or muscle power.",
+      "cost": {
+        "goods": {
+          "timber": 10,
+          "stone": 4
+        },
+        "gold": 55
+      },
+      "upkeep": 1.2,
+      "jobs": 12,
+      "max_level": 3,
+      "requires_tech": "",
+      "recipe": {
+        "output": "lumber",
+        "amount": 12,
+        "inputs": {
+          "timber": 10
+        },
+        "need": ""
+      }
+    },
+    "mill": {
+      "name": "Mills",
+      "category": "Industry",
+      "description": "Grinds grain into flour for bakers and porridge kitchens.",
+      "cost": {
+        "goods": {
+          "stone": 10,
+          "timber": 8,
+          "lumber": 1
+        },
+        "gold": 55
+      },
+      "upkeep": 1.1,
+      "jobs": 9,
+      "max_level": 3,
+      "requires_tech": "",
+      "recipe": {
+        "output": "flour",
+        "amount": 11,
+        "inputs": {
+          "grain": 15
+        },
+        "need": ""
+      }
+    },
+    "bakery": {
+      "name": "Bakeries",
+      "category": "Food",
+      "description": "Wood-fired ovens that bake flour into bread.",
+      "cost": {
+        "goods": {
+          "stone": 12,
+          "timber": 6,
+          "lumber": 1
+        },
+        "gold": 60
+      },
+      "upkeep": 1.2,
+      "jobs": 10,
+      "max_level": 3,
+      "requires_tech": "",
+      "recipe": {
+        "output": "bread",
+        "amount": 14,
+        "inputs": {
+          "flour": 10
+        },
+        "need": ""
+      }
+    },
+    "copper_smelter": {
+      "name": "Copper Smelters",
+      "category": "Industry",
+      "description": "Charcoal furnaces that smelt copper ore into copper.",
+      "cost": {
+        "goods": {
+          "stone": 14,
+          "clay": 8
+        },
+        "gold": 80
+      },
+      "upkeep": 1.5,
+      "jobs": 14,
+      "max_level": 3,
+      "requires_tech": "bronze_working",
+      "recipe": {
+        "output": "copper",
+        "amount": 7,
+        "inputs": {
+          "copper_ore": 11
+        },
+        "need": ""
+      }
+    },
+    "smithy": {
+      "name": "Smithies",
+      "category": "Industry",
+      "description": "Bronze-working shops that forge tools from copper and lumber.",
+      "cost": {
+        "goods": {
+          "stone": 10,
+          "timber": 10
+        },
+        "gold": 70
+      },
+      "upkeep": 1.3,
+      "jobs": 12,
+      "max_level": 3,
+      "requires_tech": "bronze_working",
+      "recipe": {
+        "output": "tools",
+        "amount": 4,
+        "inputs": {
+          "copper": 4,
+          "lumber": 2
+        },
+        "need": ""
+      }
+    },
+    "iron_smelter": {
+      "name": "Iron Smelters",
+      "category": "Industry",
+      "description": "Hot furnaces that turn iron ore and coal into wrought iron.",
+      "cost": {
+        "goods": {
+          "stone": 16,
+          "building_materials": 2,
+          "tools": 4
+        },
+        "gold": 95
+      },
+      "upkeep": 1.8,
+      "jobs": 16,
+      "max_level": 3,
+      "requires_tech": "iron_working",
+      "recipe": {
+        "output": "iron",
+        "amount": 7,
+        "inputs": {
+          "iron_ore": 13,
+          "coal": 4
+        },
+        "need": ""
+      }
+    },
+    "forge": {
+      "name": "Iron Forges",
+      "category": "Industry",
+      "description": "Iron-working forges producing strong tools for mines, farms, and armies.",
+      "cost": {
+        "goods": {
+          "stone": 12,
+          "building_materials": 2,
+          "tools": 4
+        },
+        "gold": 95
+      },
+      "upkeep": 1.6,
+      "jobs": 14,
+      "max_level": 3,
+      "requires_tech": "iron_working",
+      "recipe": {
+        "output": "tools",
+        "amount": 6,
+        "inputs": {
+          "iron": 4,
+          "coal": 1,
+          "lumber": 2
+        },
+        "need": ""
+      }
+    },
+    "tailor": {
+      "name": "Tailors",
+      "category": "Industry",
+      "description": "Workshops that turn wool and hides into clothing.",
+      "cost": {
+        "goods": {
+          "timber": 8
+        },
+        "gold": 50
+      },
+      "upkeep": 1.0,
+      "jobs": 13,
+      "max_level": 3,
+      "requires_tech": "",
+      "recipe": {
+        "output": "clothing",
+        "amount": 7,
+        "inputs": {
+          "livestock": 5
+        },
+        "need": ""
+      }
+    },
+    "carpenter": {
+      "name": "Carpenters",
+      "category": "Industry",
+      "description": "Joiners shaping lumber into furniture.",
+      "cost": {
+        "goods": {
+          "timber": 12
+        },
+        "gold": 55
+      },
+      "upkeep": 1.1,
+      "jobs": 12,
+      "max_level": 3,
+      "requires_tech": "",
+      "recipe": {
+        "output": "furniture",
+        "amount": 5,
+        "inputs": {
+          "lumber": 4
+        },
+        "need": ""
+      }
+    },
+    "mason": {
+      "name": "Masons' Yards",
+      "category": "Industry",
+      "description": "Stone-cutters and mortar-makers producing building materials.",
+      "cost": {
+        "goods": {
+          "timber": 8,
+          "clay": 4
+        },
+        "gold": 75
+      },
+      "upkeep": 1.4,
+      "jobs": 14,
+      "max_level": 3,
+      "requires_tech": "masonry",
+      "recipe": {
+        "output": "building_materials",
+        "amount": 6,
+        "inputs": {
+          "stone": 7,
+          "clay": 2
+        },
+        "need": ""
+      }
+    },
+    "kiln": {
+      "name": "Kilns",
+      "category": "Industry",
+      "description": "Clamp kilns firing clay into pottery.",
+      "cost": {
+        "goods": {
+          "stone": 6
+        },
+        "gold": 50
+      },
+      "upkeep": 1.0,
+      "jobs": 10,
+      "max_level": 3,
+      "requires_tech": "",
+      "recipe": {
+        "output": "pottery",
+        "amount": 6,
+        "inputs": {
+          "clay": 5
+        },
+        "need": ""
+      }
+    },
+    "market": {
+      "name": "Marketplaces",
+      "category": "Trade & Storage",
+      "description": "Stalls and weigh-houses. Raises commerce, tax income, and local storage.",
+      "cost": {
+        "goods": {
+          "timber": 12,
+          "lumber": 3,
+          "stone": 5,
+          "building_materials": 1
+        },
+        "gold": 70
+      },
+      "upkeep": 1.3,
+      "jobs": 12,
+      "max_level": 3,
+      "requires_tech": "",
+      "effects": {
+        "commerce": 0.12,
+        "storage": 120
+      }
+    },
+    "warehouse": {
+      "name": "Warehouses",
+      "category": "Trade & Storage",
+      "description": "Dry, guarded storehouses. Greatly expands storage and cuts spoilage.",
+      "cost": {
+        "goods": {
+          "timber": 12,
+          "lumber": 3,
+          "stone": 5,
+          "building_materials": 1
+        },
+        "gold": 55
+      },
+      "upkeep": 0.8,
+      "jobs": 5,
+      "max_level": 3,
+      "requires_tech": "",
+      "effects": {
+        "storage": 550
+      }
+    },
+    "well": {
+      "name": "Wells",
+      "category": "Civic",
+      "description": "Clean public wells, improving water access and community health.",
+      "cost": {
+        "goods": {
+          "stone": 12
+        },
+        "gold": 32
+      },
+      "upkeep": 0.4,
+      "jobs": 6,
+      "max_level": 3,
+      "requires_tech": "",
+      "effects": {
+        "water": 0.2,
+        "health": 0.05
+      }
+    },
+    "waterworks": {
+      "name": "Waterworks",
+      "category": "Civic",
+      "description": "Channels, cisterns, and aqueducts that bring clean water to crowded streets.",
+      "cost": {
+        "goods": {
+          "stone": 18,
+          "lumber": 2,
+          "building_materials": 3,
+          "tools": 1
+        },
+        "gold": 90
+      },
+      "upkeep": 1.5,
+      "jobs": 10,
+      "max_level": 3,
+      "requires_tech": "aqueducts",
+      "effects": {
+        "water": 0.3,
+        "health": 0.12
+      }
+    },
+    "school": {
+      "name": "Schools",
+      "category": "Civic",
+      "description": "Halls of letters and numbers. Raise education and research.",
+      "cost": {
+        "goods": {
+          "timber": 10,
+          "lumber": 2,
+          "stone": 6,
+          "building_materials": 1
+        },
+        "gold": 70
+      },
+      "upkeep": 1.2,
+      "jobs": 8,
+      "max_level": 3,
+      "requires_tech": "writing",
+      "effects": {
+        "education": 0.2,
+        "research": 0.35
+      }
+    },
+    "hospital": {
+      "name": "Hospices",
+      "category": "Civic",
+      "description": "Herbalists and healers tending the sick and teaching basic care.",
+      "cost": {
+        "goods": {
+          "timber": 12,
+          "lumber": 2,
+          "clay": 6,
+          "building_materials": 1
+        },
+        "gold": 80
+      },
+      "upkeep": 1.4,
+      "jobs": 10,
+      "max_level": 3,
+      "requires_tech": "herbalism",
+      "effects": {
+        "health": 0.12,
+        "plague_resistance": 0.1
+      }
+    },
+    "council_hall": {
+      "name": "Council Hall",
+      "category": "Civic",
+      "description": "Seat of local government. Raises administrative capacity and public order.",
+      "cost": {
+        "goods": {
+          "timber": 12,
+          "lumber": 3,
+          "stone": 8,
+          "building_materials": 1
+        },
+        "gold": 75
+      },
+      "upkeep": 1.2,
+      "jobs": 8,
+      "max_level": 3,
+      "requires_tech": "",
+      "effects": {
+        "admin": 2.0,
+        "legitimacy": 0.015,
+        "order": 0.05
+      }
+    },
+    "library": {
+      "name": "Libraries",
+      "category": "Civic",
+      "description": "Collections of scrolls and scholars. A powerhouse of research and learning.",
+      "cost": {
+        "goods": {
+          "stone": 14,
+          "timber": 8,
+          "lumber": 2,
+          "building_materials": 2
+        },
+        "gold": 100
+      },
+      "upkeep": 1.5,
+      "jobs": 8,
+      "max_level": 3,
+      "requires_tech": "writing",
+      "effects": {
+        "research": 1.1,
+        "education": 0.06
+      }
+    }
   },
-  "categories": ["Housing", "Food", "Extraction", "Industry", "Trade & Storage", "Civic"]
+  "categories": [
+    "Housing",
+    "Food",
+    "Extraction",
+    "Industry",
+    "Trade & Storage",
+    "Civic"
+  ]
 }

@@ -301,7 +301,7 @@ bottom.
   realm into that tradition and closes the other two; rival branch works show the tradition reason
   instead of a Start button. Branch works unlock at 2 earlier completions, except the second
   Commerce and Industry works at 5 (both Civic branch works unlock at 2); each tradition's
-  capstone unlocks at 6 completions and has a much larger effort (8,400–9,300), so it can take
+  capstone unlocks at 6 completions and has a much larger effort (6,600–9,000), so it can take
   decades and remain under construction at year 400. Branch works carry small, tradition-specific
   effects (finance, trade and communications for Commerce; production and engineering for
   Industry; administration, culture and learning for Civic), and capstones keep different prestige

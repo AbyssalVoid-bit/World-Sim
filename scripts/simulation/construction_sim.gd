@@ -98,7 +98,9 @@ static func build_or_upgrade(world: WorldState, civ: CivilizationState, s: Settl
 		return {"ok": false, "message": str(check["reason"])}
 	var cost: Dictionary = check["cost"]
 	for gid: String in cost.get("goods", {}):
-		s.inventory[gid] = maxf(0.0, float(s.inventory.get(gid, 0.0)) - float(cost["goods"][gid]))
+		var used: float = float(cost["goods"][gid])
+		s.inventory[gid] = maxf(0.0, float(s.inventory.get(gid, 0.0)) - used)
+		world.market_demand[gid] = float(world.market_demand.get(gid, 0.0)) + used
 	civ.treasury = maxf(0.0, civ.treasury - float(cost.get("gold", 0.0)))
 	var next_level: int = int(check["next_level"])
 	s.buildings[bid] = next_level
@@ -162,6 +164,8 @@ static func upgrade_infrastructure(world: WorldState, civ: CivilizationState, s:
 	civ.treasury = maxf(0.0, civ.treasury - float(cost["gold"]))
 	s.inventory["stone"] = maxf(0.0, float(s.inventory.get("stone", 0.0)) - float(cost["stone"]))
 	s.inventory["timber"] = maxf(0.0, float(s.inventory.get("timber", 0.0)) - float(cost["timber"]))
+	world.market_demand["stone"] = float(world.market_demand.get("stone", 0.0)) + float(cost["stone"])
+	world.market_demand["timber"] = float(world.market_demand.get("timber", 0.0)) + float(cost["timber"])
 	s.infrastructure = minf(100.0, s.infrastructure + INFRA_INCREMENT)
 	s.add_history("Year %d — Roads and bridges improved (%d%%)." % [world.year, int(round(s.infrastructure))])
 	if player and not silent:
@@ -468,17 +472,17 @@ static func _starter_inventory(r: RegionState) -> Dictionary:
 	var inv: Dictionary = {}
 	for rid: String in GameData.resources:
 		inv[rid] = 0.0
-	inv["grain"] = 16.0
-	inv["vegetables"] = 8.0
-	inv["livestock"] = 4.0
-	inv["timber"] = 14.0
-	inv["stone"] = 6.0
-	inv["clay"] = 4.0
-	inv["lumber"] = 3.0
-	inv["tools"] = 2.0
+	inv["grain"] = 20.0
+	inv["vegetables"] = 10.0
+	inv["livestock"] = 5.0
+	inv["timber"] = 16.0
+	inv["stone"] = 8.0
+	inv["clay"] = 6.0
+	inv["lumber"] = 6.0
+	inv["tools"] = 4.0
 	inv["clothing"] = 7.0
 	inv["pottery"] = 2.0
-	inv["building_materials"] = 2.0
+	inv["building_materials"] = 4.0
 	if r.forest < 0.25:
 		inv["timber"] = 22.0
 	return inv

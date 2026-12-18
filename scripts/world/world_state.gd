@@ -21,6 +21,9 @@ var regions: Array[RegionState] = []
 var settlements: Array[SettlementState] = []
 var civs: Array[CivilizationState] = []
 var trade_routes: Array[TradeRouteState] = []
+var trade_pacts: Dictionary = {}
+var shipments: Array[Dictionary] = []
+var next_shipment_id: int = 1
 var wars: Array[WarState] = []
 var armies: Array[ArmyState] = []
 var battles: Array[BattleState] = []
@@ -571,7 +574,7 @@ func settlement_plan(s: SettlementState) -> Dictionary:
 				scaled_inputs[in_id] = float(inputs[in_id]) * input_scale
 			var out_id: String = str(m["output"])
 			var out_food: bool = bool((GameData.resource_meta.get(out_id, {}) as Dictionary).get("is_food", false))
-			recipes.append([_plan_kind(bid), lvl, out_id, inputs, dep_key, float(m["amount"]), scaled_inputs, out_food])
+			recipes.append([_plan_kind(bid), lvl, out_id, inputs, dep_key, float(m["amount"]), scaled_inputs, out_food, bid])
 	var plan: Dictionary = {
 		"rev": s._plan_rev,
 		"svc": [jobs, housing, storage, health, water, education, research, admin, commerce, order, legitimacy, plague],
@@ -689,6 +692,8 @@ func to_dict() -> Dictionary:
 		"world_name": world_name, "width": width, "height": height,
 		"settings": settings.duplicate(true), "regions": region_list,
 		"settlements": settlement_list, "civs": civ_list, "trade_routes": route_list,
+		"trade_pacts": trade_pacts.duplicate(true), "shipments": shipments.duplicate(true),
+		"next_shipment_id": next_shipment_id,
 		"wars": war_list, "armies": army_list, "battles": battle_list,
 		"revolts": revolt_list, "next_army_id": next_army_id,
 		"next_battle_id": next_battle_id, "next_revolt_id": next_revolt_id,
@@ -845,7 +850,7 @@ static func validate_dict(wd: Dictionary) -> String:
 		for entry: Variant in (wd[key] as Array):
 			if typeof(entry) != TYPE_DICTIONARY:
 				return "the %s list is damaged" % key
-	for key: String in ["prices", "market_supply", "market_demand", "power_cooldowns", "first_buildings", "rng_states", "settings"]:
+	for key: String in ["prices", "market_supply", "market_demand", "power_cooldowns", "first_buildings", "rng_states", "settings", "trade_pacts"]:
 		if wd.has(key) and typeof(wd[key]) != TYPE_DICTIONARY:
 			return "the %s data is damaged" % key
 	if wd.has("rng_states"):
@@ -901,6 +906,17 @@ static func from_dict(d: Dictionary) -> WorldState:
 	for rtd: Variant in d.get("trade_routes", []):
 		if typeof(rtd) == TYPE_DICTIONARY:
 			w.trade_routes.append(TradeRouteState.from_dict(rtd))
+	w.trade_pacts = {}
+	var raw_pacts: Variant = d.get("trade_pacts", {})
+	if typeof(raw_pacts) == TYPE_DICTIONARY:
+		for pk: Variant in raw_pacts:
+			if typeof(raw_pacts[pk]) == TYPE_DICTIONARY:
+				w.trade_pacts[str(pk)] = (raw_pacts[pk] as Dictionary).duplicate(true)
+	w.shipments.clear()
+	for shd: Variant in d.get("shipments", []):
+		if typeof(shd) == TYPE_DICTIONARY:
+			w.shipments.append((shd as Dictionary).duplicate(true))
+	w.next_shipment_id = int(d.get("next_shipment_id", 1))
 	w.wars.clear()
 	for wd: Variant in d.get("wars", []):
 		if typeof(wd) == TYPE_DICTIONARY:

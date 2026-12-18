@@ -54,6 +54,16 @@ Workflow the user asked for:
   environment, camera, presets and the adaptive governor work, what was verified and what was
   not (no hardware GPU exists in the cloud VM).
 - `docs/PERF_REPORT.md` - simulation and 3D CPU measurements, including the 2026-12-18 late-game and bookkeeping-spike passes (year-200 and year-320 snapshots, exact result digests, 998/998 tests then). The later 2026-12-18 climate-moisture and wildfire-spread pass changes simulation results and passed 1021/1021 checks; see `docs/PLAYTESTING.md` section 13. The deep living-citizen pass keeps those 400-year results unchanged and passes 1048/1048 checks; see section 14.
+- `docs/REALISM.md` section 2 and `docs/PLAYTESTING.md` section 15 - real economy, industry,
+  logistics and trade: physical stock production chains with real inputs, labor allocation,
+  tool wear, production cost/profit and wages; local and global prices settled at month end;
+  freight capacity, route distance/cost/risk, one-month shipments, trade treaties with tariffs
+  and quotas, warehouses, relief and disruption events; class wealth, Gini, poverty, unrest
+  and military supply; specialized settlements and expansion pacing; detailed settlement,
+  realm and route inspector sections. New `scripts/simulation/logistics_sim.gd`; largest
+  changes in `economy_sim.gd`, `development_sim.gd`, `inspector.gd` and `tests/run_tests.gd`.
+  Final counts: **1083/1083** full tests (1045 fast + 38 soak), 233 deep checks, UI smokes 0
+  errors, 3D smoke PASS; see `docs/PLAYTESTING.md` section 15 for measured soak details.
 - `docs/REALISM.md` (section 12) and `docs/PLAYTESTING.md` section 14 - deep living citizens:
   identities, life stages, temperament, skills, education, careers, needs, mood, opinions, homes,
   possessions, routines, neighborhoods, bonds, marriages, children, inheritance, archives and

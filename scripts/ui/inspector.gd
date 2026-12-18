@@ -542,6 +542,124 @@ func _build_settlement(world: WorldState, sid: int) -> void:
 		var gid: int = s.governor.id
 		var gcid: int = s.civ_id
 		_list_button(card, "Governor: " + s.governor.name, "Age %d · %s" % [s.governor.age, s.governor.trait_names()], func() -> void: app.set_selection({"type": "notable", "civ_id": gcid, "id": gid}), "View")
+	# Economy: production, costs, labor, markets and trade.
+	_section("Economy")
+	var ec: VBoxContainer = _card_vbox(12, 8)
+	_kv(ec, "Specialization", "%s · %d%% of output" % [s.specialization if s.specialization != "" else "Mixed", int(round(s.specialization_score * 100.0))], UITheme.accent())
+	if not s.specialization_goods.is_empty():
+		var sg_names: Array[String] = []
+		for sg: String in s.specialization_goods:
+			sg_names.append(GameData.resource_name(sg))
+		_kv(ec, "Main goods", ", ".join(sg_names))
+	_kv(ec, "Production value", "%s gold per month" % UIKit.fmt_int(s.production_value))
+	_kv(ec, "Production cost", "%s gold per month" % UIKit.fmt_int(s.production_cost))
+	_kv(ec, "Profit", "%s gold per month" % UIKit.fmt_int(s.profit), UITheme.good() if s.profit >= 0.0 else UITheme.bad())
+	_kv(ec, "Input cost / wages", "%s / %s gold per month" % [UIKit.fmt_int(s.input_cost), UIKit.fmt_int(s.wage_bill)])
+	_kv(ec, "Average wage", "%.2f gold per worker · real wage index %.2f" % [s.avg_wage, s.real_wage])
+	_kv(ec, "Cost of living", "%.2f times the base basket" % s.cost_of_living)
+	_kv(ec, "Freight", "%s of %s capacity used" % [UIKit.fmt_int(s.freight_used), UIKit.fmt_int(s.freight_capacity)])
+	_kv(ec, "Tariffs", "%s gold paid · %s gold received this month" % [UIKit.fmt_int(s.tariff_paid), UIKit.fmt_int(s.tariff_income)])
+	# Labor and wages.
+	_section("Labor and wages")
+	var lc: VBoxContainer = _card_vbox(12, 8)
+	_kv(lc, "Workforce / jobs", "%s workers for %s jobs" % [UIKit.fmt_int(s.workforce), UIKit.fmt_int(s.jobs_total)])
+	var lshort: float = clampf(s.labor_shortage, 0.0, 1.0)
+	if lshort > 0.02:
+		_kv(lc, "Labor shortage", "%d%% of jobs share too few workers" % int(round(lshort * 100.0)), UITheme.warn())
+	var sector_labels: Dictionary = {"farm": "Farming", "extract": "Mines and logging", "industry": "Workshops", "trade": "Trade", "civic": "Civic services"}
+	for sec: String in ["farm", "extract", "industry", "trade", "civic"]:
+		var se: float = float(s.sector_employment.get(sec, 0.0))
+		var sw: float = float(s.sector_wages.get(sec, 0.0))
+		if se <= 0.0 and sw <= 0.0:
+			continue
+		_kv(lc, str(sector_labels.get(sec, sec)), "%s workers · %.2f gold wage" % [UIKit.fmt_int(se), sw])
+	# Local market.
+	_section("Local market")
+	var mc: VBoxContainer = _card_vbox(12, 8)
+	if s.local_prices.is_empty():
+		mc.add_child(UIKit.dim_label("No local price records yet."))
+	else:
+		var price_parts: Array[String] = []
+		for rid_p: String in GameData.resource_ids:
+			if s.local_prices.has(rid_p):
+				price_parts.append("%s %.2f" % [GameData.resource_name(rid_p), float(s.local_prices[rid_p])])
+		mc.add_child(UIKit.wrapped("Local prices: " + " · ".join(price_parts), 11, UITheme.dim()))
+	if s.market_shortages.is_empty():
+		mc.add_child(UIKit.label("No acute shortages.", 12, UITheme.good(), false, true))
+	else:
+		mc.add_child(UIKit.wrapped("Shortages: " + _goods_amount_text(s.market_shortages, true), 12, UITheme.bad()))
+	if s.market_surpluses.is_empty():
+		mc.add_child(UIKit.label("No large surpluses.", 12, UITheme.dim(), false, true))
+	else:
+		mc.add_child(UIKit.wrapped("Surpluses: " + _goods_amount_text(s.market_surpluses, true), 12, UITheme.good()))
+	if not s.input_shortages.is_empty():
+		mc.add_child(UIKit.wrapped("Input shortages: " + _goods_amount_text(s.input_shortages, true), 12, UITheme.warn()))
+	if s.input_shortage_loss > 0.05:
+		_kv(mc, "Lost output", "%.1f units from missing inputs" % s.input_shortage_loss, UITheme.bad())
+	# Trade network.
+	_section("Trade and transport")
+	var tc: VBoxContainer = _card_vbox(12, 8)
+	_kv(tc, "Exports", "%s gold per month" % UIKit.fmt_int(s.export_value), UITheme.good())
+	_kv(tc, "Imports", "%s gold per month" % UIKit.fmt_int(s.import_value), UITheme.warn())
+	if not s.exports_by_good.is_empty():
+		tc.add_child(UIKit.wrapped("Exported goods: " + _goods_amount_text(s.exports_by_good, false), 11, UITheme.dim()))
+	if not s.imports_by_good.is_empty():
+		tc.add_child(UIKit.wrapped("Imported goods: " + _goods_amount_text(s.imports_by_good, false), 11, UITheme.dim()))
+	var partners: Array = _top_entries(s.trade_partners, 4)
+	if partners.is_empty():
+		tc.add_child(UIKit.dim_label("No active trade partners this month."))
+	else:
+		for pe: Array in partners:
+			var ps: SettlementState = world.settlement(int(pe[0]))
+			var pdata: Dictionary = pe[1]
+			tc.add_child(UIKit.wrapped("Partner: %s — %s units, %s gold" % [ps.name if ps != null else "Unknown", UIKit.fmt_int(float(pdata.get("volume", 0.0))), UIKit.fmt_int(float(pdata.get("value", 0.0)))], 11, UITheme.dim()))
+	var shipping_in: int = 0
+	var shipping_out: int = 0
+	for sh: Dictionary in world.shipments:
+		if int(sh.get("to", -1)) == s.id:
+			shipping_in += 1
+		if int(sh.get("from", -1)) == s.id:
+			shipping_out += 1
+	_kv(tc, "Shipments in transit", "%d inbound · %d outbound" % [shipping_in, shipping_out])
+	var my_routes: Array[TradeRouteState] = []
+	for rt: TradeRouteState in world.trade_routes:
+		if rt.a_settlement == s.id or rt.b_settlement == s.id:
+			my_routes.append(rt)
+	if my_routes.is_empty():
+		tc.add_child(UIKit.dim_label("No trade routes recorded yet."))
+	else:
+		for rt2: TradeRouteState in my_routes:
+			if not rt2.active:
+				continue
+			var other_id: int = rt2.b_settlement if rt2.a_settlement == s.id else rt2.a_settlement
+			var other: SettlementState = world.settlement(other_id)
+			var rtid: int = rt2.id
+			_list_button(tc, "Route to " + (other.name if other != null else "Lost settlement"), "%s units · %s gold · tariff %d%% · risk %d%%" % [UIKit.fmt_int(rt2.volume), UIKit.fmt_int(rt2.value), int(round(rt2.tariff_rate * 100.0)), int(round(rt2.risk * 100.0))], func() -> void: app.set_selection({"type": "route", "id": rtid}), "Route")
+	# Disruptions and strikes.
+	if not s.disruptions.is_empty():
+		_section("Economic disruptions")
+		var dc: VBoxContainer = _card_vbox(12, 8)
+		for dk: Variant in s.disruptions:
+			var dd: Variant = s.disruptions[dk]
+			if typeof(dd) != TYPE_DICTIONARY:
+				continue
+			var ddict: Dictionary = dd
+			_kv(dc, str(ddict.get("label", str(dk))), "%d%% severity · %d month(s) left · %s" % [int(round(float(ddict.get("severity", 0.0)) * 100.0)), int(ddict.get("months", 0)), str(ddict.get("cause", ""))], UITheme.warn())
+	# Wealth distribution.
+	_section("Wealth and inequality")
+	var wc: VBoxContainer = _card_vbox(12, 8)
+	_kv(wc, "Gini index", "%.2f" % s.gini, UITheme.value_color(1.0 - s.gini))
+	_kv(wc, "Poverty rate", "%d%% below half the mean wealth" % int(round(s.poverty_rate * 100.0)), UITheme.bad() if s.poverty_rate > 0.3 else UITheme.text())
+	var wheat: Array = []
+	for cid_w: String in GameData.CLASS_IDS:
+		var sh_w: float = float(s.classes.get(cid_w, 0.0))
+		if sh_w <= 0.004:
+			continue
+		var cw: float = float(s.class_wealth.get(cid_w, 0.0))
+		var pcw: float = cw / maxf(s.population * sh_w, 0.001)
+		wheat.append("%s %s gold (%s each)" % [GameData.class_display(cid_w), UIKit.fmt_int(cw), UIKit.fmt_int(pcw)])
+	if not wheat.is_empty():
+		wc.add_child(UIKit.wrapped("Class wealth: " + " · ".join(wheat), 11, UITheme.dim()))
 	# Services.
 	_section("Public services")
 	var sv: VBoxContainer = _card_vbox()
@@ -701,6 +819,35 @@ func _build_settlement(world: WorldState, sid: int) -> void:
 			note.add_child(UIKit.wrapped("This settlement governs itself. Choose the Manage role for a new world to direct a realm yourself, or use Steward world powers on the map.", 11, UITheme.dim()))
 
 
+func _top_entries(source: Dictionary, limit: int) -> Array:
+	var arr: Array = []
+	for k: Variant in source:
+		arr.append([k, source[k]])
+	arr.sort_custom(func(a: Array, b: Array) -> bool:
+		var av: float = float((a[1] as Dictionary).get("volume", 0.0)) if typeof(a[1]) == TYPE_DICTIONARY else float(a[1])
+		var bv: float = float((b[1] as Dictionary).get("volume", 0.0)) if typeof(b[1]) == TYPE_DICTIONARY else float(b[1])
+		return av > bv
+	)
+	if arr.size() > limit:
+		arr.resize(limit)
+	return arr
+
+
+func _goods_amount_text(d: Dictionary, percent: bool) -> String:
+	var arr: Array = []
+	for k: Variant in d:
+		arr.append([str(k), float(d[k])])
+	arr.sort_custom(func(a: Array, b: Array) -> bool: return float(a[1]) > float(b[1]))
+	var parts: Array[String] = []
+	for item: Array in arr:
+		var label: String = GameData.resource_name(str(item[0]))
+		if percent:
+			parts.append("%s %d%%" % [label, int(round(clampf(float(item[1]), 0.0, 1.0) * 100.0))])
+		else:
+			parts.append("%s %.1f" % [label, float(item[1])])
+	return ", ".join(parts)
+
+
 func _inv_total(s: SettlementState) -> float:
 	var t: float = 0.0
 	for k: Variant in s.inventory:
@@ -756,7 +903,10 @@ func _build_civ(world: WorldState, cid: int) -> void:
 	_bar_stat(card, "Legitimacy", clampf(civ.legitimacy, 0.0, 1.0), "%d%%" % int(round(civ.legitimacy * 100.0)), UITheme.value_color(civ.legitimacy))
 	_kv(card, "Treasury", "%s gold" % UIKit.fmt_int(civ.treasury), UITheme.accent())
 	_kv(card, "Income / expenses", "+%s / -%s gold per month" % [UIKit.fmt_int(civ.last_tax_income), UIKit.fmt_int(civ.last_expenses)], UITheme.good() if civ.last_tax_income >= civ.last_expenses else UITheme.warn())
-	_kv(card, "Tax rate", "%d%%" % int(round(civ.tax_rate * 100.0)))
+	_kv(card, "Tax rate", "%d%% · tariff income %s gold/mo" % [int(round(civ.tax_rate * 100.0)), UIKit.fmt_int(civ.last_tariff_income)])
+	_kv(card, "Economic output", "%s gold per month" % UIKit.fmt_int(civ.economic_output), UITheme.accent())
+	_kv(card, "Inequality", "Gini %.2f · poverty %d%%" % [civ.gini, int(round(civ.poverty_rate * 100.0))], UITheme.warn() if civ.gini > 0.4 else UITheme.text())
+	_kv(card, "Military supply", "%d%% supplied with tools and iron" % int(round(clampf(civ.military_supply, 0.0, 1.2) * 100.0)), UITheme.good() if civ.military_supply >= 0.8 else UITheme.warn())
 	_kv(card, "Army", "%s soldiers · prestige %d" % [UIKit.fmt_int(civ.military), int(round(civ.prestige))])
 	_kv(card, "Administration", "%d districts capacity · load %d%%" % [int(round(civ.admin_capacity)), int(round(PoliticsSim.admin_load(world, civ) / maxf(civ.admin_capacity, 0.1) * 100.0))], UITheme.bad() if PoliticsSim.overstretch(world, civ) > 0.1 else UITheme.text())
 	_kv(card, "Unrest", "%d%%" % int(round(civ.unrest * 100.0)), UITheme.value_color(1.0 - civ.unrest))
@@ -770,6 +920,48 @@ func _build_civ(world: WorldState, cid: int) -> void:
 	var revolt_risk_now: float = CivilWarSim.revolt_risk(world, civ) if not civ.is_rebel else 0.0
 	if not civ.is_rebel:
 		_kv(card, "Revolt risk", "%d%%" % int(round(revolt_risk_now * 100.0)), UITheme.bad() if revolt_risk_now >= 0.5 else (UITheme.warn() if revolt_risk_now >= 0.3 else UITheme.good()))
+	# Realm economy and trade pacts.
+	_section("Economy and trade")
+	var rec: VBoxContainer = _card_vbox(12, 8)
+	if civ.economic_output <= 0.0 and civ.last_tariff_income <= 0.0 and civ.last_tax_income <= 0.0:
+		rec.add_child(UIKit.dim_label("No economic records yet."))
+	var pacts_here: Array[Dictionary] = []
+	for pkey: Variant in world.trade_pacts:
+		var pv: Variant = world.trade_pacts[pkey]
+		if typeof(pv) != TYPE_DICTIONARY:
+			continue
+		var pd: Dictionary = pv
+		if int(pd.get("a", -1)) == civ.id or int(pd.get("b", -1)) == civ.id:
+			pacts_here.append(pd)
+	if pacts_here.is_empty():
+		rec.add_child(UIKit.dim_label("No trade pacts recorded yet."))
+	else:
+		for pd2: Dictionary in pacts_here:
+			var oid: int = int(pd2.get("b", -1)) if int(pd2.get("a", -1)) == civ.id else int(pd2.get("a", -1))
+			var oc: CivilizationState = world.civ(oid)
+			if oc == null:
+				continue
+			var oid_copy: int = oc.id
+			var status_text: String = "Active" if bool(pd2.get("active", false)) else "Inactive"
+			var sub2: String = "%s · tariff %d%% · quota %s units/mo · this month %s units · total %s units" % [status_text, int(round(float(pd2.get("tariff", 0.0)) * 100.0)), UIKit.fmt_int(float(pd2.get("quota", 0.0))), UIKit.fmt_int(float(pd2.get("month_volume", 0.0))), UIKit.fmt_int(float(pd2.get("total_volume", 0.0)))]
+			_list_button(rec, "Trade pact with " + oc.name, sub2, func() -> void: app.set_selection({"type": "civ", "id": oid_copy}), "Realm")
+	var active_pacts: int = 0
+	for pd3: Dictionary in pacts_here:
+		if bool(pd3.get("active", false)):
+			active_pacts += 1
+	_kv(rec, "Trade pacts", "%d active of %d recorded" % [active_pacts, pacts_here.size()])
+	for pkey2: Variant in world.trade_pacts:
+		var pv2: Variant = world.trade_pacts[pkey2]
+		if typeof(pv2) != TYPE_DICTIONARY:
+			continue
+		var pd4: Dictionary = pv2
+		if not bool(pd4.get("active", false)):
+			continue
+		if int(pd4.get("a", -1)) != civ.id and int(pd4.get("b", -1)) != civ.id:
+			continue
+		var oid2: int = int(pd4.get("b", -1)) if int(pd4.get("a", -1)) == civ.id else int(pd4.get("a", -1))
+		var oc2: CivilizationState = world.civ(oid2)
+		rec.add_child(UIKit.wrapped("Pact with %s: quota %s/mo, tariff %d%%, used %s units this month." % [oc2.name if oc2 != null else "unknown", UIKit.fmt_int(float(pd4.get("quota", 0.0))), int(round(float(pd4.get("tariff", 0.0)) * 100.0)), UIKit.fmt_int(float(pd4.get("month_volume", 0.0)))], 11, UITheme.dim()))
 	# Ruler.
 	if civ.ruler != null:
 		var rid: int = civ.ruler.id
@@ -1771,6 +1963,11 @@ func _build_route(world: WorldState, rid: int) -> void:
 	_kv(card, "Value", "%s gold per month" % UIKit.fmt_int(rt.value), UITheme.accent())
 	_kv(card, "Volume", "%s units per month" % UIKit.fmt_int(rt.volume))
 	_kv(card, "Type", "Between realms" if rt.a_civ != rt.b_civ else "Within one realm")
+	_kv(card, "Distance", "%.1f districts" % rt.distance)
+	_kv(card, "Freight capacity", "%.1f units per month" % rt.capacity)
+	_kv(card, "Freight cost", "%.3f gold per unit" % rt.freight_cost)
+	_kv(card, "Tariff", "%d%% · %s gold paid this month" % [int(round(rt.tariff_rate * 100.0)), UIKit.fmt_int(rt.tariff_paid)])
+	_kv(card, "Disruption risk", "%d%%%s" % [int(round(rt.risk * 100.0)), (" · disrupted for %d month(s)" % rt.disrupted_months) if rt.disrupted_months > 0 else ""], UITheme.bad() if rt.risk > 0.3 else UITheme.text())
 	if rt.a_civ != rt.b_civ:
 		var ca: CivilizationState = world.civ(rt.a_civ)
 		var cb: CivilizationState = world.civ(rt.b_civ)
@@ -1794,6 +1991,22 @@ func _build_route(world: WorldState, rid: int) -> void:
 		max_g = maxf(max_g, float(sg[1]))
 	for sg2: Array in sorted_goods:
 		_bar_stat(gcard, GameData.resource_name(str(sg2[0])), clampf(float(sg2[1]) / max_g, 0.0, 1.0), "%.1f units" % float(sg2[1]), GameData.resource_color(str(sg2[0])))
+	# Shipments physically in transit on this corridor.
+	var on_route: Array[Dictionary] = []
+	for sh: Dictionary in world.shipments:
+		var sfrom: int = int(sh.get("from", -1))
+		var sto: int = int(sh.get("to", -1))
+		if (sfrom == rt.a_settlement and sto == rt.b_settlement) or (sfrom == rt.b_settlement and sto == rt.a_settlement):
+			on_route.append(sh)
+	_section("Shipments in transit")
+	var tcard: VBoxContainer = _card_vbox(10, 8)
+	if on_route.is_empty():
+		tcard.add_child(UIKit.dim_label("No shipments are moving on this route right now."))
+	else:
+		for sh2: Dictionary in on_route:
+			var from_s: SettlementState = world.settlement(int(sh2.get("from", -1)))
+			var to_s: SettlementState = world.settlement(int(sh2.get("to", -1)))
+			tcard.add_child(UIKit.wrapped("%.1f %s from %s to %s · %d month(s) left · freight %.1f gold · tariff %.1f gold" % [float(sh2.get("qty", 0.0)), GameData.resource_name(str(sh2.get("good", ""))).to_lower(), from_s.name if from_s != null else "?", to_s.name if to_s != null else "?", int(sh2.get("months_left", 0)), float(sh2.get("freight", 0.0)), float(sh2.get("tariff", 0.0))], 11, UITheme.dim()))
 
 
 # ------------------------------ ACTIONS ------------------------------------

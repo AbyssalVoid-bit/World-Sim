@@ -14,6 +14,13 @@ var goods: Dictionary = {}
 var active: bool = true
 var created_year: int = 1
 var last_year: int = 1
+var distance: float = 0.0
+var capacity: float = 0.0
+var freight_cost: float = 0.0
+var tariff_rate: float = 0.0
+var tariff_paid: float = 0.0
+var disrupted_months: int = 0
+var risk: float = 0.0
 
 
 func display_pair(world: WorldState) -> String:
@@ -29,7 +36,10 @@ func to_dict() -> Dictionary:
 		"id": id, "a_settlement": a_settlement, "b_settlement": b_settlement,
 		"a_civ": a_civ, "b_civ": b_civ, "volume": volume, "value": value,
 		"goods": goods.duplicate(true), "active": active,
-		"created_year": created_year, "last_year": last_year
+		"created_year": created_year, "last_year": last_year,
+		"distance": distance, "capacity": capacity, "freight_cost": freight_cost,
+		"tariff_rate": tariff_rate, "tariff_paid": tariff_paid,
+		"disrupted_months": disrupted_months, "risk": risk
 	}
 
 
@@ -47,4 +57,11 @@ static func from_dict(d: Dictionary) -> TradeRouteState:
 	r.active = bool(d.get("active", true))
 	r.created_year = int(d.get("created_year", 1))
 	r.last_year = int(d.get("last_year", 1))
+	r.distance = float(d.get("distance", 0.0))
+	r.capacity = float(d.get("capacity", 0.0))
+	r.freight_cost = float(d.get("freight_cost", 0.0))
+	r.tariff_rate = float(d.get("tariff_rate", 0.0))
+	r.tariff_paid = float(d.get("tariff_paid", 0.0))
+	r.disrupted_months = int(d.get("disrupted_months", 0))
+	r.risk = float(d.get("risk", 0.0))
 	return r

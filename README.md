@@ -276,7 +276,7 @@ window.
 The repository ships five headless Godot test entry points:
 
 ```bash
-# 1048 data, simulation, causality, economy, diplomacy, war, armies, civil wars, Great Works,
+# 1083 data, simulation, causality, economy, diplomacy, war, armies, civil wars, Great Works,
 # monuments, crown ambitions, citizen life, determinism, save integrity, realism-doc, save/load
 # and 400-year soak checks (the soak runs three seeded 400-year worlds in parallel and took about
 # 1.5–2 minutes on the shared VM)
@@ -305,7 +305,7 @@ godot --headless --path . --script res://tests/perf_bench.gd
 
 See `docs/PERF_REPORT.md` for measured before/after results and the profiling method.
 
-Current result on Godot 4.8 Stable (Linux): **1048 passed, 0 failed** (1010 fast checks plus 38
+Current result on Godot 4.8 Stable (Linux): **1083 passed, 0 failed** (1045 fast checks plus 38
 soak checks, about 1.5–2 minutes on the shared VM), deep-system tests pass (**233 checks**), UI smoke
 and God UI smoke exit with **0 errors**. The suite covers:
 
@@ -316,6 +316,10 @@ and God UI smoke exit with **0 errors**. The suite covers:
   Steward power;
 - multi-seed long-run invariants and the event causal contract;
 - production, real inventories, and supply/demand price response;
+- interconnected economy systems: local market prices, production costs and profit, per-building
+  labor staffing and sector wages, freight capacity and costs, in-transit shipments, trade pacts
+  with tariffs and quotas, specialization, class wealth, Gini and poverty, input shortages,
+  tool wear, disruptions, military supply, and save round-trips for all new state;
 - drought → empty granaries → lower food coverage and satisfaction → migration;
 - technology research, prerequisites, discovery events, and knowledge diffusion;
 - late-game Great Works after full mastery: locks, scaled costs and pooled goods, one active

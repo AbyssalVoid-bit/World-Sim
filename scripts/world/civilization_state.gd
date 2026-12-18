@@ -74,6 +74,12 @@ var ambition_event_id: int = 0
 var ambition_done_event_id: int = 0
 var last_tax_income: float = 0.0
 var last_expenses: float = 0.0
+var last_tariff_income: float = 0.0
+var tariff_rate: float = 0.04
+var military_supply: float = 1.0
+var economic_output: float = 0.0
+var gini: float = 0.0
+var poverty_rate: float = 0.0
 var food_security: float = 1.0
 var last_building_year: int = -99
 var last_found_year: int = -99
@@ -199,6 +205,9 @@ func to_dict() -> Dictionary:
 		"ambition_done": ambition_done, "ambition_done_year": ambition_done_year,
 		"ambition_event_id": ambition_event_id, "ambition_done_event_id": ambition_done_event_id,
 		"last_tax_income": last_tax_income, "last_expenses": last_expenses,
+		"last_tariff_income": last_tariff_income, "tariff_rate": tariff_rate,
+		"military_supply": military_supply, "economic_output": economic_output,
+		"gini": gini, "poverty_rate": poverty_rate,
 		"food_security": food_security, "last_building_year": last_building_year,
 		"last_found_year": last_found_year,
 		"reform_cooldown": reform_cooldown, "war_cooldown": war_cooldown,
@@ -357,6 +366,12 @@ static func from_dict(d: Dictionary, notable_lookup: Dictionary = {}) -> Civiliz
 		c.goals.append(str(g))
 	c.last_tax_income = float(d.get("last_tax_income", 0.0))
 	c.last_expenses = float(d.get("last_expenses", 0.0))
+	c.last_tariff_income = float(d.get("last_tariff_income", 0.0))
+	c.tariff_rate = float(d.get("tariff_rate", 0.04))
+	c.military_supply = float(d.get("military_supply", 1.0))
+	c.economic_output = float(d.get("economic_output", 0.0))
+	c.gini = float(d.get("gini", 0.0))
+	c.poverty_rate = float(d.get("poverty_rate", 0.0))
 	c.food_security = float(d.get("food_security", 1.0))
 	c.last_building_year = int(d.get("last_building_year", -99))
 	c.last_found_year = int(d.get("last_found_year", -99))

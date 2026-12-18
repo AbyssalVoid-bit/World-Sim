@@ -221,7 +221,7 @@ and steps manually via `step_months(n)`, which pauses automatic time.
   and average admin efficiency, and completes it with permanent modifiers, prestige, a linked
   event, and a start event on the next project. Works are data-driven: four common works carry no
   `branch`, while three exclusive traditions (`commerce`, `industry`, `civic`) each have two branch
-  works and a six-work capstone with a large effort (8,400–9,300). Each exclusive branch work uses
+  works and a six-work capstone with a large effort (6,600–9,000). Each exclusive branch work uses
   a small human-authored effect set with clean two-decimal values matched to its tradition.
   Starting any branch work sets
   `CivilizationState.great_work_tradition`; `ProgressSim.can_start_work` rejects rival branch works

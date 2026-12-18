@@ -122,25 +122,39 @@ goods, workers, terrain requirements where relevant, optional technology require
   ones require refined materials and technologies. Civic works include wells, waterworks, schools,
   libraries, hospices, markets, council halls, and more; roads are improved as settlement
   infrastructure.
-- **Production:** each month every building with staff produces outputs from inputs, scaled by
-  its level, staffing, weather and fertility (for farming, herding, and forestry), technology and
-  law modifiers, and season. Real stocks are added to the settlement inventory.
+- **Production and labor:** each month every building with staff produces outputs from real
+  inputs, scaled by its level, staffing, weather and fertility (for farming, herding, and
+  forestry), technology and law modifiers, and season. Workers are shared by trade priority when
+  the workforce is smaller than the jobs, so no industry is abandoned while workers exist.
+  Buildings record staffing, shortages, input cost, wage bill, production cost, profit, average
+  wage, real wage and sector wages. Workshops throttle output as their store fills. Mines and
+  workshops wear down tools (2% of output, keeping a one-tool reserve); without tools, output
+  falls.
 - **Consumption and spoilage:** people eat from local food stocks by nutrition value; clothing
   and comfort goods are consumed too. Food spoils at the rate above; durable goods barely spoil.
-- **Trade:** settlements have target stocks for each good and trade surpluses and deficits with
-  reachable partners — first within their own realm along connected land or coastal lanes, then
-  with other realms that hold a **trade agreement** with them (trade is blocked by embargoes and
-  war), within land range improved by trade capacity (with a small border bonus) or coastal sea
-  range. Trades move real goods and gold between settlements; grouped flows become visible
-  **trade routes** with cargo, volume, and value.
-- **Prices:** twenty global markets track monthly supply and demand flows plus stock coverage.
-  Prices adjust gradually toward a target that reflects demand/supply ratio and stock coverage,
-  and gently revert toward base value; a floor and ceiling keep prices bounded.
+- **Logistics and trade:** settlements have target stocks for each good and trade surpluses and
+  deficits with reachable partners through physical shipments. Freight capacity comes from
+  markets, warehouses, infrastructure and settlement tier; each route has distance, capacity,
+  freight cost and weather or war risk. Dispatched goods leave the seller and arrive one month
+  later. Same-realm routes move goods without a pact; cross-realm trade needs a trade agreement
+  and an active trade pact with a tariff and monthly quota, and tariff gold is shared by both
+  treasuries. Embargoes and war block trade. Settlement panels list local market signals and
+  disruptions; route panels list distance, freight, tariff, risk and shipments in transit.
+- **Prices and specialization:** twenty global markets track monthly supply and demand flows plus
+  stock coverage, settled once at month end after production, trade, consumption, army supply and
+  construction demand. Prices adjust toward a target and revert gently to base value within a
+  floor and ceiling. Each settlement also has local prices that vary with its own stock and set
+  production value, input cost and trade prices. A settlement's largest output share by local
+  value names its specialty; above 20% share its specialty goods get a 5% output bonus.
+- **Wealth, inequality, and disruptions:** wealth is tracked by social class with a Gini index and
+  poverty rate; real wages, profit, inequality and poverty move class satisfaction, prosperity
+  and unrest. Drought, flood, storm, epidemic, war, missing ore or coal and missing tools create
+  timed disruptions that cut sector output and raise shipment risk. Armies draw tools and iron
+  each month from realm stores, and `military_supply` tracks how well they are equipped.
 - **Finance:** settlements earn income from production and trade, pay taxes to their realm, and
-  keep wealth. Realm treasuries collect taxes (tax rate × economic activity, modified by laws,
-  government, and administrative efficiency), pay building upkeep and administration costs scaled
-  by settlement count, and fund construction, gifts, pioneers, and reform. AI realms budget with
-  the same rules.
+  keep wealth. Realm treasuries collect taxes and tariffs, pay building upkeep, administration
+  and army costs, and fund construction, Great Works, gifts, pioneers, and reform. AI realms
+  budget with the same rules.
 
 ### 4.4 Technology
 
@@ -164,7 +178,7 @@ goods, workers, terrain requirements where relevant, optional technology require
   works are then permanently locked, so a realm can complete at most seven works (four common plus
   three branch works). Branch works unlock after 2 earlier completions, except the second Commerce
   and Industry works at 5 (both Civic branch works unlock at 2); each capstone requires six earlier
-  completions and has a multi-decade effort (9,000, 8,400, and 9,300 respectively). Each exclusive
+  completions and has a multi-decade effort (9,000, 8,400, and 6,600 respectively). Each exclusive
   branch work carries a small authored effect set with clean two-decimal values matched to its
   tradition (finance and communications, production and engineering, or administration, culture and
   learning), not a shared cross-domain package.
@@ -172,7 +186,7 @@ goods, workers, terrain requirements where relevant, optional technology require
   Great Work comes from `0.6 + research points × 0.10 + admin_term × 0.7`, where
   `admin_term = (1 + sum of settlement admin_efficiency) / max(1, settlement count)`
   (capstones cap the research-point term at 5.0). Each realm
-  works on one project at a time. Starting costs gold (scaled by settlement count and population)
+  works on one project at a time. Starting costs gold (scaled by settlement count, with a 45% public-works cost discount)
   plus pooled goods from the realm's settlements. Completion applies permanent modifiers through
   `Effects.refresh`, grants prestige, records a linked event, and can chain to the next project.
   Autonomous rulers choose works by utility (research, health, food, commerce, industry, order,

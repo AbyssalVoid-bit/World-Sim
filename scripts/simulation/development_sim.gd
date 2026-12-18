@@ -35,6 +35,69 @@ static func building_upkeep(bid: String, level: int) -> float:
 	return float(b.get("upkeep", 0.0)) * (1.0 + 0.35 * float(maxi(0, level - 1)))
 
 
+static func sector_for_building(bid: String) -> String:
+	if bid in ["cropland", "market_garden", "orchard", "pasture", "bakery", "mill"]:
+		return "farm"
+	if bid in ["lumber_camp", "quarry", "clay_pit", "iron_mine", "copper_mine", "coal_mine"]:
+		return "extract"
+	if bid == "market" or bid == "warehouse":
+		return "trade"
+	if bid in ["well", "waterworks", "school", "hospital", "council_hall", "library"]:
+		return "civic"
+	return "industry"
+
+
+static func _allocate_labor(s: SettlementState) -> void:
+	# Workers are assigned to real buildings. Essential food and extraction work
+	# is staffed first; a labor shortage leaves some workshops understaffed
+	# instead of cutting every industry by the same ratio.
+	if GameData.building_meta.size() != GameData.buildings.size():
+		GameData.ensure_meta()
+	var bmeta: Dictionary = GameData.building_meta
+	var entries: Array = []
+	var total_jobs: float = 0.0
+	for bid: String in s.buildings:
+		var lvl: int = int(s.buildings[bid])
+		if lvl <= 0:
+			continue
+		var jobs: float = float((bmeta.get(bid, {}) as Dictionary).get("jobs", 0.0)) * (1.0 + 0.4 * float(maxi(0, lvl - 1)))
+		if jobs <= 0.0:
+			continue
+		var sector: String = sector_for_building(bid)
+		var prio: float = 1.0
+		match sector:
+			"farm": prio = 1.55
+			"extract": prio = 1.3
+			"trade": prio = 1.2
+			"industry": prio = 1.1
+			_: prio = 1.0
+		entries.append([bid, jobs, prio, sector])
+		total_jobs += jobs
+	var staffing: Dictionary = {}
+	if total_jobs <= 0.0:
+		s.staffing = staffing
+		s.sector_employment = {"farm": 0.0, "extract": 0.0, "industry": 0.0, "trade": 0.0, "civic": 0.0}
+		return
+	if s.workforce >= total_jobs:
+		for e: Array in entries:
+			staffing[str(e[0])] = 1.0
+	else:
+		# Share scarce workers across every trade, weighted by priority. No
+		# workshop is abandoned entirely while its town still has workers.
+		var weighted_jobs: float = 0.0
+		for ew: Array in entries:
+			weighted_jobs += float(ew[1]) * float(ew[2])
+		for e2: Array in entries:
+			var ratio: float = clampf(s.workforce * float(e2[2]) / maxf(weighted_jobs, 0.001), 0.0, 1.0)
+			staffing[str(e2[0])] = ratio
+	s.staffing = staffing
+	var emp: Dictionary = {"farm": 0.0, "extract": 0.0, "industry": 0.0, "trade": 0.0, "civic": 0.0}
+	for e3: Array in entries:
+		var sec: String = str(e3[3])
+		emp[sec] = float(emp.get(sec, 0.0)) + float(e3[1]) * float(staffing.get(str(e3[0]), 0.0))
+	s.sector_employment = emp
+
+
 static func calculate_services(world: WorldState, s: SettlementState) -> Dictionary:
 	var r: RegionState = world.region(s.region_id)
 	var civ: CivilizationState = world.civ(s.civ_id)
@@ -75,6 +138,8 @@ static func calculate_services(world: WorldState, s: SettlementState) -> Diction
 	health = clampf(health, 0.03, 1.0)
 	var education: float = clampf(0.08 + education_flat + float(mods.get("education", 0.0)), 0.02, 1.0)
 	var research: float = 0.35 + research_flat + s.population * 0.00015
+	# Prosperous towns can pay for more scholars and instruments.
+	research += clampf(s.income / maxf(s.population, 1.0) * 0.04, 0.0, 0.12)
 	var commerce: float = clampf(1.0 + commerce_flat + float(mods.get("commerce", 0.0)), 0.5, 2.4)
 	var order: float = clampf(0.38 + order_flat + civ.stability * 0.32 + float(mods.get("order", 0.0)) + civ.legitimacy * 0.12, 0.05, 1.0)
 	var gov_factor: float = 1.0
@@ -90,6 +155,16 @@ static func calculate_services(world: WorldState, s: SettlementState) -> Diction
 		s.unemployment = 0.0
 	s.housing_cap = housing
 	s.storage_cap = maxf(120.0, storage * (1.0 + float(mods.get("storage", 0.0))))
+	s.labor_supply = s.workforce
+	s.labor_demand = s.jobs_total
+	s.labor_shortage = clampf((s.jobs_total - s.workforce) / maxf(s.jobs_total, 1.0), 0.0, 1.0)
+	_allocate_labor(s)
+	s.freight_capacity = LogisticsSim.freight_capacity_for(s, civ)
+	var base_wage: float = s.avg_wage if s.avg_wage > 0.0 else 1.0
+	s.sector_wages = {
+		"farm": base_wage * 0.85, "extract": base_wage * 0.95, "industry": base_wage * 1.15,
+		"trade": base_wage * 1.25, "civic": base_wage * 1.1,
+	}
 	# A fresh dictionary is required: the old code replaced the map, which also
 	# drops the transient "maintenance" key written during monthly production.
 	var services: Dictionary = {
@@ -98,6 +173,7 @@ static func calculate_services(world: WorldState, s: SettlementState) -> Diction
 		"legitimacy": legitimacy_flat, "admin_efficiency": admin_efficiency,
 		"housing_ratio": housing_ratio, "plague_resistance": clampf(float(mods.get("plague_resistance", 0.0)) + plague_flat, 0.0, 0.9),
 		"market_count": float(s.buildings.get("market", 0)),
+		"labor_shortage": s.labor_shortage, "freight_capacity": s.freight_capacity,
 		"drought_hit": drought_hit
 	}
 	s.services = services

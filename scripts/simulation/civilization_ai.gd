@@ -523,12 +523,15 @@ static func _building_utility(world: WorldState, civ: CivilizationState, s: Sett
 			var produces_tools: bool = produced.has("tools") if has_ctx else _ctx_produces(ctx, s, "tools")
 			if not produces_tools:
 				score += 0.55
+			# Once tools cover local needs, stop piling up smithies and forges.
+			if out_stock > target * 1.2:
+				score = minf(score, 0.8)
 		if out_id == "building_materials":
 			score += 0.4
 		if not all_local:
 			score -= 0.65
 		if out_stock > target * 2.2:
-			score -= 1.8
+			score -= 3.0 if out_id == "tools" else 1.8
 		var produces_out: bool = produced.has(out_id) if has_ctx else _ctx_produces(ctx, s, out_id)
 		if produces_out and lvl == 0:
 			score -= 1.0
@@ -667,6 +670,10 @@ static func _consider_expansion(world: WorldState, civ: CivilizationState, settl
 		total_pop += s.population
 		housing_pressure = maxf(housing_pressure, s.population / maxf(s.housing_cap, 1.0))
 	if total_pop < 340.0:
+		return {}
+	# Slow expansion after the first daughter town until the realm's average
+	# settlement has filled out, so old towns can grow into cities.
+	if settlements.size() >= 2 and total_pop / float(settlements.size()) < 380.0:
 		return {}
 	var sites: Array[Dictionary] = ConstructionSim.valid_found_sites(world, civ, 6)
 	var tried: int = 0

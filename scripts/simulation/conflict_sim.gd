@@ -602,8 +602,9 @@ static func ai_quarterly(world: WorldState, civ: CivilizationState) -> void:
 			var other_id: int = w.defender if w.attacker == civ.id else w.attacker
 			sue_for_peace(world, civ.id, other_id, false)
 	# 2. Consider declaring a new war (at most one per quarter, and not while already fighting).
-	# Rebel factions fight their civil war and do not open ordinary foreign wars.
-	if civ.is_rebel:
+	# Active rebel factions fight their civil war and do not open ordinary foreign wars;
+	# a breakaway realm that won independence is an ordinary sovereign realm again.
+	if CivilWarSim.is_active_rebel(world, civ):
 		return
 	if not ai_can_seek_war(world, civ):
 		return
@@ -616,7 +617,7 @@ static func ai_quarterly(world: WorldState, civ: CivilizationState) -> void:
 	var best_target: CivilizationState = null
 	var best_score: float = -999.0
 	for other: CivilizationState in world.civs:
-		if other.id == civ.id or not other.alive or other.is_rebel:
+		if other.id == civ.id or not other.alive or CivilWarSim.is_active_rebel(world, other):
 			continue
 		if world.at_war(civ.id, other.id):
 			continue

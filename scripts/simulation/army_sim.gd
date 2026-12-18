@@ -225,7 +225,7 @@ static func _army_count_target(world: WorldState, civ: CivilizationState, at_war
 		n += 1
 	if at_war_hint == 1 or (at_war_hint < 0 and ConflictSim.civ_at_war(world, civ.id)):
 		n += 1
-	if civ.is_rebel:
+	if CivilWarSim.is_active_rebel(world, civ):
 		n = 1 if settlements < 4 else 2
 	return clampi(n, 1, mini(6, settlements + 1))
 

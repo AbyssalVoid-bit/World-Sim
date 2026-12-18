@@ -92,6 +92,9 @@ static func advance_month(world: WorldState) -> void:
 			if civ.alive:
 				ConflictSim.ai_quarterly(world, civ)
 		if Prof.enabled: Prof.add("sim.war_q", _pt)
+	# Settle market prices once every flow of the month is known, including
+	# army supply, construction purchases, and government demand.
+	EconomySim.update_market_prices(world)
 	# Annual institutional updates.
 	if new_year:
 		world._reach_cache.clear()

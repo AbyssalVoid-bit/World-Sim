@@ -160,6 +160,23 @@ static func research_points(world: WorldState, civ: CivilizationState) -> float:
 		if s == null or s.civ_id != civ.id or s.population < 1.0:
 			continue
 		raw += float(s.services.get("research", float(RESEARCH["service_default"])))
+	# Realms behind the learned leader catch up faster through shared craft and
+	# borrowed teachers, so no small successor falls permanently behind.
+	var own_techs: int = 0
+	for tid: String in GameData.technologies:
+		if civ.has_tech(tid):
+			own_techs += 1
+	var leader_techs: int = own_techs
+	for other: CivilizationState in world.civs:
+		if not other.alive or other.id == civ.id:
+			continue
+		var k: int = 0
+		for tid2: String in GameData.technologies:
+			if other.has_tech(tid2):
+				k += 1
+		leader_techs = maxi(leader_techs, k)
+	var behind: int = maxi(0, leader_techs - own_techs)
+	raw *= 1.10 * (1.0 + clampf(float(behind) * 0.10, 0.0, 1.0))
 	# Stability and war affect how well scholars can work.
 	return research_points_for(raw, civ.stability, civ.modifier("research_rate"))
 

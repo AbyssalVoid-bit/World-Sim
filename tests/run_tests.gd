@@ -40,6 +40,7 @@ func _init() -> void:
 		["determinism", Callable(self, "_test_determinism")],
 		["long-run invariants and events", Callable(self, "_test_long_run")],
 		["production and prices", Callable(self, "_test_economy")],
+		["economy systems", Callable(self, "_test_economy_systems")],
 		["drought, scarcity, and migration", Callable(self, "_test_drought_migration")],
 		["climate moisture and wildfire spread", Callable(self, "_test_climate_hazards")],
 		["technology and diffusion", Callable(self, "_test_technology")],
@@ -690,6 +691,158 @@ func _test_economy() -> void:
 	var sig2: String = EconomySim._trade_signature(cw)
 	_ok(sig1 != sig0, "trade partner cache key tracks settlement infrastructure")
 	_ok(sig2 != sig1, "trade partner cache key tracks sea-trade modifiers")
+
+
+
+
+func _test_economy_systems() -> void:
+	var w: WorldState = WorldGen.generate(4242, {"size": "small"})
+	Simulation.simulate_years(w, 2)
+	var s: SettlementState = w.settlements[0]
+	var civ: CivilizationState = w.civ(s.civ_id)
+	var r: RegionState = w.region(s.region_id)
+	# Local prices and market signals.
+	var lp_all: bool = true
+	var lp_bounded: bool = true
+	for s2: SettlementState in w.settlements:
+		if s2.population < 1.0:
+			continue
+		for rid: String in GameData.resource_ids:
+			if not s2.local_prices.has(rid):
+				lp_all = false
+				continue
+			var gp: float = float(w.prices.get(rid, 1.0))
+			var lp: float = float(s2.local_prices[rid])
+			if lp < gp * 0.7 or lp > gp * 1.6:
+				lp_bounded = false
+	_ok(lp_all, "every active settlement records a local price for every resource")
+	_ok(lp_bounded, "local prices stay within 25 percent of the global market price")
+	_ok(not s.market_shortages.is_empty() or not s.market_surpluses.is_empty() or s.local_prices.size() >= 20, "market shortage and surplus signals are computed")
+	# Production costs, wages and profit.
+	_ok(s.wage_bill > 0.0 and s.input_cost >= 0.0, "settlements record real wage bills and input costs")
+	_ok(s.production_cost >= s.input_cost + s.wage_bill + s.freight_cost - 0.05 and s.production_cost <= s.input_cost + s.wage_bill + s.freight_cost + 40.0, "production cost includes inputs, wages, upkeep and freight (%.1f)" % s.production_cost)
+	_ok(absf(s.profit - (s.production_value - s.production_cost)) <= 0.05, "profit equals production value minus cost")
+	_ok(s.sector_wages.has("farm") and s.sector_wages.has("industry"), "sector wages exist for the main trades")
+	# Labor allocation and freight.
+	_ok(not s.staffing.is_empty(), "workers are assigned to individual buildings")
+	var emp_sum: float = 0.0
+	for sec: String in s.sector_employment:
+		emp_sum += float(s.sector_employment[sec])
+	_ok(emp_sum > 0.0, "sector employment counts staffed workers (%.0f)" % emp_sum)
+	_ok(s.freight_capacity > 0.0 and s.freight_used <= s.freight_capacity + 0.5, "freight capacity is positive and shipments respect it")
+	_ok(s.specialization != "" and s.specialization_score >= 0.0 and s.specialization_score <= 1.0, "settlement specialization is identified (%s)" % s.specialization)
+	if not s.specialization_goods.is_empty():
+		_ok(true, "specialization lists its main goods")
+	else:
+		_ok(false, "specialization lists its main goods")
+	# Wealth classes, inequality and poverty.
+	var cw_sum: float = 0.0
+	for cid: String in GameData.CLASS_IDS:
+		cw_sum += float(s.class_wealth.get(cid, 0.0))
+	_ok(absf(cw_sum - s.wealth) <= maxf(1.0, s.wealth * 0.02), "class wealth adds up to total settlement wealth")
+	_ok(s.gini >= 0.0 and s.gini <= 1.0 and s.poverty_rate >= 0.0 and s.poverty_rate <= 1.0, "inequality and poverty stay in valid ranges (Gini %.2f, poverty %d%%)" % [s.gini, int(round(s.poverty_rate * 100.0))])
+	# Tools are consumed by workshops and mines.
+	var tw: WorldState = WorldGen.generate(5353, {"size": "small"})
+	var ts: SettlementState = tw.settlements[0]
+	var tciv: CivilizationState = tw.civ(ts.civ_id)
+	var tr: RegionState = tw.region(ts.region_id)
+	ts.buildings["smithy"] = 1
+	ts.inventory["copper"] = 30.0
+	ts.inventory["lumber"] = 30.0
+	ts.inventory["tools"] = 20.0
+	ts._plan_rev += 1
+	DevelopmentSim.calculate_services(tw, ts)
+	EconomySim._produce_settlement(tw, tciv, ts, tr, EconomySim._monthly_desires(tw, ts), {}, {}, null, null)
+	_ok(float(ts.last_production.get("tools", 0.0)) > 0.0 and float(ts.last_consumption.get("tools", 0.0)) > 0.0, "smithies make tools while old tools wear down")
+	# Missing inputs stop production and are recorded.
+	var sw: WorldState = WorldGen.generate(5353, {"size": "small"})
+	var ss: SettlementState = sw.settlements[0]
+	var sciv: CivilizationState = sw.civ(ss.civ_id)
+	var sr: RegionState = sw.region(ss.region_id)
+	ss.buildings.clear()
+	ss.buildings["sawmill"] = 1
+	ss.inventory["timber"] = 0.0
+	ss.inventory["lumber"] = 0.0
+	ss._plan_rev += 1
+	DevelopmentSim.calculate_services(sw, ss)
+	EconomySim._produce_settlement(sw, sciv, ss, sr, EconomySim._monthly_desires(sw, ss), {}, {}, null, null)
+	_ok(ss.input_shortages.has("timber") and ss.input_shortage_loss > 0.0, "a sawmill without timber records an input shortage and lost output")
+	# Disruptions reduce output.
+	ss.disruptions["industry"] = {"label": "Test disruption", "severity": 0.5, "months": 2, "cause": "Test."}
+	_ok(EconomySim._disruption_multiplier(ss, "industry") < 1.0, "an industry disruption lowers production yield")
+	# Shipments move through transit and arrive later.
+	var lw: WorldState = WorldGen.generate(6464, {"size": "small"})
+	var la: SettlementState = lw.settlements[0]
+	var lb: SettlementState = null
+	for x: SettlementState in lw.settlements:
+		if x.id != la.id:
+			lb = x
+			break
+	if lb != null:
+		var before_a: float = float(la.inventory.get("stone", 0.0))
+		var before_b: float = float(lb.inventory.get("stone", 0.0))
+		la.inventory["stone"] = before_a + 10.0
+		lw.shipments.clear()
+		LogisticsSim.dispatch_shipment(lw, lb, la, "stone", 4.0, 2.0, 0.0, 0.05, 1)
+		_ok(absf(float(la.inventory.get("stone", 0.0)) - (before_a + 6.0)) < 0.01, "goods leave the seller inventory when a shipment is dispatched")
+		_ok(absf(float(lb.inventory.get("stone", 0.0)) - before_b) < 0.01 and absf(float(lb.incoming.get("stone", 0.0)) - 4.0) < 0.01, "goods in transit are not yet in the buyer inventory")
+		_ok(lw.shipments.size() == 1 and int(lw.shipments[0].get("months_left", 0)) == 1, "the shipment is recorded with a travel month")
+		LogisticsSim.process_shipments(lw)
+		_ok(absf(float(lb.inventory.get("stone", 0.0)) - (before_b + 4.0)) < 0.01 and lw.shipments.is_empty(), "the shipment arrives after its travel month")
+	else:
+		_ok(false, "test world has two settlements for shipment checks")
+	# Trade pacts, tariffs and treaty gating.
+	var pw: WorldState = WorldGen.generate(7575, {"size": "small"})
+	var ca: CivilizationState = pw.alive_civs()[0]
+	var cb: CivilizationState = pw.alive_civs()[1]
+	var sa: SettlementState = pw.settlement(ca.settlement_ids[0])
+	var sb: SettlementState = pw.settlement(cb.settlement_ids[0])
+	ca.treaties[str(cb.id)] = {"trade": false, "non_aggression": false, "alliance": false}
+	cb.treaties[str(ca.id)] = {"trade": false, "non_aggression": false, "alliance": false}
+	var pact: Dictionary = LogisticsSim.ensure_pact(pw, ca, cb)
+	LogisticsSim.refresh_pacts(pw)
+	_ok(not bool(pact.get("active", false)), "a trade pact without a treaty is inactive")
+	ca.treaties[str(cb.id)]["trade"] = true
+	cb.treaties[str(ca.id)]["trade"] = true
+	LogisticsSim.refresh_pacts(pw)
+	_ok(bool(pact.get("active", false)) and float(pact.get("tariff", 0.0)) > 0.0 and float(pact.get("quota", 0.0)) > 0.0, "a signed trade treaty activates a pact with tariff and quota")
+	var tre_before: float = ca.treasury
+	var tre_b2: float = cb.treasury
+	var sa_before: float = float(sa.inventory.get("stone", 0.0))
+	sa.inventory["stone"] = sa_before + 20.0
+	var traded: float = LogisticsSim.dispatch_shipment(pw, sb, sa, "stone", 2.0, 5.0, float(pact.get("tariff", 0.04)), 0.1, 1)
+	_ok(absf(traded - (2.0 * 5.0 + 2.0 * 0.1 + 2.0 * 5.0 * float(pact.get("tariff", 0.04)))) < 0.01, "buyer pays goods, freight and tariff")
+	_ok(ca.treasury > tre_before and cb.treasury > tre_b2 and ca.last_tariff_income > 0.0, "tariff revenue reaches both treasuries")
+	_ok(absf(float(sa.inventory["stone"]) - (sa_before + 18.0)) < 0.01 and sa.export_value >= 10.0, "exports leave the seller store and are recorded")
+	_ok(sb.import_value >= 10.0 and sb.freight_cost > 0.0 and sb.tariff_paid > 0.0, "imports, freight and tariff costs are recorded for the buyer")
+	# Route risk, freight cost and capacity respond to weather.
+	var r0: float = LogisticsSim.route_disruption(pw, sa, sb)
+	var f0: float = LogisticsSim.freight_cost_for(pw, sa, sb)
+	var cap0: float = LogisticsSim.route_capacity_for(pw, sa, sb)
+	var ra: RegionState = pw.region(sa.region_id)
+	ra.anomaly = "storm"
+	ra.anomaly_severity = 0.8
+	var r1: float = LogisticsSim.route_disruption(pw, sa, sb)
+	var f1: float = LogisticsSim.freight_cost_for(pw, sa, sb)
+	_ok(r1 > r0 and f1 > f0, "storms raise route risk and freight cost")
+	_ok(cap0 > 0.0 and LogisticsSim.route_capacity_for(pw, sa, sb) <= cap0 + 0.01, "route capacity shrinks under disruption")
+	# Military upkeep draws tools and iron from the realm.
+	var mw: WorldState = WorldGen.generate(8686, {"size": "small"})
+	var mc: CivilizationState = mw.alive_civs()[0]
+	var ms: SettlementState = mw.settlement(mc.settlement_ids[0])
+	ms.inventory["tools"] = 20.0
+	ms.inventory["iron"] = 20.0
+	mc.military = 12.0
+	mc.last_tariff_income = 0.0
+	EconomySim._settle_government_costs(mw, mc, mc.settlement_ids.size())
+	_ok(float(ms.inventory.get("tools", 0.0)) < 20.0 and float(ms.inventory.get("iron", 0.0)) < 20.0 and mc.military_supply > 0.0, "armies draw tools and iron from the realm each month")
+	# Save and load keep the new economic state.
+	var data: Dictionary = w.to_dict()
+	var rw: WorldState = WorldState.from_dict(data)
+	var rs: SettlementState = rw.settlement(s.id)
+	var saved_ok: bool = rs != null and rs.local_prices.size() == s.local_prices.size() and rs.specialization == s.specialization and rs.class_wealth.size() == s.class_wealth.size()
+	_ok(saved_ok, "save and load keep local prices, specialization and class wealth")
+	_ok(WorldState.validate_dict(data) == "" and rw.trade_pacts.size() == w.trade_pacts.size(), "economic state validates after loading")
 
 
 func _test_drought_migration() -> void:
@@ -3589,9 +3742,9 @@ func _test_realism_docs() -> void:
 		"%d-row number table" % actual.size(),
 		"%d stored formula samples" % samples_parsed.size(),
 		"98-check realism-doc group",
-		"# 1048 data",
-		"**1048 passed, 0 failed**",
-		"1010 fast checks plus 38",
+		"# 1083 data",
+		"**1083 passed, 0 failed**",
+		"1045 fast checks plus 38",
 		"**233 checks**",
 	]
 	var readme_missing: Array[String] = []

@@ -446,7 +446,10 @@ static func propose_treaty(world: WorldState, from_civ: CivilizationState, to_ci
 	to_civ.treaties[str(from_civ.id)] = _treaty_dict(to_civ.treaties.get(str(from_civ.id), {}))
 	from_civ.treaties[str(to_civ.id)][kind] = true
 	to_civ.treaties[str(from_civ.id)][kind] = true
-	if kind != "trade":
+	if kind == "trade":
+		LogisticsSim.ensure_pact(world, from_civ, to_civ)
+		LogisticsSim.refresh_pacts(world)
+	else:
 		_set_pact_term(from_civ, to_civ, kind, world)
 	_sign_event(world, from_civ, to_civ, kind, player)
 	update_relation(world, from_civ, to_civ, false)
@@ -501,6 +504,11 @@ static func cancel_treaty(world: WorldState, civ: CivilizationState, other_id: i
 		civ.treaties[str(other_id)][kind] = false
 	civ.goodwill[str(other_id)] = float(civ.goodwill.get(str(other_id), 0.0)) - 8.0
 	other.goodwill[key_o] = float(other.goodwill.get(key_o, 0.0)) - 8.0
+	if kind == "trade":
+		var tp: Dictionary = LogisticsSim.pact_for(world, civ, other)
+		if not tp.is_empty():
+			tp["active"] = false
+		LogisticsSim.refresh_pacts(world)
 	if reason != "":
 		world.record_event("diplomacy", "%s ends %s with %s" % [civ.name, str(TREATY_NAMES.get(kind, kind)).to_lower(), other.name], reason, 2, {
 			"civ_ids": [civ.id, other.id], "causes": [reason],
@@ -523,6 +531,10 @@ static func set_embargo(world: WorldState, civ: CivilizationState, other_id: int
 				civ.treaties[str(other_id)]["trade"] = false
 			if other.treaties.has(str(civ.id)):
 				other.treaties[str(civ.id)]["trade"] = false
+		var ep: Dictionary = LogisticsSim.pact_for(world, civ, other)
+		if not ep.is_empty():
+			ep["active"] = false
+		LogisticsSim.refresh_pacts(world)
 		world.record_event("diplomacy", "%s embargoes %s" % [civ.name, other.name], "All trade between %s and %s is forbidden. Merchants on both sides will feel the loss." % [civ.name, other.name], 2, {
 			"civ_ids": [civ.id, other.id], "causes": ["Political rivalry and disputes led %s to close its markets." % civ.name if not player else "The ruler ordered an embargo against %s." % other.name],
 			"immediate": "Trade stops and relations worsen.", "location": "%s & %s" % [civ.name, other.name], "icon": "scroll"

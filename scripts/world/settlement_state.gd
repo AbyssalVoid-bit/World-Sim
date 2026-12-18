@@ -38,6 +38,42 @@ var last_consumption: Dictionary = {}
 var trade_volume: float = 0.0
 var export_value: float = 0.0
 var import_value: float = 0.0
+# Interconnected economy fields: local markets, logistics, labor, costs and inequality.
+var local_prices: Dictionary = {}
+var market_shortages: Dictionary = {}
+var market_surpluses: Dictionary = {}
+var input_shortages: Dictionary = {}
+var input_shortage_loss: float = 0.0
+var production_cost: float = 0.0
+var input_cost: float = 0.0
+var wage_bill: float = 0.0
+var freight_cost: float = 0.0
+var profit: float = 0.0
+var tariff_paid: float = 0.0
+var tariff_income: float = 0.0
+var labor_supply: float = 0.0
+var labor_demand: float = 0.0
+var labor_shortage: float = 0.0
+var staffing: Dictionary = {}
+var sector_employment: Dictionary = {}
+var sector_wages: Dictionary = {}
+var class_wealth: Dictionary = {}
+var gini: float = 0.0
+var poverty_rate: float = 0.0
+var specialization_goods: Array[String] = []
+var specialization_score: float = 0.0
+var exports_by_good: Dictionary = {}
+var imports_by_good: Dictionary = {}
+var freight_capacity: float = 0.0
+var freight_used: float = 0.0
+var trade_partners: Dictionary = {}
+var disruptions: Dictionary = {}
+var incoming: Dictionary = {}
+var household_income: float = 0.0
+var cost_of_living: float = 1.0
+var real_wage: float = 0.0
+var trade_dependency: float = 0.0
+var last_disruption_event_year: int = -99
 var income: float = 0.0
 var taxes: float = 0.0
 var avg_wage: float = 0.0
@@ -123,6 +159,22 @@ func to_dict() -> Dictionary:
 		"production_value": production_value, "last_production": last_production.duplicate(true),
 		"last_consumption": last_consumption.duplicate(true), "trade_volume": trade_volume,
 		"export_value": export_value, "import_value": import_value, "income": income,
+		"local_prices": local_prices.duplicate(true), "market_shortages": market_shortages.duplicate(true),
+		"market_surpluses": market_surpluses.duplicate(true), "input_shortages": input_shortages.duplicate(true),
+		"input_shortage_loss": input_shortage_loss, "production_cost": production_cost,
+		"input_cost": input_cost, "wage_bill": wage_bill, "freight_cost": freight_cost,
+		"profit": profit, "tariff_paid": tariff_paid, "tariff_income": tariff_income,
+		"labor_supply": labor_supply, "labor_demand": labor_demand, "labor_shortage": labor_shortage,
+		"staffing": staffing.duplicate(true), "sector_employment": sector_employment.duplicate(true),
+		"sector_wages": sector_wages.duplicate(true), "class_wealth": class_wealth.duplicate(true),
+		"gini": gini, "poverty_rate": poverty_rate,
+		"specialization_goods": specialization_goods.duplicate(), "specialization_score": specialization_score,
+		"exports_by_good": exports_by_good.duplicate(true), "imports_by_good": imports_by_good.duplicate(true),
+		"freight_capacity": freight_capacity, "freight_used": freight_used,
+		"trade_partners": trade_partners.duplicate(true), "disruptions": disruptions.duplicate(true),
+		"incoming": incoming.duplicate(true), "household_income": household_income,
+		"cost_of_living": cost_of_living, "real_wage": real_wage, "trade_dependency": trade_dependency,
+		"last_disruption_event_year": last_disruption_event_year,
 		"taxes": taxes, "avg_wage": avg_wage, "migration_in": migration_in,
 		"migration_out": migration_out, "epidemic_months": epidemic_months,
 		"epidemic_severity": epidemic_severity, "epidemic_event": epidemic_event,
@@ -179,6 +231,43 @@ static func from_dict(d: Dictionary) -> SettlementState:
 	s.trade_volume = float(d.get("trade_volume", 0.0))
 	s.export_value = float(d.get("export_value", 0.0))
 	s.import_value = float(d.get("import_value", 0.0))
+	s.local_prices = _float_dict(d.get("local_prices", {}))
+	s.market_shortages = _float_dict(d.get("market_shortages", {}))
+	s.market_surpluses = _float_dict(d.get("market_surpluses", {}))
+	s.input_shortages = _float_dict(d.get("input_shortages", {}))
+	s.input_shortage_loss = float(d.get("input_shortage_loss", 0.0))
+	s.production_cost = float(d.get("production_cost", 0.0))
+	s.input_cost = float(d.get("input_cost", 0.0))
+	s.wage_bill = float(d.get("wage_bill", 0.0))
+	s.freight_cost = float(d.get("freight_cost", 0.0))
+	s.profit = float(d.get("profit", 0.0))
+	s.tariff_paid = float(d.get("tariff_paid", 0.0))
+	s.tariff_income = float(d.get("tariff_income", 0.0))
+	s.labor_supply = float(d.get("labor_supply", 0.0))
+	s.labor_demand = float(d.get("labor_demand", 0.0))
+	s.labor_shortage = float(d.get("labor_shortage", 0.0))
+	s.staffing = _float_dict(d.get("staffing", {}))
+	s.sector_employment = _float_dict(d.get("sector_employment", {}))
+	s.sector_wages = _float_dict(d.get("sector_wages", {}))
+	s.class_wealth = _float_dict(d.get("class_wealth", {}))
+	s.gini = float(d.get("gini", 0.0))
+	s.poverty_rate = float(d.get("poverty_rate", 0.0))
+	s.specialization_goods.clear()
+	for sg: Variant in d.get("specialization_goods", []):
+		s.specialization_goods.append(str(sg))
+	s.specialization_score = float(d.get("specialization_score", 0.0))
+	s.exports_by_good = _float_dict(d.get("exports_by_good", {}))
+	s.imports_by_good = _float_dict(d.get("imports_by_good", {}))
+	s.freight_capacity = float(d.get("freight_capacity", 0.0))
+	s.freight_used = float(d.get("freight_used", 0.0))
+	s.trade_partners = _dict_of_dicts(d.get("trade_partners", {}))
+	s.disruptions = _dict_of_dicts(d.get("disruptions", {}))
+	s.incoming = _float_dict(d.get("incoming", {}))
+	s.household_income = float(d.get("household_income", 0.0))
+	s.cost_of_living = float(d.get("cost_of_living", 1.0))
+	s.real_wage = float(d.get("real_wage", 0.0))
+	s.trade_dependency = float(d.get("trade_dependency", 0.0))
+	s.last_disruption_event_year = int(d.get("last_disruption_event_year", -99))
 	s.income = float(d.get("income", 0.0))
 	s.taxes = float(d.get("taxes", 0.0))
 	s.avg_wage = float(d.get("avg_wage", 0.0))
@@ -235,6 +324,16 @@ static func from_dict(d: Dictionary) -> SettlementState:
 			if mws != "" and not s.monuments.has(mws):
 				s.monuments.append(mws)
 	return s
+
+
+static func _dict_of_dicts(src: Variant) -> Dictionary:
+	var out: Dictionary = {}
+	if typeof(src) != TYPE_DICTIONARY:
+		return out
+	for k: Variant in src:
+		if typeof(src[k]) == TYPE_DICTIONARY:
+			out[str(k)] = (src[k] as Dictionary).duplicate(true)
+	return out
 
 
 static func _float_dict(src: Variant) -> Dictionary:

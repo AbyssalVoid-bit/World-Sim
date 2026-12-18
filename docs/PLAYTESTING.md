@@ -1783,3 +1783,111 @@ shows at most 14 living deep citizens (6 core + 8 household members) plus 40 arc
 Migration is limited to household members and to towns of the same realm. Needs and opinions
 update quarterly. There is no direct player control over an individual's choices yet. No
 hardware GPU FPS measurement was made on this shared VM.
+
+## 15. Real economy, trade, industry and logistics verification
+
+**Feature.** The monthly economy is a physical chain of stocks, labor, freight, markets and
+money. Settlement stores hold every good. Buildings draw real inputs (timber to lumber,
+lumber and clay or stone to building materials, copper or iron with lumber to tools, grain to
+flour to bread, wool or livestock to clothing, and so on), employ staff from the local
+workforce, wear tools (2% of output, keeping one tool reserve), and record shortages, input
+cost, wage bill, production cost, profit and productivity. When workers are fewer than jobs,
+staffing is shared by priority so no trade is dropped completely. Settlements keep local
+prices around the global price and record average wage, cost of living, real wage and sector
+wages. A settlement's largest output share by local value names a specialty, with a 5% bonus
+for its specialty goods above 20% share. Global prices settle once at month end from supply,
+demand, and stock coverage, after production, trade, consumption, army supply and construction
+demand are recorded; workshop output is throttled smoothly as its store nears the stock cap.
+
+Trade runs through `LogisticsSim`. Freight capacity comes from markets, warehouses,
+infrastructure and settlement tier. Each route has distance, capacity, freight cost and
+weather or war risk. A dispatched shipment leaves the seller's store and arrives one month
+later. Same-realm routes move goods directly. A cross-realm route needs a trade treaty and an
+active trade pact with a monthly quota and a tariff paid into both treasuries. Embargoes and
+war interrupt trade. Settlements and realms track exports and imports, trade partners and
+freight use. Seven class wealth shares are updated with income and multipliers; Gini,
+poverty, real wages, profit, unequal wealth and food insecurity move class satisfaction,
+prosperity and unrest. Drought, flood, storm, epidemic, war, missing ore or coal, and missing
+tools create timed sector disruptions and raise shipment risk. Armies draw tools and iron
+from realm stores and track `military_supply`. Realms follow a shared research catch-up
+rule, and breakaway realms that win independence act as ordinary sovereign states in war and
+army decisions again. Great Works cost gold (scaled by settlement count with a 45%
+public-works discount) plus pooled goods, with a reserve for ongoing costs; capstone efforts
+are 9,000 (Grand Exchange), 8,400 (National Steelworks) and 6,600 (National University).
+
+**Files.** `scripts/simulation/logistics_sim.gd` (new: freight, routes, pacts, shipments,
+tariffs, local prices, market signals); `scripts/simulation/economy_sim.gd` (production
+chains, staffing, tool wear, local pricing, costs, profit, class wealth, Gini, poverty,
+disruptions, military supply, trade through logistics, month-end prices);
+`scripts/simulation/development_sim.gd` (sector mapping, weighted labor allocation, labor and
+freight fields, research service bonus); `scripts/simulation/civilization_ai.gd` (expansion
+pacing, tools overstock limit); `scripts/simulation/construction_sim.gd` (processed-good
+building costs, larger starter stores, market demand for construction and infrastructure);
+`scripts/simulation/population_sim.gd` (real-wage, poverty and class-inequality terms);
+`scripts/simulation/technology_sim.gd` (research services, catch-up research); `scripts/world/settlement_state.gd`,
+`trade_route_state.gd`, `civilization_state.gd`, `world_state.gd` (new saved fields and save
+upgrade defaults); `scripts/simulation/progress_sim.gd` (Great Work cost discount and
+reserve); `scripts/simulation/conflict_sim.gd` and `army_sim.gd` (sovereign successor states
+are no longer treated as active rebels); `scripts/ui/inspector.gd` (settlement Economy, Labor
+and wages, Local market, Trade and transport, Economic disruptions, Wealth and inequality
+sections; realm pacts and economic summary; route freight, tariff, risk and shipments in
+transit); `data/buildings/buildings.json` (balanced recipes and costs); `tests/run_tests.gd`
+(new 32-check economy-systems group, README counts); docs: `docs/REALISM.md` section 2,
+`docs/GAME_DESIGN.md` section 4.3, README, CHANGELOG, MASTER_DIRECTIVE.
+
+**Checks run.**
+
+- Fast suite: `TOTAL: 1045 passed, 0 failed in 13.0s` (Godot 4.8 Stable, Linux headless).
+- Full suite including the three 400-year soak profiles: `TOTAL: 1083 passed, 0 failed in
+  123.6s` (1045 fast + 38 soak checks). The new 32-check economy group passes in the fast
+  suite; README count guards expect 1083 data and 1045 fast checks.
+- Deep simulation tests: `DEEP SIM TESTS: 233 passed, 0 failed`.
+- UI smoke and God smoke: `UI SMOKE DONE errors=0`; `UI GOD SMOKE DONE errors=0 year=3
+  civs=6` (the manage world run exercised tax, focus, build, infrastructure, law, reform,
+  gift, found, and Great Work actions with new costs).
+- 3D smoke: `world3d_smoke: PASS` (terrain and rivers ready, 4 settlements, 34 characters,
+  8,150 vegetation instances, river patch rebuild identical, terrain refresh patches OK).
+- Web preview: the rebuilt Web export was served at the preview URL and opened in the
+  Chromium browser. The main menu loaded, New World opened, a world was created and ran for
+  two simulated years, and the Azesh settlement inspector showed the new Economy section
+  (specialization, main goods, production value). Console messages were only WebGL
+  `ReadPixels` performance warnings; no script errors appeared. The screenshot is
+  `out/preview_econ_world.png` (working copy, not committed).
+- 400-year soak results (all 11 checks passed on each profile):
+  - `small_harsh` seed 4242: pop=38325, cities=6, techY100=21/37, wars=19/19 (max pair 11),
+    works=23/23, treaties=29, events=6165.
+  - `small_gentle` seed 777: pop=24534, cities=3, techY100=25/37, wars=33/32 (max pair 7),
+    works=25/19, treaties=41, events=4788.
+  - `large_harsh` seed 2027: pop=24097, cities=1, techY100=23/37, wars=26/26 (max pair 4),
+    works=27/27, treaties=38, events=5922.
+  All three profiles passed price bands (no good pinned more than 15 years or in more than 20%
+  of years, final mean within 0.5–2.5× base), food security, gradual growth, technology and
+  final era, Great Works with a completion after year 375 and at least one active at year 400,
+  war/treaty churn including the second half and last century, causality, and save/load
+  determinism.
+
+**Problems found and fixed during verification.** Earlier soak passes exposed tools (and
+later iron) prices pinned at the 0.4× floor, because: workshop output arrived in stock-cap
+bursts; construction, infrastructure, and army-tool demand was recorded after the price update
+and then cleared at the start of the next month; and tools production capacity outgrew
+consumption. Fixes: smooth workshop throttling, settling prices once at month end after all
+demand is recorded, lowering the tools stock cap, adding 2% tool wear and military iron/tool
+demand, and lowering smithy/forge yields. Trailing realms fell permanently behind after late
+breakaways, so research now has a 10% base lift and up to 100% catch-up bonus for missing
+technologies behind the leader. Breakaway realms that won independence kept the internal
+`is_rebel` marker and were skipped by AI war declarations and limited to one or two armies;
+war and army counts now check `CivilWarSim.is_active_rebel()`, which restored diplomacy and
+war through the late game. Some Great Works stalled for a century when treasuries hovered
+near zero; gold costs now scale with settlement count only with a 45% discount, the AI
+reserve is smaller, and the National University capstone effort is 6,600 instead of 9,300
+(9,000 and 8,400 unchanged), so every profile completes a work after year 375 while keeping
+active works at year 400. Earlier expansion runaway was fixed by requiring average population
+of 380 per settlement after the first daughter town.
+
+**Limits.** Labor is a settlement-level pool allocated by trade priority, not individual
+labor contracts or a matching market. Freight is a linear cost per unit per district with
+capacity and risk, not vehicle routing or convoy scheduling. Wealth is distributed across
+seven classes with fixed weights, not per-household portfolios. There is no central bank or
+credit system. The exact balances are tuned for the 400-year soak and remain a model, not an
+econometric estimate. No hardware GPU performance was measured for this pass; browser
+preview checks are paint and load checks only.

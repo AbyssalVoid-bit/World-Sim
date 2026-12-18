@@ -8,6 +8,39 @@ All notable changes to WORLDSEED are recorded here. The format follows
 
 ### Added
 
+- **Real economy, trade, industry and logistics:** the monthly economy is now a physical chain of
+  production, storage, labor, freight and money. Each building is staffed from the settlement
+  workforce (`staffing`, `sector_employment`, `labor_supply`, `labor_demand`, `labor_shortage`),
+  and with scarce workers every trade shares them by priority instead of dropping whole
+  industries. Production consumes real inputs and records `input_shortages` and
+  `input_shortage_loss`; mines and workshops wear down `tools` and keep a small reserve; local
+  prices (`local_prices`) vary with local stock around the global market price and drive
+  production value and trade prices. Settlements now record `input_cost`, `wage_bill`,
+  `production_cost`, `profit`, `avg_wage`, `cost_of_living`, `real_wage`, sector wages, exports
+  and imports by good, trade partners and freight use. Trade runs through `LogisticsSim`:
+  freight capacity from markets, warehouses, infrastructure and tier; route distance, capacity,
+  freight cost and weather/war risk; 1-month shipments that physically leave the seller and
+  arrive later (`world.shipments`, `incoming`); trade pacts (`world.trade_pacts`) tied to trade
+  treaties with tariffs paid to both treasuries and monthly quotas; and route panels show
+  distance, capacity, freight cost, tariff and risk plus shipments in transit. Settlements
+  identify a specialization from their output mix with a small bonus (`specialization`,
+  `specialization_goods`, `specialization_score`). Class wealth shares are tracked by social
+  class with `gini` and `poverty_rate`; inequality and real wages move class satisfaction,
+  prosperity and unrest. Disruptions from drought, flood, storm, epidemic, war, missing ore or
+  coal and missing tools (`disruptions`) cut output and raise trade risk; military upkeep draws
+  tools and iron from settlements (`military_supply`). Buildings and founding now require
+  processed lumber and building materials in real costs, starter stores are larger, and
+  sawmills/carpenters/smithies/forges have balanced recipes. The settlement inspector adds
+  Economy, Labor and wages, Local market, Trade and transport, Economic disruptions and Wealth
+  and inequality sections; realm and route panels show pacts, tariffs, output, inequality,
+  military supply, route capacity and shipments. Prices settle at month end after all demand
+  is recorded; workshops throttle output near the stock cap; research has a catch-up bonus;
+  breakaway realms that win independence act as ordinary sovereign states again. Great Work
+  gold costs use a 45% public-works discount scaled by settlement count, and the National
+  University capstone effort is 6,600 (Grand Exchange 9,000 and National Steelworks 8,400 stay).
+  Tests: new 32-check economy-systems group; full suite 1083 checks (1045 fast + 38 soak), 233
+  deep checks, UI smokes 0 errors, 3D smoke PASS. Docs: REALISM section 2, GAME_DESIGN section
+  4.3, PLAYTESTING section 15, README, MASTER_DIRECTIVE.
 - **Deep living citizens:** every settlement now layers deep individual lives over its 2–6 core
   representative citizens, adding up to 8 household members (spouses, children, relatives and
   newcomers), an archive of up to 40 former residents and seven neighborhoods. People have life

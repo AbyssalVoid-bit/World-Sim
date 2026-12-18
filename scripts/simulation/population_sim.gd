@@ -299,6 +299,10 @@ static func _update_needs(world: WorldState, civ: CivilizationState, s: Settleme
 	var prosperity: float = clampf(0.2 + log(1.0 + wealth_per_capita * 16.0 + production_per_capita * 4.0) * 0.16, 0.0, 1.0)
 	if s.tier == "Town" or s.tier == "City" or s.tier == "Metropolis":
 		prosperity = minf(1.0, prosperity + 0.05)
+	# Real wages and poverty move household prosperity directly.
+	if s.real_wage > 0.0:
+		prosperity = clampf(prosperity + clampf((s.real_wage - 1.0) * 0.025, -0.025, 0.025), 0.0, 1.0)
+	prosperity = clampf(prosperity - s.poverty_rate * 0.025, 0.0, 1.0)
 	var at_war: bool = bool(civ_ctx["at_war"])
 	var order: float = float(services.get("order", 0.4))
 	var security: float = 0.36 + civ.stability * 0.28 + order * 0.22
@@ -342,6 +346,20 @@ static func _update_needs(world: WorldState, civ: CivilizationState, s: Settleme
 		var terms: PackedFloat64Array = class_terms[class_id]
 		for ti: int in range(terms.size()):
 			csat += terms[ti]
+		# Class feelings about wages, poverty and inequality.
+		if s.real_wage > 0.0:
+			csat += clampf((s.real_wage - 1.0) * 0.02, -0.02, 0.02)
+		match class_id:
+			"laborers":
+				csat -= maxf(0.0, s.gini - 0.35) * 0.08 + maxf(0.0, s.poverty_rate - 0.3) * 0.05
+			"farmers":
+				csat -= maxf(0.0, s.gini - 0.4) * 0.04 + maxf(0.0, s.poverty_rate - 0.4) * 0.03
+			"artisans":
+				csat -= maxf(0.0, s.poverty_rate - 0.4) * 0.03
+			"merchants":
+				csat += clampf((s.profit / maxf(s.production_value, 1.0)) * 0.04, -0.02, 0.02)
+			"landowners":
+				csat += maxf(0.0, s.gini - 0.35) * 0.02
 		csat = clampf(csat, 0.0, 1.0)
 		s.class_satisfaction[class_id] = csat
 		total_sat += csat * share

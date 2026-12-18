@@ -1,82 +1,283 @@
 {
   "great_works": {
     "grand_trunk_rail": {
-      "name": "Grand Trunk Railway", "category": "Infrastructure",
+      "name": "Grand Trunk Railway",
+      "category": "Infrastructure",
       "description": "A trunk line of iron rails and stations linking the great towns of the realm.",
-      "gold": 420, "goods": {"lumber": 28, "building_materials": 18, "tools": 10}, "effort": 820, "min_works": 0, "prestige": 8,
-      "effects": {"infrastructure": 0.25, "commerce": 0.15, "trade_capacity": 0.25, "industry_efficiency": 0.08}
+      "gold": 420,
+      "goods": {
+        "lumber": 28,
+        "building_materials": 18,
+        "tools": 10
+      },
+      "effort": 820,
+      "min_works": 0,
+      "prestige": 8,
+      "effects": {
+        "infrastructure": 0.25,
+        "commerce": 0.15,
+        "trade_capacity": 0.25,
+        "industry_efficiency": 0.08
+      }
     },
     "agricultural_college": {
-      "name": "Agricultural College", "category": "Agriculture",
+      "name": "Agricultural College",
+      "category": "Agriculture",
       "description": "Demo farms and a college that teach drainage, seed selection, and careful rotation.",
-      "gold": 340, "goods": {"timber": 22, "stone": 18, "building_materials": 10}, "effort": 720, "min_works": 0, "prestige": 5,
-      "effects": {"farm_output": 0.16, "soil_recovery": 0.20, "drought_resistance": 0.12, "food_reserve": 0.05}
+      "gold": 340,
+      "goods": {
+        "timber": 22,
+        "stone": 18,
+        "building_materials": 10
+      },
+      "effort": 720,
+      "min_works": 0,
+      "prestige": 5,
+      "effects": {
+        "farm_output": 0.16,
+        "soil_recovery": 0.2,
+        "drought_resistance": 0.12,
+        "food_reserve": 0.05
+      }
     },
     "public_health_institute": {
-      "name": "Public Health Institute", "category": "Health",
+      "name": "Public Health Institute",
+      "category": "Health",
       "description": "A national school of physicians, clean-water inspectors, and fever wards.",
-      "gold": 380, "goods": {"stone": 24, "building_materials": 16, "tools": 8}, "effort": 780, "min_works": 0, "prestige": 6,
-      "effects": {"health": 0.10, "plague_resistance": 0.25, "water_efficiency": 0.12}
+      "gold": 380,
+      "goods": {
+        "stone": 24,
+        "building_materials": 16,
+        "tools": 8
+      },
+      "effort": 780,
+      "min_works": 0,
+      "prestige": 6,
+      "effects": {
+        "health": 0.1,
+        "plague_resistance": 0.25,
+        "water_efficiency": 0.12
+      }
     },
     "national_academy": {
-      "name": "National Academy of Sciences", "category": "Science",
+      "name": "National Academy of Sciences",
+      "category": "Science",
       "description": "A learned society and laboratory that turns research into practical plans for the state.",
-      "gold": 430, "goods": {"stone": 22, "timber": 18, "building_materials": 14}, "effort": 840, "min_works": 0, "prestige": 8,
-      "effects": {"research_rate": 0.22, "education": 0.15, "scholar_satisfaction": 0.05}
+      "gold": 430,
+      "goods": {
+        "stone": 22,
+        "timber": 18,
+        "building_materials": 14
+      },
+      "effort": 840,
+      "min_works": 0,
+      "prestige": 8,
+      "effects": {
+        "research_rate": 0.22,
+        "education": 0.15,
+        "scholar_satisfaction": 0.05
+      }
     },
     "central_bank": {
-      "name": "Central Bank", "category": "Finance", "branch": "commerce",
+      "name": "Central Bank",
+      "category": "Finance",
+      "branch": "commerce",
       "description": "A public bank that issues sound notes, clears bills of exchange, and lends to great ventures.",
-      "gold": 500, "goods": {"stone": 22, "building_materials": 16, "tools": 8}, "effort": 840, "min_works": 2, "prestige": 7,
-      "effects": {"commerce": 0.18, "tax_efficiency": 0.14, "building_discount": 0.08, "stability": 0.04}
+      "gold": 500,
+      "goods": {
+        "stone": 22,
+        "building_materials": 16,
+        "tools": 8
+      },
+      "effort": 840,
+      "min_works": 2,
+      "prestige": 7,
+      "effects": {
+        "commerce": 0.18,
+        "tax_efficiency": 0.14,
+        "building_discount": 0.08,
+        "stability": 0.04
+      }
     },
     "model_ironworks": {
-      "name": "Model Ironworks", "category": "Industry", "branch": "industry",
+      "name": "Model Ironworks",
+      "category": "Industry",
+      "branch": "industry",
       "description": "A showcase complex of furnaces, rolling mills, and machine shops using the newest methods.",
-      "gold": 470, "goods": {"stone": 28, "building_materials": 22, "tools": 12}, "effort": 820, "min_works": 2, "prestige": 7,
-      "effects": {"industry_efficiency": 0.18, "tools_output": 0.18, "smelter_output": 0.10, "mine_output": 0.06, "building_discount": 0.04}
+      "gold": 470,
+      "goods": {
+        "stone": 28,
+        "building_materials": 22,
+        "tools": 12
+      },
+      "effort": 820,
+      "min_works": 2,
+      "prestige": 7,
+      "effects": {
+        "industry_efficiency": 0.18,
+        "tools_output": 0.18,
+        "smelter_output": 0.1,
+        "mine_output": 0.06,
+        "building_discount": 0.04
+      }
     },
     "civil_service_college": {
-      "name": "Civil Service College", "category": "State", "branch": "civic",
+      "name": "Civil Service College",
+      "category": "State",
+      "branch": "civic",
       "description": "A school for magistrates, engineers, and tax officers selected by public examination.",
-      "gold": 450, "goods": {"stone": 20, "timber": 18, "building_materials": 16}, "effort": 820, "min_works": 2, "prestige": 6,
-      "effects": {"admin": 0.20, "tax_efficiency": 0.08, "stability": 0.06, "legitimacy": 0.06}
+      "gold": 450,
+      "goods": {
+        "stone": 20,
+        "timber": 18,
+        "building_materials": 16
+      },
+      "effort": 820,
+      "min_works": 2,
+      "prestige": 6,
+      "effects": {
+        "admin": 0.2,
+        "tax_efficiency": 0.08,
+        "stability": 0.06,
+        "legitimacy": 0.06
+      }
     },
     "national_museum": {
-      "name": "National Museum", "category": "Culture", "branch": "civic",
+      "name": "National Museum",
+      "category": "Culture",
+      "branch": "civic",
       "description": "A gallery and archive that keep the realm's art, history, and natural wonders under one roof.",
-      "gold": 400, "goods": {"stone": 24, "timber": 16, "building_materials": 14}, "effort": 740, "min_works": 2, "prestige": 9,
-      "effects": {"culture": 0.18, "culture_spread": 0.12, "education": 0.08, "research_rate": 0.03}
+      "gold": 400,
+      "goods": {
+        "stone": 24,
+        "timber": 16,
+        "building_materials": 14
+      },
+      "effort": 740,
+      "min_works": 2,
+      "prestige": 9,
+      "effects": {
+        "culture": 0.18,
+        "culture_spread": 0.12,
+        "education": 0.08,
+        "research_rate": 0.03
+      }
     },
     "telegraph_post": {
-      "name": "Telegraph and Post Service", "category": "State", "branch": "commerce",
+      "name": "Telegraph and Post Service",
+      "category": "State",
+      "branch": "commerce",
       "description": "Wires and swift couriers that carry orders, prices, and news across the whole realm.",
-      "gold": 520, "goods": {"timber": 24, "building_materials": 20, "tools": 10}, "effort": 890, "min_works": 5, "prestige": 8,
-      "effects": {"commerce": 0.14, "tax_efficiency": 0.06, "admin": 0.16, "culture_spread": 0.06, "infrastructure": 0.04}
+      "gold": 520,
+      "goods": {
+        "timber": 24,
+        "building_materials": 20,
+        "tools": 10
+      },
+      "effort": 890,
+      "min_works": 5,
+      "prestige": 8,
+      "effects": {
+        "commerce": 0.14,
+        "tax_efficiency": 0.06,
+        "admin": 0.16,
+        "culture_spread": 0.06,
+        "infrastructure": 0.04
+      }
     },
     "grand_exposition": {
-      "name": "Grand Exposition", "category": "Culture", "branch": "industry",
+      "name": "Grand Exposition",
+      "category": "Culture",
+      "branch": "industry",
       "description": "A vast hall of industry and art that invites the world to see what this realm can make.",
-      "gold": 650, "goods": {"stone": 30, "timber": 20, "building_materials": 26, "lumber": 20}, "effort": 1140, "min_works": 5, "prestige": 18,
-      "effects": {"culture": 0.18, "commerce": 0.12, "stability": 0.04, "legitimacy": 0.04}
+      "gold": 650,
+      "goods": {
+        "stone": 30,
+        "timber": 20,
+        "building_materials": 26,
+        "lumber": 20
+      },
+      "effort": 1140,
+      "min_works": 5,
+      "prestige": 18,
+      "effects": {
+        "culture": 0.18,
+        "commerce": 0.12,
+        "stability": 0.04,
+        "legitimacy": 0.04
+      }
     },
     "grand_exchange": {
-      "name": "Grand Exchange", "category": "Commerce", "branch": "commerce",
+      "name": "Grand Exchange",
+      "category": "Commerce",
+      "branch": "commerce",
       "description": "A vast market hall, bonded warehouse, and clearing house where merchants and banks settle the trade of many lands.",
-      "gold": 1000, "goods": {"stone": 48, "lumber": 34, "building_materials": 38, "tools": 22, "timber": 28}, "effort": 9000, "min_works": 6, "prestige": 20,
-      "effects": {"commerce": 0.08, "trade_capacity": 0.10, "tax_efficiency": 0.04, "infrastructure": 0.03, "culture_spread": 0.04}
+      "gold": 1000,
+      "goods": {
+        "stone": 48,
+        "lumber": 34,
+        "building_materials": 38,
+        "tools": 22,
+        "timber": 28
+      },
+      "effort": 9000,
+      "min_works": 6,
+      "prestige": 20,
+      "effects": {
+        "commerce": 0.08,
+        "trade_capacity": 0.1,
+        "tax_efficiency": 0.04,
+        "infrastructure": 0.03,
+        "culture_spread": 0.04
+      }
     },
     "national_steelworks": {
-      "name": "National Steelworks", "category": "Industry", "branch": "industry",
+      "name": "National Steelworks",
+      "category": "Industry",
+      "branch": "industry",
       "description": "Great halls of blast furnaces, rolling mills, and machine shops that supply rails, engines, and tools to the whole realm.",
-      "gold": 1150, "goods": {"stone": 54, "lumber": 30, "building_materials": 46, "tools": 28, "timber": 24}, "effort": 8400, "min_works": 6, "prestige": 22,
-      "effects": {"industry_efficiency": 0.10, "tools_output": 0.10, "smelter_output": 0.06, "mine_output": 0.03, "infrastructure": 0.03}
+      "gold": 1150,
+      "goods": {
+        "stone": 54,
+        "lumber": 30,
+        "building_materials": 46,
+        "tools": 28,
+        "timber": 24
+      },
+      "effort": 8400,
+      "min_works": 6,
+      "prestige": 22,
+      "effects": {
+        "industry_efficiency": 0.1,
+        "tools_output": 0.1,
+        "smelter_output": 0.06,
+        "mine_output": 0.03,
+        "infrastructure": 0.03
+      }
     },
     "national_university": {
-      "name": "National University", "category": "Culture", "branch": "civic",
+      "name": "National University",
+      "category": "Culture",
+      "branch": "civic",
       "description": "Great colleges of law, medicine, engineering, and letters that train the realm's scholars, physicians, and officers.",
-      "gold": 1050, "goods": {"stone": 46, "timber": 34, "building_materials": 40, "lumber": 26, "tools": 14}, "effort": 9300, "min_works": 6, "prestige": 24,
-      "effects": {"research_rate": 0.08, "education": 0.08, "culture": 0.07, "admin": 0.04, "scholar_satisfaction": 0.02}
+      "gold": 1050,
+      "goods": {
+        "stone": 46,
+        "timber": 34,
+        "building_materials": 40,
+        "lumber": 26,
+        "tools": 14
+      },
+      "effort": 6600,
+      "min_works": 6,
+      "prestige": 24,
+      "effects": {
+        "research_rate": 0.08,
+        "education": 0.08,
+        "culture": 0.07,
+        "admin": 0.04,
+        "scholar_satisfaction": 0.02
+      }
     }
   }
 }

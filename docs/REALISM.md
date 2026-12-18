@@ -119,19 +119,62 @@ the classic tâtonnement idea (Walras, 1874).
   0.4–4.0× base. The 20 base prices run from 1.6 for clay to 14.0 for tools in the data pack.
 - **Trade.** Settlements exchange real goods over routes; a foreign route needs a trade
   agreement and a land or sea connection, and a route becomes active when monthly flow reaches
-  0.15 units. War and embargo stop trade.
+  0.15 units. War and embargo stop trade. Each cross-realm trade pact carries a tariff (6%
+  base, 2–10% by relation) and a monthly quota (80 units base, 40–400 with trade capacity and
+  relation). Trade is dispatched as physical shipments: goods leave the seller store at once,
+  travel for one month, and enter the buyer store when they arrive. Freight capacity comes from
+  a base of 16 units plus infrastructure, markets, warehouses and town tier; route capacity
+  shrinks with distance and disruption; freight cost is 0.018 base plus 0.0045 per district,
+  cut by average infrastructure, and raised up to 80% by route risk. Storms, floods, low
+  infrastructure, closed trade disruption, war and embargo raise route risk. Tariffs are split
+  evenly between both treasuries and recorded as `last_tariff_income`.
+- **Local markets.** Each settlement has a local price for every resource: the global price
+  times `clamp(1.25 − 0.35 × coverage, 0.75, 1.5)`, where coverage is local stock plus incoming
+  shipments over `max(1, population × 0.02)`. Local prices set production value, input costs
+  and the base price in trade. Shortages are flagged below 55% of target stock and surpluses
+  above 160%.
+- **Production chains, costs and labor.** Every building draws inputs from the settlement store
+  at its own level and staffing. Sawmills turn timber into lumber, carpenters make furniture,
+  masons make building materials, smithies and forges make tools from copper or iron with
+  lumber, and tools wear down in mines and workshops (2% of output, keeping a one-tool
+  reserve). A workshop throttles output smoothly as its store nears the stock cap, so supply
+  follows consumption instead of arriving in sharp bursts. Prices settle once at month end,
+  after production, trade, consumption, army supply and construction demand are recorded. Workers are allocated to buildings by priority when jobs exceed the workforce; no
+  workshop is abandoned while workers remain. Production cost is input cost plus a wage bill of
+  42% of production value plus building upkeep and freight; profit is production value minus
+  cost. Average wage is the wage bill divided by the workforce, and real wage is average wage
+  divided by half the local food cost-of-living index. A settlement's specialization is its
+  largest output share by local value; a settlement above 20% share gets a 5% output bonus for
+  its listed specialty goods.
+- **Wealth and inequality.** Settlement wealth is split across the seven social classes by
+  class shares and wealth multipliers (farmers 1.0, laborers 0.75, artisans 1.05, merchants 1.5,
+  scholars 0.9, officials 1.1, landowners 1.7), then new kept income is added by fixed class
+  weights and the shares are renormalized to total wealth. Gini is the weighted mean absolute
+  difference of class wealth per person divided by twice mean wealth; poverty is the share of
+  people in classes below 45% of mean wealth. Inequality, poverty, real wages and profit move
+  class satisfaction and prosperity, and unrest rises above a Gini of 0.42 or unemployment
+  above 14%.
+- **Disruptions and military supply.** Drought, flood, storm, epidemic, war, missing ore or coal
+  and missing tools create timed disruptions with a severity and cause. A disruption multiplies
+  affected sector output by `1 − 0.35 × severity`, and labor disruptions also cut other work by
+  `1 − 0.25 × severity`. Armies draw 0.012 tools and 0.008 iron per soldier each month from
+  settlement stores (above the one-tool reserve); `military_supply` tracks how well the army is
+  supplied.
 - **Taxes.** A realm's default tax rate is 18%. The AI moves it in steps of at most 2 points
   toward its target within 8–34%; the manual and God Mode setter accepts 5–40%. The effective
   rate is `clamp(tax_rate × (1 + tax_efficiency) × clamp(admin_efficiency, 0.55, 1.2), 0, 0.55)`,
   capped at 55%. Tax is taken from net production after maintenance, and law upkeep reduces it
   further.
 
-**Honest deviations.** There is no central bank, credit, or wages market; prices are set by
-the settlement's own supply and demand aggregates, not by bargaining agents. The tax bounds
-and spoilage rates are calibrated for balance, not estimated from historical accounts.
+**Honest deviations.** There is no central bank, credit, or market for individual labor
+contracts; wages are a settlement-level wage bill shared by sector, and prices are set from
+supply, demand, stock coverage and local scarcity rather than bargaining agents. Freight is a
+linear cost per unit per district, not a cartel or convoy model. The tax bounds, spoilage,
+freight, tariff and inequality weights are calibrated for balance, not estimated from
+historical accounts.
 
-**Later.** Wages and labour markets, credit and debt, land rents, price transmission between
-distant markets, and household budgets by class.
+**Later.** Credit and debt, land rents, individual household budgets, transport firms and
+seasonal labor migration.
 
 ## 3. Environment, climate, and disasters
 
@@ -219,7 +262,9 @@ history also shows that useful knowledge accumulates faster when many people can
 - **Research.** A realm produces monthly research points equal to
   `(0.4 + sum of settlement research service) × (1 + research_rate modifier) × (0.72 + 0.28 × stability)`,
   where a settlement without a research service counts as 0.35 and stability is clamped to
-  0–1. Research completes a technology when accumulated points reach its cost from the data
+  0–1. Raw research is first multiplied by 1.10, plus 10% for each technology the realm
+  lacks behind the leader (up to +100%, so a trailing realm catches up through shared craft
+  and teachers). Research completes a technology when accumulated points reach its cost from the data
   pack. There are 37 technologies grouped in 4 eras.
 - **Diffusion.** Every quarter, a realm with contact with another realm gains
   `0.25 × contact × clamp(0.35 + relation / 140.0, 0.15, 0.95)` research points toward each

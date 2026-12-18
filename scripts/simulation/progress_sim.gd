@@ -160,11 +160,11 @@ static func work_cost(world: WorldState, civ: CivilizationState, wid: String) ->
 	var def: Dictionary = GameData.great_works.get(wid, {})
 	if def.is_empty():
 		return {"gold": 0.0, "goods": {}}
-	var scale: float = 1.0 + 0.02 * float(civ.settlement_ids.size()) + ConflictSim.total_pop(world, civ) / 2500.0
+	var scale: float = 1.0 + 0.02 * float(civ.settlement_ids.size())
 	var goods: Dictionary = {}
 	for gid: String in def.get("goods", {}):
 		goods[gid] = float(def["goods"][gid])
-	return {"gold": ceil(float(def.get("gold", 0.0)) * scale * 100.0) / 100.0, "goods": goods}
+	return {"gold": ceil(float(def.get("gold", 0.0)) * scale * 0.55 * 100.0) / 100.0, "goods": goods}
 
 
 static func _realm_stock(world: WorldState, civ: CivilizationState, gid: String) -> float:
@@ -450,7 +450,7 @@ static func _consider_start(world: WorldState, civ: CivilizationState) -> void:
 		if not bool(chk["ok"]):
 			continue
 		var cost: Dictionary = chk["cost"]
-		var reserve: float = 120.0 + 16.0 * float(civ.settlement_ids.size())
+		var reserve: float = 40.0 + 4.0 * float(civ.settlement_ids.size())
 		if civ.treasury < float(cost["gold"]) + reserve:
 			continue
 		var score: float = work_utility(world, civ, wid) + rng.randf_range(-0.28, 0.28)
