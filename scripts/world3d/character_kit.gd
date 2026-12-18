@@ -12,6 +12,24 @@ extends RefCounted
 const VARIANTS: Array[String] = ["tunic", "dress", "robe", "coat", "apron", "armor", "elder", "child"]
 const HIP_Y: Dictionary = {"default": 0.9, "child": 0.58}
 const SHOULDER_Y: Dictionary = {"default": 1.385, "child": 0.95}
+## Head presets per body silhouette: [hair style, hat style, beard slot].
+## Every person gets one of these deterministically (role, climate, seed), so
+## a crowd mixes straw hats, caps, hoods, scarves, helmets, crowns, long and
+## short hair, topknots, braids and beards instead of one cloned head per body.
+const HEADS: Dictionary = {
+	"tunic": [["short", "straw", -1], ["short", "cap", -1], ["short", "hood", -1], ["bald", "scarf", -1]],
+	"dress": [["long", "scarf", -1], ["braid", "cap", -1], ["bun", "straw", -1], ["long", "hood", -1]],
+	"robe": [["short", "scholar", -1], ["bald", "hood", 4], ["braid", "scarf", -1], ["topknot", "scholar", -1]],
+	"coat": [["short", "merchant", -1], ["long", "cap", -1], ["short", "hood", 3], ["short", "crown", -1]],
+	"apron": [["short", "cap", -1], ["short", "straw", -1], ["bald", "scarf", -1], ["short", "hood", -1]],
+	"armor": [["short", "helmet", -1], ["short", "helmet", 3], ["bald", "helmet", -1]],
+	"elder": [["bald", "hood", 3], ["short", "hood", 3], ["bald", "cap", 3], ["short", "scarf", 3]],
+	"child": [["short", "cap", -1], ["short", "straw", -1], ["short", "scarf", -1]],
+}
+## Preferred head preset for cold regions (hoods, wraps) and hot regions (light
+## headwear, bare heads, straw).
+const HEADS_COLD: Dictionary = {"tunic": 2, "dress": 3, "robe": 1, "coat": 2, "apron": 3, "armor": 0, "elder": 1, "child": 2}
+const HEADS_HOT: Dictionary = {"tunic": 3, "dress": 2, "robe": 2, "coat": 1, "apron": 2, "armor": 2, "elder": 2, "child": 1}
 
 
 static func _s(slot: int, shade: float = 1.0, glow: float = 0.0) -> Color:
@@ -24,25 +42,34 @@ static func variant_index(variant: String) -> int:
 
 # ---------------------------------------------------------------- GEOMETRY --
 
-static func build_variant(variant: String) -> ArrayMesh:
+static func head_count(variant: String) -> int:
+	return (HEADS.get(variant, [["short", "straw", -1]]) as Array).size()
+
+
+static func _head_style(variant: String, idx: int) -> Array:
+	var arr: Array = HEADS.get(variant, [["short", "straw", -1]])
+	return arr[posmod(idx, arr.size())]
+
+
+static func build_variant(variant: String, head_idx: int = 0) -> ArrayMesh:
 	var k: MeshKit3D = MeshKit3D.new(true)
 	match variant:
 		"dress":
-			_dress(k)
+			_dress(k, head_idx)
 		"robe":
-			_robe(k, false)
+			_robe(k, false, head_idx)
 		"coat":
-			_coat(k)
+			_coat(k, head_idx)
 		"apron":
-			_apron(k)
+			_apron(k, head_idx)
 		"armor":
-			_armor(k)
+			_armor(k, head_idx)
 		"elder":
-			_robe(k, true)
+			_robe(k, true, head_idx)
 		"child":
-			_child(k)
+			_child(k, head_idx)
 		_:
-			_tunic(k)
+			_tunic(k, head_idx)
 	return k.commit()
 
 
@@ -170,7 +197,7 @@ static func _torso_loft(k: MeshKit3D, rings: Array, col: Color, sides: int = 8, 
 	k.loft(rings, sides, col, 0.0, true, false, _s(int(col.r * 8.0 + 0.5), 1.04))
 
 
-static func _tunic(k: MeshKit3D) -> void:
+static func _tunic(k: MeshKit3D, head_idx: int = 0) -> void:
 	_legs(k, 2, 5)
 	_arms(k, 1, false)
 	k.limb = 0.0
@@ -185,10 +212,11 @@ static func _tunic(k: MeshKit3D) -> void:
 	k.box(Vector3(0.0, 1.35, 0.132), Vector3(0.12, 0.13, 0.03), _s(6, 0.95))
 	k.box(Vector3(0.0, 1.24, 0.14), Vector3(0.03, 0.18, 0.02), _s(5, 1.0))
 	k.sphere(Vector3(-0.2, 0.9, 0.045), 0.07, _s(4, 0.9), 3, 6, Vector3(0.8, 1.05, 0.6))
-	_head(k, "short", "straw")
+	var hd: Array = _head_style("tunic", head_idx)
+	_head(k, str(hd[0]), str(hd[1]), int(hd[2]))
 
 
-static func _dress(k: MeshKit3D) -> void:
+static func _dress(k: MeshKit3D, head_idx: int = 0) -> void:
 	_legs(k, 6, 5)
 	_arms(k, 1, true)
 	k.limb = 0.0
@@ -204,10 +232,11 @@ static func _dress(k: MeshKit3D) -> void:
 	k.loft([[0.9, 0.182, 0.13], [0.985, 0.18, 0.128]], 8, _s(4, 0.95), 0.0, false)
 	k.box(Vector3(0.0, 0.66, 0.205), Vector3(0.21, 0.5, 0.03), _s(6, 0.95))
 	k.box(Vector3(0.0, 1.24, 0.132), Vector3(0.1, 0.15, 0.028), _s(6, 0.9))
-	_head(k, "long", "scarf")
+	var hd: Array = _head_style("dress", head_idx)
+	_head(k, str(hd[0]), str(hd[1]), int(hd[2]))
 
 
-static func _robe(k: MeshKit3D, elder: bool) -> void:
+static func _robe(k: MeshKit3D, elder: bool, head_idx: int = 0) -> void:
 	_legs(k, 2, 5)
 	_arms(k, 1, true, true)
 	k.limb = 0.0
@@ -229,12 +258,14 @@ static func _robe(k: MeshKit3D, elder: bool) -> void:
 		k.limb = 0.0
 		k.tube(Vector3(0.33, 0.0, 0.12), 0.028, Vector3(0.3, 1.5, 0.1), 0.036, 6, _s(5, 0.95))
 		k.sphere(Vector3(0.3, 1.5, 0.1), 0.055, _s(4, 1.0, 0.12), 3, 6)
-		_head(k, "bald" if true else "short", "hood", 3)
+		var hd_e: Array = _head_style("elder", head_idx)
+		_head(k, str(hd_e[0]), str(hd_e[1]), int(hd_e[2]))
 	else:
-		_head(k, "short", "scholar")
+		var hd_r: Array = _head_style("robe", head_idx)
+		_head(k, str(hd_r[0]), str(hd_r[1]), int(hd_r[2]))
 
 
-static func _coat(k: MeshKit3D) -> void:
+static func _coat(k: MeshKit3D, head_idx: int = 0) -> void:
 	_legs(k, 2, 5)
 	_arms(k, 1, true)
 	k.limb = 0.0
@@ -259,10 +290,11 @@ static func _coat(k: MeshKit3D) -> void:
 	k.sway = 0.0
 	k.box(Vector3(0.225, 0.88, 0.04), Vector3(0.11, 0.19, 0.21), _s(5, 1.05))
 	k.box(Vector3(0.225, 0.965, 0.04), Vector3(0.12, 0.045, 0.22), _s(4, 0.95))
-	_head(k, "short", "merchant")
+	var hd: Array = _head_style("coat", head_idx)
+	_head(k, str(hd[0]), str(hd[1]), int(hd[2]))
 
 
-static func _apron(k: MeshKit3D) -> void:
+static func _apron(k: MeshKit3D, head_idx: int = 0) -> void:
 	_legs(k, 2, 5)
 	_arms(k, 1, false)
 	k.limb = 0.0
@@ -279,10 +311,11 @@ static func _apron(k: MeshKit3D) -> void:
 	# Pocket with a tool handle.
 	k.box(Vector3(0.07, 0.82, 0.165), Vector3(0.11, 0.11, 0.02), _s(6, 0.85))
 	k.tube(Vector3(0.07, 0.86, 0.168), 0.016, Vector3(0.075, 1.0, 0.168), 0.02, 5, _s(5, 0.9))
-	_head(k, "short", "cap")
+	var hd: Array = _head_style("apron", head_idx)
+	_head(k, str(hd[0]), str(hd[1]), int(hd[2]))
 
 
-static func _armor(k: MeshKit3D) -> void:
+static func _armor(k: MeshKit3D, head_idx: int = 0) -> void:
 	_legs(k, 2, 5, true)
 	_arms(k, 4, false, false, false, true, true)
 	k.limb = 0.0
@@ -300,10 +333,11 @@ static func _armor(k: MeshKit3D) -> void:
 	# Spear held upright at the right side.
 	k.tube(Vector3(0.34, 0.0, 0.06), 0.026, Vector3(0.33, 1.86, 0.05), 0.024, 6, _s(5, 0.95))
 	k.cone(Vector3(0.33, 1.86, 0.05), 0.055, 0.28, 4, _s(4, 1.08, 0.1))
-	_head(k, "short", "helmet")
+	var hd: Array = _head_style("armor", head_idx)
+	_head(k, str(hd[0]), str(hd[1]), int(hd[2]))
 
 
-static func _child(k: MeshKit3D) -> void:
+static func _child(k: MeshKit3D, head_idx: int = 0) -> void:
 	# Shorter limbs and a larger head; hip and shoulder pivots match the material.
 	for side: float in [-1.0, 1.0]:
 		k.limb = 1.0 if side < 0.0 else 2.0
@@ -330,7 +364,8 @@ static func _child(k: MeshKit3D) -> void:
 	k.loft([[0.39, 0.162, 0.114], [0.45, 0.158, 0.11]], 8, _s(2, 0.92), 0.0, false)
 	k.loft([[0.56, 0.146, 0.105], [0.6, 0.145, 0.104]], 8, _s(4, 0.92), 0.0, false)
 	k.box(Vector3(0.0, 0.9, 0.088), Vector3(0.08, 0.09, 0.024), _s(6, 0.95))
-	_head(k, "short", "cap", -1, 1.3, 1.17)
+	var hd: Array = _head_style("child", head_idx)
+	_head(k, str(hd[0]), str(hd[1]), int(hd[2]), 1.3, 1.17)
 
 
 # ---------------------------------------------------------------- PALETTES --
@@ -491,8 +526,18 @@ static func appearance(cit: Dictionary, civ: CivilizationState, region: RegionSt
 	# Hair colour guard for grey roles.
 	if variant == "elder" and hair.get_luminance() < 0.4:
 		hair = Color(0.72, 0.72, 0.7)
+	# Head preset: role first, then climate, otherwise a seeded pick.
+	var head: int = rng.randi_range(0, head_count(variant) - 1)
+	if role == "ruler" and variant == "coat":
+		head = 3
+	elif is_cold:
+		head = int(HEADS_COLD.get(variant, head))
+	elif is_hot:
+		head = int(HEADS_HOT.get(variant, head))
+	elif variant == "coat" and role == "noble":
+		head = 0 if head == 3 else head
 	var cols: Array = [skin, primary, secondary, hair, accent_col, Color(0.16, 0.12, 0.1), light_col, hat_col]
-	return {"variant": variant, "colors": cols, "role": role}
+	return {"variant": variant, "colors": cols, "role": role, "head": head}
 
 
 static func _has(text: String, keys: Array) -> bool:

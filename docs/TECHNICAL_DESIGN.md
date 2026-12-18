@@ -652,14 +652,27 @@ overlay positions and clicks match the picture in 3D and in headless tests.
   Medium / Low. `apply_layer_colors` blends biome colours with layer colours stored per vertex
   as the four nearest districts and weights.
 - `nature_kit.gd`: tree (broadleaf, conifer, palm, acacia, two variants each), bush, rock,
-  grass and flower meshes with vertex colours and wind weights in `UV2.x`.
+  grass and flower meshes with vertex colours and wind weights in `UV2.x`, plus
+  `tree_lod_mesh(kind)` (24 / 42 / 12 / 12 triangles) for distant trees.
 - `building_kit.gd`: `build_settlement(world, s, feat, terrain, quality)` returns one merged
   `ArrayMesh`, mill flag records (hub, yaw, radius, speed), smoke vent positions, building
   footprints for picking and a triangle count. It reads the settlement's buildings, tier,
   wealth, infrastructure, specialisation, culture style and monuments.
-- `character_kit.gd`: `VARIANTS` (8), `build_variant(name)` (palette-mode `MeshKit3D`),
-  `appearance(cit, civ, region)` -> `{variant, colors[8], role}`, `variant_index`, and
+- `character_kit.gd`: `VARIANTS` (8), `HEADS` (3-4 head presets `[hair, hat, beard]` per
+  silhouette, 30 in total), `head_count(name)`, `build_variant(name, head_idx = 0)`
+  (palette-mode `MeshKit3D`), `appearance(cit, civ, region)` -> `{variant, colors[8], role,
+  head}` (role first, then cold/hot climate preference, else seeded), `variant_index`, and
   `build_palette_texture(palettes)`.
+- Crowd batching: `_build_characters` groups states into one MultiMesh per
+  `variant|head` bucket (`_char_mms`, `_char_nodes`; each state stores `mm_bucket` and its
+  `variant_name` / `head`), while `_char_variant_counts` still counts the 8 body shapes.
+  Meshes are cached per `variant|head` in `_char_meshes`.
+- Vegetation LOD: `_build_vegetation` fills `tree_buckets` (`kind|variant|chunk`, full
+  trees) and `tree_lod_buckets` (`kind|chunk`, `tree_lod_mesh`) in the same pass;
+  `_add_chunk_multimesh` tags nodes with `tree` / `tree_lod` / `grass` / `small` metadata and
+  sets `visibility_range_begin` / `visibility_range_end` (full trees within `TREE_LOD_DIST`
+  = 320 m, low-detail trees to `_tree_lod_end()`, props to `_small_end()`, grass per
+  preset). `_apply_veg_quality` updates shadow casting and ranges for all of them.
 - `mesh_kit.gd`: flat/smooth quad, box, cylinder, tube, sphere, loft and gable helpers that
   append to packed vertex arrays; `commit()` builds a non-indexed `ArrayMesh`.
 - Shaders in `scripts/world3d/shaders/`: `world_lit` (vertex colours, emission, wind sway,
@@ -669,11 +682,18 @@ overlay positions and clicks match the picture in 3D and in headless tests.
   Godot 4.8 Compatibility renders vertex colours black when custom data is used without
   instance colours (godotengine/godot#125906).
 - Settings: `apply_settings` maps Low / Medium / High / Custom to quality fields, render scale,
-  shadows, foliage density, rich citizens and `auto_performance`. `_update_governor` averages
-  frame time in one-second windows and calls `_shed_load` / `_restore_load`.
+  shadows, foliage density, rich citizens and `auto_performance`. `_apply_quality_now` sets
+  the directional shadow atlas through `RenderingServer.directional_shadow_atlas_set_size`
+  (2048 px on High or Custom with shadows, 1024 on Medium, 512 on Low), fog, glow, shadow
+  distance, render scale, wind and material speeds, then calls `_apply_veg_quality()` and
+  `_apply_smoke_flags()` (smoke emitters stop on Low or with `Reduced motion`).
+  `_update_governor` averages frame time in one-second windows and calls `_shed_load` /
+  `_restore_load`, which only step `_dyn_scale` (0.55-1.0) and toggle `_dyn_shadows_off`.
 - Runtime: `_process` advances crowd behaviour (`_update_characters`, skipped when citizens are
   hidden), rotates mill sails, updates the selection ring, runs the governor and rebuilds at
   most one dirty settlement per frame (`_settle_dirty`), then rebuilds the crowd once all towns
-  have anchors. `sync_world` compares settlement signatures and the crowd signature.
+  have anchors. While a dialog pauses the world it still finishes pending settlement and crowd
+  rebuilds and moves the selection ring. `sync_world` compares settlement signatures and the
+  crowd signature.
 - Verification: `tests/world3d_smoke.gd` and `tests/perf_3d_probe.gd`; software WebGL 2
   screenshots through the web export and headless Chromium. See `VISUALS_3D.md`.

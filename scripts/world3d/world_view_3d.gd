@@ -18,8 +18,10 @@ const SHADER_CHAR: String = "res://scripts/world3d/shaders/character.gdshader"
 const FOV_DEG: float = 36.0
 const NEAR_PLANE: float = 1.0
 const FAR_PLANE: float = 3600.0
-const MAX_ZOOM_FACTOR: float = 26.0
 const CHUNK_PX: float = 200.0
+## Trees closer than this to the camera use the full mesh; farther trees swap
+## to the low-detail tree mesh (NatureKit3D.tree_lod_mesh) in the same chunk.
+const TREE_LOD_DIST: float = 320.0
 
 var host_map: WorldMap = null
 var world: WorldState = null
@@ -100,6 +102,8 @@ var _settle_dirty: Array[int] = []
 var _settle_sigs: Dictionary = {}
 var _char_sig: String = ""
 var _chars: Array[Dictionary] = []
+## One MultiMesh per (body shape, head preset) bucket; states keep the bucket
+## index in "mm_bucket". _char_variant_counts always counts the 8 body shapes.
 var _char_mms: Array[MultiMesh] = []
 var _char_variant_counts: Array[int] = [0, 0, 0, 0, 0, 0, 0, 0]
 var _char_nodes: Array[MultiMeshInstance3D] = []
@@ -370,7 +374,9 @@ func _apply_quality_now() -> void:
 	var low: bool = quality == "low"
 	# FXAA is not available in the Compatibility renderer, so edges stay crisp and
 	# quality comes from MSAA-free render scale and resolution instead.
-	viewport.positional_shadow_atlas_size = 2048 if quality == "high" else 1024
+	# Directional sun shadows use the directional shadow atlas, sized per preset.
+	var sh_size: int = 2048 if (quality == "high" or (quality == "custom" and shadows_enabled)) else (1024 if quality == "medium" else 512)
+	RenderingServer.directional_shadow_atlas_set_size(sh_size, false)
 	if char_root != null:
 		char_root.visible = show_citizens
 	if environment != null:
@@ -391,25 +397,51 @@ func _apply_quality_now() -> void:
 		mat_grass.set_shader_parameter("wind_speed", 0.0 if reduced_motion else 1.5)
 		mat_grass.set_shader_parameter("wind_strength", 0.0 if reduced_motion else 0.11)
 	_apply_veg_quality()
+	_apply_smoke_flags()
+
+
+## Turns chimney and forge smoke on or off at once (Reduced motion, Low).
+func _apply_smoke_flags() -> void:
+	if fx_root == null:
+		return
+	var on: bool = not reduced_motion and quality != "low"
+	for n: Node in fx_root.get_children():
+		var p: CPUParticles3D = n as CPUParticles3D
+		if p != null:
+			p.emitting = on
+			p.visible = on
+
+
+func _tree_lod_end() -> float:
+	return 1500.0 if quality in ["high", "custom"] else (1100.0 if quality == "medium" else 750.0)
+
+
+func _small_end() -> float:
+	return 360.0 if quality in ["high", "custom"] else (300.0 if quality == "medium" else 230.0)
 
 
 func _apply_veg_quality() -> void:
 	if veg_root == null:
 		return
 	var q_high: bool = quality in ["high", "custom"]
+	var sh_on: bool = shadows_enabled and not _dyn_shadows_off
 	for n: Node in veg_root.get_children():
 		var mmi: MultiMeshInstance3D = n as MultiMeshInstance3D
 		if mmi == null:
 			continue
 		var is_grass: bool = bool(mmi.get_meta("grass", false))
 		var is_tree: bool = bool(mmi.get_meta("tree", false))
-		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if (shadows_enabled and is_tree and not _dyn_shadows_off) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var is_lod: bool = bool(mmi.get_meta("tree_lod", false))
+		var is_small: bool = bool(mmi.get_meta("small", false))
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if (sh_on and is_tree) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if is_grass:
 			mmi.visibility_range_end = 150.0 if q_high else (110.0 if quality == "medium" else 70.0)
 		elif is_tree:
-			mmi.visibility_range_end = 2200.0 if quality in ["high", "custom"] else (1500.0 if quality == "medium" else 1000.0)
-		else:
-			mmi.visibility_range_end = 700.0 if quality in ["high", "custom"] else 460.0
+			mmi.visibility_range_end = TREE_LOD_DIST
+		elif is_lod:
+			mmi.visibility_range_end = _tree_lod_end()
+		elif is_small:
+			mmi.visibility_range_end = _small_end()
 
 
 func rotate_yaw(delta: float) -> void:
@@ -852,6 +884,7 @@ func _build_vegetation(token: int) -> void:
 			zones.append([TerrainKit3D.base_center(r_s), TerrainKit3D.settle_radius_px(s) * 1.5 + 3.0])
 	# Cached tree meshes per kind and variant.
 	var tree_buckets: Dictionary = {}   # "kind|variant|chunk" -> Array of [pos, rot, scale, tint, phase]
+	var tree_lod_buckets: Dictionary = {}   # "kind|chunk" -> same entries, for the distant low-detail trees
 	var bush_buckets: Dictionary = {}
 	var rock_buckets: Dictionary = {}
 	var grass_buckets: Dictionary = {}
@@ -909,6 +942,10 @@ func _build_vegetation(token: int) -> void:
 			if not tree_buckets.has(key):
 				tree_buckets[key] = []
 			(tree_buckets[key] as Array).append([mx, my, rot, sc, tint, ph, kind])
+			var lkey: String = "%s|%d|%d" % [kind, ck.x, ck.y]
+			if not tree_lod_buckets.has(lkey):
+				tree_lod_buckets[lkey] = []
+			(tree_lod_buckets[lkey] as Array).append([mx, my, rot, sc, tint, ph, kind])
 		# Bushes and rocks.
 		var n_bush: int = int(round((forest * 5.0 + (1.5 if biome in ["grassland", "savanna", "mediterranean", "tundra"] else 0.0)) * density))
 		for _i: int in range(n_bush):
@@ -973,6 +1010,14 @@ func _build_vegetation(token: int) -> void:
 		if not tree_cache.has(mk):
 			tree_cache[mk] = NatureKit3D.tree_mesh(kind, variant)
 		_add_chunk_multimesh(tree_buckets[key_v], tree_cache[mk], mat_veg, true, 0.0, "tree")
+	# Distant trees: one low-detail mesh per kind and chunk, shown beyond TREE_LOD_DIST.
+	var lod_cache: Dictionary = {}
+	for lkey_v: Variant in tree_lod_buckets:
+		var lkey_s: String = str(lkey_v)
+		var lkind: String = lkey_s.split("|")[0]
+		if not lod_cache.has(lkind):
+			lod_cache[lkind] = NatureKit3D.tree_lod_mesh(lkind)
+		_add_chunk_multimesh(tree_lod_buckets[lkey_v], lod_cache[lkind], mat_veg, false, 0.0, "tree_lod")
 	for key_v2: Variant in bush_buckets:
 		var key2: String = str(key_v2)
 		var parts2: PackedStringArray = key2.split("|")
@@ -1042,11 +1087,28 @@ func _add_chunk_multimesh(items: Array, mesh: ArrayMesh, material: Material, is_
 	mmi.material_override = material
 	mmi.custom_aabb = AABB(Vector3(min_x - 8.0, min_y - 3.0, min_z - 8.0), Vector3(max_x - min_x + 16.0, max_y - min_y + 30.0, max_z - min_z + 16.0))
 	var is_grass: bool = kind_tag == "grass"
+	var is_lod: bool = kind_tag == "tree_lod"
+	var is_small: bool = kind_tag == "bush" or kind_tag == "rock"
 	mmi.set_meta("tree", is_tree)
+	mmi.set_meta("tree_lod", is_lod)
 	mmi.set_meta("grass", is_grass)
+	mmi.set_meta("small", is_small)
+	# Level of detail: full trees near the camera, low-detail trees farther out,
+	# small props and grass only near the viewer.
+	if is_lod:
+		mmi.visibility_range_begin = TREE_LOD_DIST
+		mmi.visibility_range_end = _tree_lod_end()
+		mmi.visibility_range_end_margin = 0.0
+	elif is_tree:
+		mmi.visibility_range_end = TREE_LOD_DIST
+		mmi.visibility_range_end_margin = 0.0
+	elif is_grass:
+		mmi.visibility_range_end = 150.0 if quality in ["high", "custom"] else (110.0 if quality == "medium" else 70.0)
+		mmi.visibility_range_end_margin = 20.0
+	else:
+		mmi.visibility_range_end = _small_end()
+		mmi.visibility_range_end_margin = 20.0
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if (is_tree and shadows_enabled and not _dyn_shadows_off) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mmi.visibility_range_end = (2200.0 if quality == "high" else (1500.0 if quality == "medium" else 1000.0)) if is_tree else (150.0 if is_grass else 600.0)
-	mmi.visibility_range_end_margin = 40.0 if not is_grass else 20.0
 	mmi.extra_cull_margin = 24.0
 	veg_root.add_child(mmi)
 
@@ -1281,10 +1343,11 @@ func _make_smoke_particles(pos: Vector3) -> CPUParticles3D:
 
 # -------------------------------------------------------------- CHARACTERS --
 
-func _get_char_mesh(variant: String) -> ArrayMesh:
-	if not _char_meshes.has(variant):
-		_char_meshes[variant] = CharacterKit3D.build_variant(variant)
-	return _char_meshes[variant]
+func _get_char_mesh(variant: String, head_idx: int = 0) -> ArrayMesh:
+	var key: String = "%s|%d" % [variant, head_idx]
+	if not _char_meshes.has(key):
+		_char_meshes[key] = CharacterKit3D.build_variant(variant, head_idx)
+	return _char_meshes[key]
 
 
 func _get_char_material(variant: String) -> ShaderMaterial:
@@ -1308,9 +1371,6 @@ func _build_characters() -> void:
 	_chars.clear()
 	_char_mms.clear()
 	_char_nodes.clear()
-	for _i: int in range(CharacterKit3D.VARIANTS.size()):
-		_char_mms.append(null)
-		_char_nodes.append(null)
 	_char_variant_counts = [0, 0, 0, 0, 0, 0, 0, 0]
 	_char_mats.clear()
 	if world == null or terrain == null:
@@ -1319,10 +1379,8 @@ func _build_characters() -> void:
 	_last_char_quality_low = low_q
 	var o: Vector3 = _map_origin()
 	var palettes: Array = []
-	var buckets: Array = []   # Array of Arrays per variant index: state dicts
-	for i: int in range(CharacterKit3D.VARIANTS.size()):
-		buckets.append([])
-	var zero: Vector2 = Vector2.ZERO
+	var buckets: Dictionary = {}       # "variant|head" -> Array of state dicts
+	var bucket_order: Array[String] = []
 	for s: SettlementState in world.settlements:
 		var r_s: RegionState = world.region(s.region_id)
 		if r_s == null:
@@ -1349,7 +1407,9 @@ func _build_characters() -> void:
 				real_count += 1
 				var look: int = int(cit.get("look", 1))
 				var app: Dictionary = CharacterKit3D.appearance(cit, civ, r_s)
-				var vi: int = CharacterKit3D.variant_index(str(app["variant"]))
+				var vname: String = str(app["variant"])
+				var vi: int = CharacterKit3D.variant_index(vname)
+				var head_i: int = int(app.get("head", 0)) % CharacterKit3D.head_count(vname)
 				var palette_index: int = mini(palettes.size(), 511)
 				palettes.append(app["colors"])
 				var rngc: RandomNumberGenerator = RandomNumberGenerator.new()
@@ -1361,8 +1421,15 @@ func _build_characters() -> void:
 				elif str(app["variant"]) == "elder":
 					scale_y = rngc.randf_range(0.9, 0.97)
 				var scale_x: float = rngc.randf_range(0.92, 1.06)
-				var state: Dictionary = _make_char_state(s.id, int(cit.get("id", -1)), vi, palette_index, buckets, pos, center, sr, homes, works, fields, plaza, Vector3(scale_x, scale_y, scale_x), rngc, str(cit.get("occupation", "")).to_lower())
-				(buckets[vi] as Array).append(state)
+				var state: Dictionary = _make_char_state(s.id, int(cit.get("id", -1)), vi, palette_index, bucket_order, pos, center, sr, homes, works, fields, plaza, Vector3(scale_x, scale_y, scale_x), rngc, str(cit.get("occupation", "")).to_lower())
+				state["variant_name"] = vname
+				state["head"] = head_i
+				var bkey: String = "%s|%d" % [vname, head_i]
+				if not buckets.has(bkey):
+					buckets[bkey] = []
+					bucket_order.append(bkey)
+				_char_variant_counts[vi] += 1
+				(buckets[bkey] as Array).append(state)
 		# Extra townsfolk make the streets feel alive (not selectable).
 		if not low_q and show_citizens:
 			var rank: int = BuildingKit3D._tier_rank(s.tier)
@@ -1375,51 +1442,64 @@ func _build_characters() -> void:
 				var look_x: int = rngx.randi_range(1, 9999)
 				var fake: Dictionary = {"look": look_x, "age": rngx.randi_range(17, 64), "occupation": str(jobs[rngx.randi_range(0, jobs.size() - 1)]), "class_id": str(classes[rngx.randi_range(0, classes.size() - 1)])}
 				var appx: Dictionary = CharacterKit3D.appearance(fake, civ, r_s)
-				var vix: int = CharacterKit3D.variant_index(str(appx["variant"]))
-				if vix == CharacterKit3D.variant_index("armor") and rngx.randf() < 0.6:
-					vix = CharacterKit3D.variant_index("tunic")
+				var vnamex: String = str(appx["variant"])
+				if vnamex == "armor" and rngx.randf() < 0.6:
+					vnamex = "tunic"
+				var vix: int = CharacterKit3D.variant_index(vnamex)
+				var headx: int = int(appx.get("head", 0)) % CharacterKit3D.head_count(vnamex)
 				var palette_index_x: int = mini(palettes.size(), 511)
 				palettes.append(appx["colors"])
 				var posx: Vector2 = _spot_near(center, sr, rngx, homes, look_x)
 				var sx: float = rngx.randf_range(0.92, 1.05)
-				var statex: Dictionary = _make_char_state(s.id, -1, vix, palette_index_x, buckets, posx, center, sr, homes, works, fields, plaza, Vector3(sx, rngx.randf_range(0.94, 1.04), sx), rngx, str(fake["occupation"]).to_lower())
-				(buckets[vix] as Array).append(statex)
+				var statex: Dictionary = _make_char_state(s.id, -1, vix, palette_index_x, bucket_order, posx, center, sr, homes, works, fields, plaza, Vector3(sx, rngx.randf_range(0.94, 1.04), sx), rngx, str(fake["occupation"]).to_lower())
+				statex["variant_name"] = vnamex
+				statex["head"] = headx
+				var bkeyx: String = "%s|%d" % [vnamex, headx]
+				if not buckets.has(bkeyx):
+					buckets[bkeyx] = []
+					bucket_order.append(bkeyx)
+				_char_variant_counts[vix] += 1
+				(buckets[bkeyx] as Array).append(statex)
 	if palettes.is_empty():
 		_palette_tex = CharacterKit3D.build_palette_texture([[
 			Color(0.9, 0.74, 0.6), Color(0.5, 0.42, 0.3), Color(0.3, 0.28, 0.25), Color(0.2, 0.14, 0.09),
 			Color(0.5, 0.38, 0.24), Color(0.16, 0.12, 0.1), Color(0.88, 0.85, 0.78), Color(0.8, 0.7, 0.45)]])
 	else:
 		_palette_tex = CharacterKit3D.build_palette_texture(palettes)
-	for vi2: int in range(CharacterKit3D.VARIANTS.size()):
-		var states: Array = buckets[vi2]
-		_char_variant_counts[vi2] = states.size()
+	for bkey2: String in bucket_order:
+		var states: Array = buckets[bkey2]
 		if states.is_empty():
 			continue
-		var variant: String = CharacterKit3D.VARIANTS[vi2]
+		var bparts: PackedStringArray = bkey2.split("|")
+		var variant: String = bparts[0]
+		var head_i2: int = int(bparts[1])
+		var vi_b: int = CharacterKit3D.variant_index(variant)
 		var mm: MultiMesh = MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.use_custom_data = true
 		# See _add_chunk_multimesh: white instance colours keep vertex colours
 		# correct in the Compatibility renderer when custom data is enabled.
 		mm.use_colors = true
-		mm.mesh = _get_char_mesh(variant)
+		mm.mesh = _get_char_mesh(variant, head_i2)
 		mm.instance_count = states.size()
 		for ci0: int in range(states.size()):
 			mm.set_instance_color(ci0, Color(1.0, 1.0, 1.0))
 		var mmi: MultiMeshInstance3D = MultiMeshInstance3D.new()
-		mmi.name = "People_" + variant
+		mmi.name = "People_%s_%d" % [variant, head_i2]
 		mmi.multimesh = mm
 		mmi.material_override = _get_char_material(variant)
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if (shadows_enabled and not _dyn_shadows_off) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mmi.custom_aabb = AABB(Vector3(-map_w * 0.5 - 20.0, -6.0, -map_h * 0.5 - 20.0), Vector3(map_w + 40.0, 70.0, map_h + 40.0))
 		mmi.visibility_range_end = 2200.0
 		char_root.add_child(mmi)
-		_char_mms[vi2] = mm
-		_char_nodes[vi2] = mmi
+		var bucket_index: int = _char_mms.size()
+		_char_mms.append(mm)
+		_char_nodes.append(mmi)
 		for ci: int in range(states.size()):
 			var st: Dictionary = states[ci]
 			st["mm_index"] = ci
-			st["variant_index"] = vi2
+			st["variant_index"] = vi_b
+			st["mm_bucket"] = bucket_index
 			_chars.append(st)
 	char_root.visible = show_citizens
 	# First placement.
@@ -1446,7 +1526,7 @@ func _make_char_state(sid: int, cid: int, vi: int, palette_index: int, _buckets:
 	elif vi == CharacterKit3D.variant_index("armor"):
 		speed *= 0.95
 	return {
-		"sid": sid, "cid": cid, "palette": palette_index, "variant": vi, "mm_index": 0, "variant_index": vi,
+		"sid": sid, "cid": cid, "palette": palette_index, "variant": vi, "mm_index": 0, "variant_index": vi, "mm_bucket": 0,
 		"pos": pos, "target": pos, "yaw": rng.randf_range(0.0, TAU), "speed": speed, "phase": rng.randf_range(0.0, TAU),
 		"walk": 0.0, "work": 0.0, "mode": "idle", "timer": rng.randf_range(0.3, 5.0), "next_work": false,
 		"scale": scale_v, "rng": rng, "center": center, "sr": sr, "homes": homes, "works": works, "fields": fields,
@@ -1498,9 +1578,9 @@ func _update_characters(delta: float, force_place: bool = false) -> void:
 		var wp: Vector3 = Vector3(o.x + p.x, h + 0.02, o.z + p.y)
 		var sc: Vector3 = st["scale"]
 		var bs: Basis = Basis(Vector3.UP, float(st["yaw"])).scaled(sc)
-		var vi: int = int(st["variant_index"])
-		if vi < _char_mms.size() and _char_mms[vi] != null:
-			var mm: MultiMesh = _char_mms[vi]
+		var mb: int = int(st.get("mm_bucket", -1))
+		if mb >= 0 and mb < _char_mms.size() and _char_mms[mb] != null:
+			var mm: MultiMesh = _char_mms[mb]
 			var idx: int = int(st["mm_index"])
 			if idx < mm.instance_count:
 				mm.set_instance_transform(idx, Transform3D(bs, wp))
@@ -1660,6 +1740,19 @@ func _process(delta: float) -> void:
 	if not _built:
 		return
 	if paused:
+		# While a dialog pauses the simulation, still finish pending town and
+		# crowd rebuilds and keep the selection ring in step with the panel.
+		if not _settle_dirty.is_empty():
+			var sid_p: int = _settle_dirty.pop_front()
+			var s_p: SettlementState = world.settlement(sid_p)
+			if s_p != null:
+				_rebuild_settlement(s_p)
+			if _settle_dirty.is_empty():
+				_pending_char_rebuild = true
+		if _pending_char_rebuild and _settle_dirty.is_empty():
+			_pending_char_rebuild = false
+			_build_characters()
+		_update_marker()
 		return
 	var dt: float = clampf(delta, 0.0, 0.05)
 	_time += dt
@@ -1819,11 +1912,6 @@ func _shed_load() -> void:
 	if shadows_enabled and not _dyn_shadows_off:
 		_dyn_shadows_off = true
 		_apply_shadow_flags()
-		return
-	if quality != "low" and foliage_density > 0.45:
-		foliage_density = maxf(0.4, foliage_density - 0.25)
-		_apply_quality_now()
-		_build_vegetation(_build_token)
 
 
 func _restore_load() -> void:

@@ -45,8 +45,9 @@ a fallback (`WorldMap.use_2d_fallback`) and as the overlay layer, but the normal
 
 One subdivided plane at sea level with an animated procedural shader: scrolling noise
 normals, depth-tinted colour, a soft Fresnel sky reflection, moving sparkle and a gentle
-alpha. Lakes and rivers come from the district data. Layers dim the sparkle so tinted land
-reads clearly.
+alpha. It fills the sea and every part of the heightfield below sea level (lakes, bays).
+District rivers from the simulation data are not carved or drawn as channels in 3D; they
+only appear on the legacy 2D map. Layers dim the sparkle so tinted land reads clearly.
 
 ## Vegetation (`nature_kit.gd`, `shaders/world_lit.gdshader`)
 
@@ -58,8 +59,17 @@ reads clearly.
   forest cover, fertility and biome.
 - Everything is drawn with `MultiMeshInstance3D` chunks (200 px cells) per kind and variant,
   with wind sway in the vertex shader, distance visibility ranges per quality preset, and
-  shadows only on trees when shadows are enabled. A large world has about 13,500 instances
-  in about 400 chunk batches on High.
+  shadows only on full trees when shadows are enabled. A large world has about 20,000
+  vegetation instances (about 13,500 in the first build) in 492 chunk batches on High.
+- **Tree level of detail:** every chunk also holds a second MultiMesh of cheap tree meshes
+  (`NatureKit3D.tree_lod_mesh`: 24 triangles for broadleaf, 42 for conifer, 12 for palm and
+  acacia, against 153-233 triangles for the full trees). Full trees are shown within 320 m
+  of the camera; beyond that they are hidden and the low-detail trees of the same chunk take
+  their place up to 1,500 / 1,100 / 750 m (High / Medium / Low). At the world overview only
+  the low-detail trees are drawn, which cuts the tree triangle count by roughly four to
+  thirteen times depending on kind.
+- Bushes and rocks are shown up to 360 / 300 / 230 m and grass and flowers up to 150 / 110 /
+  70 m (High / Medium / Low); grass and flowers do not exist on Low.
 - Settlement footprints and crop fields are kept clear of wild trees, bushes and grass.
 
 ## Settlements and architecture (`building_kit.gd`)
@@ -104,11 +114,27 @@ specialisation). Contents follow the real settlement data:
   turbans, crowns, wide-brimmed hats, helmets and winter fur caps; hair includes short, long,
   braided, bun, shaved and bald with beards and moustaches; accessories include satchels,
   pouches, belts, necklaces, amulets, crutches and tools (hoes, hammers, spears, staves,
-  axes, sickles, baskets, books).
+  axes, sickles, baskets, books). The exact styles the code builds are: hats `straw`, `cap`,
+  `scholar` (wide-brimmed scholar hat), `merchant` (tall brimmed hat), `helmet`, `hood`,
+  `scarf` (head wrap) and `crown`; hair `short`, `long`, `bun`, `topknot`, `braid` and
+  `bald`; full beards on scholars, officers and elders; and per-variant tools and a walking
+  staff for elders.
+- **Head presets:** each of the eight body shapes has 3-4 head presets (`CharacterKit3D.HEADS`,
+  30 in total): `[hair, hat, beard]`. Examples: tunic (`short` + straw, `short` + cap, `short`
+  + hood, `bald` + scarf), dress (`long` + scarf, `braid` + cap, `bun` + straw, `long` +
+  hood), robe (scholar hat, hooded bearded scholar, braid + scarf, topknot), coat (merchant
+  hat, long hair + cap, hooded, crown for rulers), armor (helmet with or without beard, bald
+  + helmet), elder (hood, cap or scarf with a grey beard), child (cap, straw or scarf). The
+  preset follows role first (rulers wear the crown), then climate (cold regions prefer hoods
+  and wraps, hot regions light hats, scarves or bare heads) and otherwise a seeded pick, so
+  a town mixes many heads instead of cloning one per silhouette.
 - **Materials by palette**: geometry stores material slots and one palette strip texture
-  (4096 x 1 px, up to 512 characters) holds eight colours per person: skin, two cloth
-  colours, hair, accent metal/leather, dark (boots, belts, eyes), light cloth and hat/hood.
-  One draw call per body shape renders every person in it.
+  (4096 x 1 px) holds eight colours per person: skin, two cloth colours, hair, accent
+  metal/leather, dark (boots, belts, eyes), light cloth and hat/hood. The strip holds up to
+  512 entries; in a world with more palette entries, later people reuse the nearest entry,
+  so a few people share a colour set. People are grouped into one MultiMesh per
+  (body shape, head preset) bucket, so a large grown world shows about 206 modeled people
+  in 24 draw calls (earlier 7 when every silhouette had one fixed head).
 - **Appearance rules** (`CharacterKit3D.appearance(citizen, civ, region)`): deterministic
   from the citizen's `look` seed, age, class, occupation, aspiration and role, and from the
   realm's culture style, religion, wealth/technology level and the local climate and biome.
@@ -122,7 +148,7 @@ specialisation). Contents follow the real settlement data:
   work)`: hips swing each leg, arms counter-swing, the tool arm rises and strikes while
   working, heads look around when idle, skirts, robes and cloaks sway, and the body bobs with
   each step. Near people walk and work at full rate; `Reduced motion` freezes them; distant
-  views skip the crowd entirely. A large, grown world shows about 206 modeled people in 7
+  views skip the crowd entirely. A large, grown world shows about 206 modeled people in 24
   draw calls; per-frame crowd update on the CPU is under 1 ms.
 - **Living streets**: real, selectable citizens (up to six per settlement) keep their
   citizen id and persona, and extra townsfolk fill larger towns. All of them walk between
@@ -132,7 +158,8 @@ specialisation). Contents follow the real settlement data:
 
 ## Lighting, atmosphere and materials
 
-- A warm directional sun (2-split directional shadows, 2048 shadow atlas on High) and a cool
+- A warm directional sun (2-split directional shadows; directional shadow atlas 2048 px on
+  High and Custom with shadows, 1024 px on Medium, 512 px and disabled on Low) and a cool
   sky fill light; a procedural sky, sky-sourced ambient and reflection, filmic tonemapping,
   mobile-style glow (High only), depth fog with aerial perspective and gentle colour
   adjustments.
@@ -158,19 +185,28 @@ specialisation). Contents follow the real settlement data:
 
 - **Low**: 6.5 m terrain grid, 42% foliage, no grass or flowers, no shadows, no fog or glow,
   0.78 render scale, simpler towns with fewer houses, no smoke.
-- **Medium**: 5 m terrain, 72% foliage, 1024 shadows, 0.9 render scale.
-- **High**: 4 m terrain, full foliage, 2048 shadows, glow, fog, 1.0 render scale.
-- **Custom**: separate **Shadows**, **Foliage density** (20-100%), **3D render scale**
-  (55-100%), **Rich citizens** (extra townsfolk and detail) and **Automatic performance**
-  toggles, all saved with the other settings.
+- **Medium**: 5 m terrain, 72% foliage, 1024 px shadow atlas, 0.9 render scale.
+- **High**: 4 m terrain, full foliage, 2048 px shadow atlas, glow, fog, 1.0 render scale.
+- **Custom**: separate **Shadows**, **Foliage density** (Light 42%, Medium 72%, Full 100%),
+  **3D render scale** (Fast 78%, Balanced 90%, Full 100%), **Rich citizens** (extra townsfolk
+  and detail) and **Automatic performance scaling** switches, saved with the other settings.
+  Every change is saved at once. Render scale, shadows, fog, glow, foliage density, rich
+  citizens, smoke for vents already built and wind/motion switches apply immediately. Terrain
+  grid detail and town detail (house count and smoke vents) are read when a world is built,
+  so a preset change reaches them the next time a world is loaded or started.
 - **Adaptive governor** (on by default, never on Low): it averages real frame time over one
   second. If average frame time stays above 20.5 ms (under ~49 FPS) for two windows in a row
-  it sheds load in order: 3D render scale down by 0.08 steps to 0.55, then shadows off, then
-  foliage density down. When frames stay faster than 12.5 ms (over 80 FPS) it restores the
-  same steps in reverse. The simulation never changes with it.
-- **Distance detail**: trees, bushes, rocks and grass have `visibility_range_end` per quality
-  (for example trees 2200 / 1500 / 1000 m, grass 150 / 110 / 70 m) and per-chunk culling
-  boxes; the crowd only updates when citizens are visible.
+  it sheds load in order: 3D render scale down by 0.08 steps to 0.55, then directional
+  shadows off. When frames stay faster than 12.5 ms (over 80 FPS) for three windows it
+  restores the same two steps in reverse (shadows, then render scale). Foliage is never
+  changed by the governor while a world is running. The simulation never changes with it.
+- **Distance detail:** full trees within 320 m, low-detail trees up to 1,500 / 1,100 / 750 m,
+  bushes and rocks up to 360 / 300 / 230 m and grass and flowers up to 150 / 110 / 70 m
+  (High / Medium / Low) through `visibility_range_begin` / `visibility_range_end` and
+  per-chunk culling boxes; the crowd only updates when citizens are visible.
+- `Reduced motion` stops wind, water animation, mill sails, cloud drift and smoke emission
+  and freezes crowd walking. `Clouds and drifting weather` is a legacy 2D-map option and has
+  no effect on the 3D scene.
 - Frame-rate independence: simulation months advance from elapsed time in `Main`, not from
   render frames; the 3D view only reacts to simulation data through `sync_world`.
 
@@ -179,7 +215,7 @@ specialisation). Contents follow the real settlement data:
 - Terrain, vegetation, settlements and people are built over successive frames (terrain in
   6-7 ms slices, two towns per frame, one settlement rebuild per frame, crowds rebuilt once
   after all towns have their anchors).
-- Settlement rebuilds: 40 towns took 171 ms total, worst single town 12.6 ms on the test VM.
+- Settlement rebuilds: 40 towns took 150 ms total, worst single town 8.9 ms on the test VM.
 - Saves, loads and the simulation are unchanged from the previous pass.
 
 ## What was verified, and how
@@ -220,7 +256,23 @@ fixed and re-checked in the browser:
 
 - **No hardware GPU here**: frame rate on the target laptop and on real Windows PCs was not
   measured. The design targets it (low batch counts, one mesh per town, palette crowds,
-  render-scale governor, distance culling), but 60 FPS remains a goal to confirm on hardware.
+  tree level of detail, render-scale governor, distance culling), but 60 FPS remains a goal
+  to confirm on hardware.
+- **No district rivers in 3D**: rivers exist in the simulation and on the legacy 2D map, but
+  the 3D terrain does not carve or draw them.
+- **God Mode terrain edits** (raise mountains, sink a bay, carve a river, plant a forest) change
+  the simulation and the 2D map at once, but the 3D heightfield and vegetation are built once
+  per world load and are not regenerated, so the 3D relief does not change until the world
+  is saved and loaded again. Ownership and layer changes only update terrain colours when the
+  layer is re-applied (layer buttons and world sync refresh it; a God Mode ownership change
+  alone does not repaint the 3D terrain immediately).
+- **Palette limit**: 512 palette entries on the 4096 px strip; in very large worlds a few
+  people beyond that share the nearest entry.
+- **Live preset changes**: terrain grid detail and town detail use the preset that was active
+  when the world or town was built (see Graphics settings above).
+- **Smoke** appears only on Medium, High and Custom towns and is off with `Reduced motion`.
+- `Animated citizens` hides the 3D crowd; `Clouds and drifting weather` applies to the legacy
+  2D map only.
 - The screenshots in this document come from software WebGL 2; shadows, glow and fog may
   look somewhat different on real GPUs.
 - The title backdrop build takes about 60 frame slices; on a software rasterizer (1-3 FPS)

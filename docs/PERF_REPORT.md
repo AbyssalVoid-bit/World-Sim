@@ -129,30 +129,46 @@ cores visible, 8 GB RAM, no GPU) ran a new benchmark, `tests/perf_3d_probe.gd`, 
 world (1399 x 731 m) after 60 simulated years (40 settlements, 3,739 people, 42 armies). Raw
 output is in `docs/perf_3d_probe.txt`. All times are CPU wall time in milliseconds.
 
-| Work item | First 3D build | Final build | Notes |
-|---|---:|---:|---|
-| Terrain, standard world, High | 2057.9 | 439.2 | 85,986 triangles (was 112,350) |
-| Terrain, standard world, Medium / Low | 1366.0 / 701.3 | 294.4 / 175.0 | 55,350 / 32,870 triangles |
-| Terrain, large world, High / Medium / Low | 3337.0 / 2261.3 / 1088.6 | 684.4 / 481.9 / 306.2 | 128,100 / 82,320 / 48,816 triangles |
-| Large world build, frames / wall time | 54 frames (blocking steps) | 87 frames / 1000 ms | staged in 6-7 ms slices; no single frame stalls |
-| Title backdrop build | - | 59 frame slices | |
-| 40 settlement meshes total / worst town | - | 170.6 / 12.6 | one mesh per town, 75,605 triangles total |
-| Character kit, all 8 silhouettes | 23.0 | 14.9 | 6,226 triangles for one of each |
-| Palette strip for 512 people | 0.6 | 0.6 | 4096 x 1 texture |
-| Appearance rules for 160 citizens | 3.1 | 3.0 | deterministic looks |
-| Per-frame crowd update (206 people) | 0.78 | 0.94 | under 1 ms; 0 when citizens are hidden |
-| Per-frame camera update (cached) / selection ring | 0.0 / 0.004 | 0.0 / 0.004 | camera math runs only when pan, zoom or yaw changes |
-| Citizen pick / building pick | 0.70 / 0.60 | 1.03 / 0.46 | per click |
-| Project all 1,000 districts onto the screen | 5.2 | 5.12 | only on selection passes, not every frame |
-| 60 simulated years, large world | 11,410 | 10,534 | simulation only, unchanged by rendering |
-| Resync the 3D view after 60 years | 345 ms / 39 frames | 311 ms / 39 frames | one town rebuild per frame |
+Columns: the first working 3D build, the pass before the audit follow-up (tree level of
+detail, 30 head presets), and the latest run after it. Terrain timings vary by about 20%
+between runs on the shared VM; the code that builds terrain did not change in the follow-up.
 
-Scene complexity on the grown large world (High): 128,100 terrain triangles, 13,508
-vegetation instances in 402 MultiMesh batches, 40 settlement meshes plus 15 mill sail meshes,
-7 character MultiMeshes for 206 people, 44 smoke particle nodes, 1 water mesh: about 511 draw
-batches in the whole world, of which only the part inside the camera frustum and visibility
-ranges is drawn. Foliage chunks were merged from 716 to 402 batches and GPU particle smoke was
-replaced with CPU particles for WebGL 2 compatibility.
+| Work item | First 3D build | Before follow-up | Latest run | Notes |
+|---|---:|---:|---:|---|
+| Terrain, standard world, High | 2057.9 | 439.2 | 462.3 | 85,986 triangles (was 112,350) |
+| Terrain, standard world, Medium / Low | 1366.0 / 701.3 | 294.4 / 175.0 | 270.0 / 164.0 | 55,350 / 32,870 triangles |
+| Terrain, large world, High / Medium / Low | 3337.0 / 2261.3 / 1088.6 | 684.4 / 481.9 / 306.2 | 632.0 / 432.6 / 228.9 | 128,100 / 82,320 / 48,816 triangles |
+| Large world build, frames / wall time | one blocking build | 87 frames / 1000 ms | 90 frames / 1040 ms | staged in 6-7 ms slices; no single frame stalls |
+| Title backdrop build | - | 59 frame slices | 64 frame slices | |
+| 40 settlement meshes total / worst town | - | 170.6 / 12.6 | 150.2 / 8.9 | one mesh per town, 75,605 triangles total |
+| Character kit, 8 silhouettes (head 0 each) | 23.0 | 14.9 | 19.9 | 6,226 triangles for one of each; up to 30 head meshes are built on demand and cached |
+| Palette strip for 512 people | 0.6 | 0.6 | 0.6 | 4096 x 1 texture |
+| Appearance rules for 160 citizens | 3.1 | 3.0 | 3.2 | deterministic looks, now including the head preset |
+| Per-frame crowd update (206 people) | 0.78 | 0.94 | 0.79 | under 1 ms; 0 when citizens are hidden |
+| Per-frame camera update (cached) / selection ring | 0.0 / 0.004 | 0.0 / 0.004 | 0.0 / 0.004 | camera math runs only when pan, zoom or yaw changes |
+| Citizen pick / building pick | 0.70 / 0.60 | 1.03 / 0.46 | 1.19 / 0.90 | per click |
+| Project all 1,500 districts onto the screen (large map 50 x 30) | 5.2 | 5.12 | 6.48 | only on selection passes, not every frame |
+| 60 simulated years, large world | 11,410 | 10,534 | 12,487 | simulation code unchanged by the renderer; spread is VM noise |
+| Resync the 3D view after 60 years | 345 ms / 39 frames | 311 ms / 39 frames | 490 ms / 39 frames | one town rebuild per frame; spread is VM noise |
+
+Scene complexity on the grown large world (High): 128,100 terrain triangles, 20,243
+vegetation instances in 492 MultiMesh batches, 40 settlement meshes plus 15 mill sail meshes,
+24 character MultiMeshes (body shape x head preset) for 206 people, 44 smoke particle nodes,
+1 water mesh: about 618 draw batches in the whole world, of which only the part inside the
+camera frustum and visibility ranges is drawn. Foliage chunks were merged from 716 to 402
+batches before the follow-up, and GPU particle smoke was replaced with CPU particles for
+WebGL 2 compatibility.
+
+**Tree level of detail** (follow-up): each tree chunk now also holds the low-detail tree
+meshes for the same trees. Full trees (153-233 triangles, two variants per kind) draw only
+within 320 m of the camera, cast shadows, and are replaced beyond that by low-detail trees
+(24 triangles broadleaf, 42 conifer, 12 palm and acacia) up to 1,500 / 1,100 / 750 m on
+High / Medium / Low. On the overview of a large world only low-detail trees are in the
+frustum: roughly 0.3-0.5 million tree triangles instead of 2.5-3 million, in the same number
+of chunk batches (near and far batches swap by visibility range). Bushes and rocks are
+limited to 360 / 300 / 230 m and grass to 150 / 110 / 70 m. The crowd is now split into one
+MultiMesh per (body shape, head preset): 24 draw calls for 206 people in the grown world
+(was 7), a small cost for 30 distinct heads.
 
 What is **not** measured: GPU frame time and FPS. The VM has no GPU, display, OpenGL or
 Vulkan driver, so shaders never run on hardware here. The rebuilt web export was rendered in

@@ -24,6 +24,48 @@ static func tree_mesh(kind: String, variant: int) -> ArrayMesh:
 	return _broadleaf(variant)
 
 
+## Low-detail stand-in used for distant trees (a few dozen triangles beside the
+## full tree meshes). Same silhouette family, trunk colours, wind weight and
+## vertex colours as the full mesh so the swap at the LOD distance is quiet.
+static func tree_lod_mesh(kind: String) -> ArrayMesh:
+	var k: MeshKit3D = MeshKit3D.new(false)
+	match kind:
+		"conifer":
+			var dark: Color = Color(0.17, 0.34, 0.22)
+			k.sway = 0.0
+			k.cylinder(Vector3.ZERO, 0.36, 0.22, 1.1, 4, BARK.darkened(0.1))
+			k.sway = 0.35
+			k.cone(Vector3(0.0, 0.9, 0.0), 1.85, 2.5, 5, dark.darkened(0.06))
+			k.sway = 0.75
+			k.cone(Vector3(0.0, 2.2, 0.0), 1.25, 2.3, 5, dark)
+			k.sway = 1.0
+			k.cone(Vector3(0.0, 3.4, 0.0), 0.7, 1.9, 5, dark.lightened(0.12))
+		"palm":
+			var leaf: Color = Color(0.30, 0.52, 0.24)
+			k.sway = 0.2
+			k.tube(Vector3(0.0, 0.0, 0.0), 0.24, Vector3(0.5, 4.0, 0.15), 0.15, 4, Color(0.45, 0.35, 0.24))
+			k.sway = 0.9
+			k.sphere(Vector3(0.55, 4.25, 0.15), 1.55, leaf.darkened(0.08), 2, 5, Vector3(1.25, 0.3, 1.25), 0.0, false, leaf.lightened(0.12))
+			k.sway = 0.8
+			k.sphere(Vector3(0.15, 4.05, -0.4), 1.0, leaf.darkened(0.14), 2, 4, Vector3(1.1, 0.28, 1.1))
+		"acacia":
+			var olive: Color = Color(0.40, 0.46, 0.22)
+			k.sway = 0.0
+			k.tube(Vector3(0.0, 0.0, 0.0), 0.24, Vector3(0.2, 2.3, 0.0), 0.17, 4, BARK)
+			k.sway = 0.8
+			k.sphere(Vector3(0.25, 2.85, 0.0), 2.15, olive.darkened(0.08), 2, 6, Vector3(1.0, 0.34, 1.0), 0.0, false, olive.lightened(0.12))
+		_:
+			var green: Color = Color(0.30, 0.50, 0.22)
+			k.sway = 0.0
+			k.cylinder(Vector3.ZERO, 0.42, 0.28, 0.6, 4, BARK.darkened(0.1))
+			k.tube(Vector3(0.0, 0.3, 0.0), 0.28, Vector3(0.1, 2.6, 0.0), 0.2, 4, BARK)
+			k.sway = 0.8
+			k.sphere(Vector3(0.1, 4.1, 0.0), 1.95, green.darkened(0.08), 2, 6, Vector3(1.0, 0.82, 1.0), 0.0, false, green.lightened(0.14))
+			k.sway = 1.0
+			k.sphere(Vector3(-0.6, 4.7, 0.3), 1.05, green.darkened(0.02), 2, 5, Vector3(1.0, 0.8, 1.0), 0.0, false, green.lightened(0.16))
+	return k.commit()
+
+
 static func _broadleaf(variant: int) -> ArrayMesh:
 	var rng: RandomNumberGenerator = _rng(9001 + variant * 131)
 	var k: MeshKit3D = MeshKit3D.new(false)

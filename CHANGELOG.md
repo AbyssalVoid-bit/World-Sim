@@ -58,6 +58,17 @@ All notable changes to WORLDSEED are recorded here. The format follows
   well and grid-shaped coastlines. Details, numbers and limits are in `docs/VISUALS_3D.md`
   and `docs/PERF_REPORT.md`; the Windows ZIP and web export were rebuilt and the master
   directive is saved in `docs/MASTER_DIRECTIVE.md`.
+- **3D follow-up after the audit:** distant tree level of detail (low-detail tree meshes
+  beyond 320 m, cutting overview tree triangles several-fold); 30 head presets across the
+  eight body silhouettes (hair, hats, beards, crowns for rulers, climate and role picks) so
+  crowds mix many heads instead of one per shape; real directional shadow atlas sizes
+  (2048 / 1024 / 512 px) instead of an unused viewport property; smoke tied to `Reduced
+  motion` and to Low; selection ring and pending town/crowd rebuilds kept in step while a
+  dialog pauses the world; the adaptive governor limited to render scale and shadows (no
+  foliage shedding with a synchronous rebuild hitch). Documentation corrected to match the
+  code: no 3D rivers, exact hat/hair/tool lists, fixed Custom choices, 1,500-district
+  projection row, legacy Clouds option, and the real limits of live preset changes and God
+  Mode terrain edits.
 - **Find a realm or settlement (`/` or the left-rail Find… button):** a new directory dialog
   searches living realms and settlements as you type. Realm results match the realm name,
   ruler name or culture; settlement results match the settlement name or realm name. Each row

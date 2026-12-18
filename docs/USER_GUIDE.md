@@ -353,28 +353,34 @@ them.
 - **Colorblind-safe realm palette** — replaces realm colours with a palette that stays distinct for
   the most common forms of colour blindness, everywhere realm colours appear.
 - **Graphics quality** — Low, Medium, High, or Custom. Low uses a coarser 3D terrain, fewer
-trees, no grass, shadows, fog or smoke and a lower render scale; Medium balances detail and
+  trees, no grass, shadows, fog or smoke and a lower render scale; Medium balances detail and
 speed; High adds finer terrain, full foliage, larger shadows, glow, fog and more townsfolk.
-Custom exposes separate **Shadows**, **Foliage density**, **3D render scale**, **Rich
-citizens** and **Automatic performance** switches. With Automatic performance on, the game
-lowers render scale, then shadows, then foliage when frames stay slow, and restores them
-when frames are fast again.
+Custom exposes separate **Shadows**, **Foliage density** (Light, Medium, Full), **3D render
+scale** (Fast 78%, Balanced 90%, Full 100%), **Rich citizens** and **Automatic performance
+scaling** switches. With Automatic performance scaling on, the game lowers the 3D render
+scale in steps, then turns shadows off, when frames stay slow, and restores them when frames
+are fast again.
 - **3D camera** — drag to pan, scroll to zoom toward the cursor, Q / E (or the rail buttons)
 to rotate, Page Up / Page Down to tilt. Click a settlement, building or citizen to inspect
 it; double-click to focus and zoom onto it.
 - **Animated citizens and traffic** — show or hide moving citizens in settlements, plus caravans
   and boats.
-- **Clouds and drifting weather** — show or hide slow cloud shadows and drifting sea mist.
+- **Clouds and drifting weather** — show or hide slow cloud shadows and drifting sea mist on
+  the legacy 2D map view. It does not change the 3D scene.
 - **World population limit** — soft simulation cap: No limit, or 5,000 / 20,000 / 60,000 people.
   Above the cap, births slow sharply and growth eases toward it; nobody is removed. Use a lower
   cap on slow machines for faster long campaigns.
 - **Reduced motion** — removes toast fades, camera/effect motion, map animation and drifting
   clouds, keeping interface changes abrupt. Camera follow still tracks its target: it snaps the
-  view instead of easing, and keeps redrawing while the target moves.
+  view instead of easing, and keeps redrawing while the target moves. In 3D it also stops
+  wind, water motion, mill sails, smoke and crowd walking.
 - **Text size** — Small (90%), Normal (100%), Large (115%).
 - **Restore Defaults** returns all display settings to their defaults.
 
-Changes apply immediately and are saved on the device.
+Settings are saved on the device at once. Render scale, shadows, foliage density, rich
+citizens, smoke, motion and wind changes apply immediately. Terrain detail (grid size) and
+town detail (house count and smoke vents) use the chosen graphics quality the next time a
+world is loaded or started.
 
 ## 9. Tips for new players
 

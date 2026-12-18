@@ -86,22 +86,23 @@ an internet connection. Keep the files together in one folder.
 - **A causal chronicle.** Every event states what happened, where, when, who was involved, why
   it happened (with clickable earlier entries), what happened at once, and what followed.
 - **A living 3D world.** The map is a real lit 3D scene: terrain built from district data
-  with hills, curved beaches, lakes and rivers; instanced forests of broadleaf, conifer, palm
-  and acacia trees, bushes, rocks, grass and flowers that sway in the wind; and one merged
-  mesh per settlement with distinct houses, workshops, temples, barns, mills with turning
-  sails, chimney smoke, crop fields, fences, livestock and Great Work monuments. People are
-  modeled 3D humans with individual faces, hair, hats, layered clothing and tools, dressed
-  from their occupation, class, climate and culture, walking, working and gathering in real
-  time. Q / E rotate the camera, Page Up / Page Down tilt it, and the wheel zooms from the
-  world overview down to individual people. See [docs/VISUALS_3D.md](docs/VISUALS_3D.md).
-- **A living, painted world.** The overlay adds organic
-  coastlines and islands, layered biome texture, individual trees, mountain relief, animated
-  rivers, roads, bridges and trade routes, caravans, boats, birds, smoke, fields, ports and
-  settlements that change with population, tier, culture and buildings. Citizens visibly move
-  around their homes. Smooth zoom, pan, focus and follow camera. Quality presets and reduced-motion
-  support. Click or double-click citizens, buildings, settlements or districts to inspect or
-  focus; follow a citizen or settlement. Use the left rail's **Find…** button or `/` to search
-  realms, settlements, rulers and cultures, then select a result to move the camera there.
+  with hills, curved beaches, lakes and sea; instanced forests of broadleaf, conifer, palm
+  and acacia trees, bushes, rocks, grass and flowers that sway in the wind, with low-detail
+  tree meshes for distant views; and one merged mesh per settlement with distinct houses,
+  workshops, temples, barns, mills with turning sails, chimney smoke, crop fields, fences,
+  livestock and Great Work monuments. People are modeled 3D humans with individual faces,
+  several hair styles, hats and beards, layered clothing and tools, dressed from their
+  occupation, class, climate and culture, walking, working and gathering in real time. Q / E
+  rotate the camera, Page Up / Page Down tilt it, and the wheel zooms from the world overview
+  down to individual people. See [docs/VISUALS_3D.md](docs/VISUALS_3D.md).
+- **A living map overlay.** Over the 3D scene the overlay draws projected settlement labels,
+  territory borders, army banners, selection and follow rings, tooltips and the twelve map
+  layers. The legacy 2D painted map (rivers, roads, bridges, animated caravans, boats and
+  birds) stays in the code as an optional fallback (`WorldMap.use_2d_fallback`), not as the
+  default view. Smooth zoom, pan, focus and follow camera. Click or double-click citizens,
+  buildings, settlements or districts to inspect or focus; follow a citizen or settlement.
+  Use the left rail's **Find…** button or `/` to search realms, settlements, rulers and
+  cultures, then select a result to move the camera there.
 - **Twelve map layers:** Terrain, Political, Population, Climate, Resources, Economy, Infrastructure,
   Trade, Culture, Religion, Society, and Environment. Armies, battles, sieges, occupied districts,
   rebel borders and breakaway realms are drawn over the map on every layer.
@@ -119,7 +120,8 @@ an internet connection. Keep the files together in one folder.
   exact-precision binary world copy, version rejection, deterministic continuation, and
   backward-compatible loading of older saves (new deep systems are populated on load).
 - **Performance and accessibility:** graphics quality presets, adjustable simulation population
-  limits, animated-citizen and weather toggles, level-of-detail rendering, background work kept
+  limits, animated-citizen and weather toggles, distance culling and tree level-of-detail
+  rendering, background work kept
   off the draw path, high contrast, colorblind-safe realm palette, reduced motion and text scaling.
 - **Grounded and honest about limits.** [Realism](docs/REALISM.md) names the sources behind the
   model, lists the exact numbers the code uses now, reports where the simulation deliberately

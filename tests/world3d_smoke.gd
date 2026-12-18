@@ -273,10 +273,10 @@ func _run() -> void:
 		if working == 0:
 			_fail("no character is in a working pose after simulated time")
 		# MultiMesh instance data must have been written.
-		var vi: int = int(real_st["variant_index"])
-		var mm: MultiMesh = view._char_mms[vi]
+		var mb: int = int(real_st["mm_bucket"])
+		var mm: MultiMesh = view._char_mms[mb] if mb >= 0 and mb < view._char_mms.size() else null
 		if mm == null:
-			_fail("character variant %d has no MultiMesh" % vi)
+			_fail("character %s has no MultiMesh" % str(real_st["variant_name"]))
 		else:
 			var nm: int = mm.instance_count
 			if nm > 0:
