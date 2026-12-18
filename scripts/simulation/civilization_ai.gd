@@ -286,7 +286,9 @@ static func update_goals(world: WorldState, civ: CivilizationState) -> void:
 		goals.append("Secure the food supply")
 	if housing_pressure > 0.98:
 		goals.append("Build more housing")
-	var over: float = PoliticsSim.overstretch(world, civ)
+	var over_regions: int = world.region_count(civ.id)
+	var over_load: float = 1.5 * float(count) + total_pop * 0.0015 + float(over_regions) * 0.04
+	var over: float = clampf(over_load / maxf(civ.admin_capacity, 0.5) - 1.0, 0.0, 1.0)
 	if over > 0.08:
 		goals.append("Strengthen administration")
 	if civ.treasury < 45.0:
@@ -295,19 +297,24 @@ static func update_goals(world: WorldState, civ: CivilizationState) -> void:
 		goals.append("Restore public order")
 	var least_loyal: String = ""
 	var least_val: float = 0.36
-	for cid: String in civ.class_satisfaction:
-		if float(civ.classes.get(cid, 0.0)) > 0.05 and float(civ.class_satisfaction[cid]) < least_val:
-			least_val = float(civ.class_satisfaction[cid])
+	var class_shares: Dictionary = civ.classes
+	var class_sats: Dictionary = civ.class_satisfaction
+	for cid: String in class_sats:
+		var cs: float = float(class_sats[cid])
+		if float(class_shares.get(cid, 0.0)) > 0.05 and cs < least_val:
+			least_val = cs
 			least_loyal = cid
 	if least_loyal != "":
 		goals.append("Ease discontent among %s" % GameData.class_display(least_loyal).to_lower())
-	if ConflictSim.civ_at_war(world, civ.id):
-		var foe: CivilizationState = null
-		for w: WarState in world.wars:
-			if w.active and (w.attacker == civ.id or w.defender == civ.id):
-				foe = world.civ(w.defender if w.attacker == civ.id else w.attacker)
-				break
-		goals.append("Win the war against %s" % (foe.name if foe != null else "the enemy"))
+	var war_foe: CivilizationState = null
+	var at_war_now: bool = false
+	for w: WarState in world.wars:
+		if w.active and (w.attacker == civ.id or w.defender == civ.id):
+			at_war_now = true
+			war_foe = world.civ(w.defender if w.attacker == civ.id else w.attacker)
+			break
+	if at_war_now:
+		goals.append("Win the war against %s" % (war_foe.name if war_foe != null else "the enemy"))
 	elif civ.military < total_pop * 0.04:
 		goals.append("Prepare defenses")
 	if total_pop > 340.0 and civ.food_security >= 0.9 and civ.treasury >= 80.0 and world.year - civ.last_found_year >= 4:
@@ -779,112 +786,246 @@ static func _consider_tax_rate(world: WorldState, civ: CivilizationState) -> voi
 		civ.log_decision("Adjusted tax rate to %d%% — %s." % [int(round(civ.tax_rate * 100.0)), "war costs and a thin treasury need revenue" if target > 0.2 else "easing the burden on households" if target < 0.17 else "balancing revenue and contentment"], world.year)
 
 
-static func _law_utility(world: WorldState, civ: CivilizationState, lid: String, lctx: Dictionary = {}) -> float:
-	var law: Dictionary = GameData.laws.get(lid, {})
+const LAW_WEIGHT_IDS: Dictionary = {
+	"lower_satisfaction": 1,
+	"research_rate": 2, "education": 2,
+	"health": 3, "plague_resistance": 3,
+	"stability": 4, "legitimacy": 4,
+	"tax_efficiency": 14,
+	"commerce": 5, "trade_capacity": 5,
+	"food_reserve": 6,
+	"farm_output": 7,
+	"soil_recovery": 8,
+	"forest_recovery": 9,
+	"timber_output": 10,
+	"military": 11,
+	"migration": 12, "culture_spread": 12,
+	"culture": 13,
+	"workforce": 0, "admin": 0, "storage": 0, "tools_output": 0,
+}
+const LAW_WEIGHT_COUNT: int = 15
+static var _law_meta_version: int = -1
+static var _law_meta_order: Array = []
+static var _law_meta_by_id: Dictionary = {}
+static var _class_index: Dictionary = {}
+
+
+static func _ensure_law_meta() -> void:
+	if _law_meta_version == GameData.data_version and not _law_meta_order.is_empty():
+		return
+	_law_meta_version = GameData.data_version
+	_law_meta_order.clear()
+	_law_meta_by_id.clear()
+	_class_index.clear()
+	for i: int in range(GameData.CLASS_IDS.size()):
+		_class_index[GameData.CLASS_IDS[i]] = i
+	for lid: String in GameData.laws:
+		var law: Dictionary = GameData.laws[lid]
+		var effects: Dictionary = law.get("effects", {})
+		var eff_ids: Array[int] = []
+		var eff_vals: Array[float] = []
+		for key: String in effects:
+			eff_ids.append(int(LAW_WEIGHT_IDS.get(key, 0)))
+			eff_vals.append(float(effects[key]))
+		var classes: Dictionary = law.get("classes", {})
+		var cls_idx: Array[int] = []
+		var cls_vals: Array[float] = []
+		for cid: String in classes:
+			var ci: int = int(_class_index.get(cid, -1))
+			if ci >= 0:
+				cls_idx.append(ci)
+				cls_vals.append(float(classes[cid]))
+		var meta: Dictionary = {
+			"lid": lid, "req": str(law.get("requires_tech", "")),
+			"eff_ids": eff_ids, "eff_vals": eff_vals,
+			"cls_idx": cls_idx, "cls_vals": cls_vals,
+			"upkeep": float(law.get("upkeep_pct", 0.0)),
+			"landowners_neg": classes.has("landowners") and float(classes["landowners"]) < 0.0,
+		}
+		_law_meta_by_id[lid] = meta
+		_law_meta_order.append(meta)
+
+
+static func _law_context(world: WorldState, civ: CivilizationState) -> Dictionary:
+	_ensure_law_meta()
+	var class_vec: PackedFloat64Array = PackedFloat64Array()
+	class_vec.resize(maxi(1, GameData.CLASS_IDS.size()))
+	class_vec.fill(0.0)
+	for i: int in range(GameData.CLASS_IDS.size()):
+		class_vec[i] = float(civ.classes.get(GameData.CLASS_IDS[i], 0.0))
+	var faction_vec: PackedFloat64Array = PackedFloat64Array()
+	faction_vec.resize(maxi(1, GameData.CLASS_IDS.size()))
+	faction_vec.fill(0.0)
+	for fcid: Variant in civ.factions:
+		var fentry: Variant = civ.factions[fcid]
+		var fi: int = int(_class_index.get(str(fcid), -1))
+		if fi >= 0 and typeof(fentry) == TYPE_DICTIONARY:
+			faction_vec[fi] = float((fentry as Dictionary).get("power", 0.0))
+	var trait_flags: Dictionary = {}
+	var bias_research: float = 0.0
+	var bias_welfare: float = 0.0
+	var bias_wealth: float = 0.0
+	var bias_military: float = 0.0
+	if civ.ruler != null:
+		for tid: String in civ.ruler.traits:
+			trait_flags[tid] = true
+			var ai: Dictionary = GameData.leader_traits.get(tid, {}).get("ai", {})
+			bias_research += float(ai.get("research", 0.0))
+			bias_welfare += float(ai.get("welfare", 0.0))
+			bias_wealth += float(ai.get("wealth", 0.0))
+			bias_military += float(ai.get("military", 0.0))
+	var weights: Array[float] = []
+	weights.resize(LAW_WEIGHT_COUNT)
+	weights.fill(NAN)
+	var landowners_share: float = float(civ.classes.get("landowners", 0.0))
+	return {
+		"at_war": ConflictSim.civ_at_war(world, civ.id),
+		"scholarly": float(civ.personality.get("scholarly", 0.5)),
+		"industrial": float(civ.personality.get("industrious", 0.5)),
+		"piety": float(civ.personality.get("piety", 0.5)),
+		"bias_research": bias_research,
+		"bias_welfare": bias_welfare,
+		"bias_wealth": bias_wealth,
+		"bias_military": bias_military,
+		"weights": weights,
+		"class_vec": class_vec,
+		"faction_vec": faction_vec,
+		"trait_flags": trait_flags,
+		"upkeep_mult": 4.0 if civ.treasury < 90.0 else 2.0,
+		"culture_influence": civ.culture_influence,
+		"landowners_high": landowners_share > 0.14,
+	}
+
+
+static func _law_weight(wi: int, world: WorldState, civ: CivilizationState, lctx: Dictionary) -> float:
+	match wi:
+		1:
+			return 4.5 if civ.avg_satisfaction < 0.58 else 1.2
+		2:
+			return 0.8 + float(lctx["scholarly"]) * 1.7 + float(lctx["bias_research"]) * 0.6
+		3:
+			return 0.8 + maxf(0.0, 0.65 - civ.avg_satisfaction) * 2.0 + float(lctx["bias_welfare"]) * 0.6
+		4:
+			return 1.4 + maxf(0.0, 0.58 - civ.stability) * 3.5
+		5:
+			return 0.8 + float(lctx["industrial"]) * 0.6 + float(lctx["bias_wealth"]) * 0.5
+		6:
+			return 1.1 + maxf(0.0, 1.0 - civ.food_security) * 3.0 + (0.5 if civ.food_security < 0.92 else 0.0)
+		7:
+			return 0.9 + maxf(0.0, 1.0 - civ.food_security) * 2.5
+		8:
+			return 1.0 + (0.5 if civ.food_security < 0.95 else 0.0)
+		9:
+			return 1.1
+		10:
+			return 0.5
+		11:
+			return 1.0 + (1.6 if bool(lctx["at_war"]) else 0.0) + float(lctx["bias_military"]) * 0.5
+		12:
+			return 0.8
+		13:
+			return 0.8 + float(lctx["piety"]) * 0.8
+		14:
+			return 1.0 + maxf(0.0, 80.0 - civ.treasury) / 70.0
+		_:
+			return 1.0
+
+
+static func _law_utility_for_meta(world: WorldState, civ: CivilizationState, lid: String, meta: Dictionary, lctx: Dictionary) -> float:
 	var score: float = 0.0
-	var at_war: bool = bool(lctx["at_war"]) if lctx.has("at_war") else ConflictSim.civ_at_war(world, civ.id)
-	var scholarly: float = float(civ.personality.get("scholarly", 0.5))
-	var industrial: float = float(civ.personality.get("industrious", 0.5))
-	var over: float = float(lctx["over"]) if lctx.has("over") else PoliticsSim.overstretch(world, civ)
-	var bias_research: float = float(lctx["bias_research"]) if lctx.has("bias_research") else Effects.ai_bias(civ, "research")
-	var bias_welfare: float = float(lctx["bias_welfare"]) if lctx.has("bias_welfare") else Effects.ai_bias(civ, "welfare")
-	var bias_wealth: float = float(lctx["bias_wealth"]) if lctx.has("bias_wealth") else Effects.ai_bias(civ, "wealth")
-	var bias_military: float = float(lctx["bias_military"]) if lctx.has("bias_military") else Effects.ai_bias(civ, "military")
-	for key: String in law.get("effects", {}):
-		var v: float = float(law["effects"][key])
-		var weight: float = 1.0
-		match key:
-			"lower_satisfaction":
-				weight = 4.5 if civ.avg_satisfaction < 0.58 else 1.2
-			"research_rate", "education":
-				weight = 0.8 + scholarly * 1.7 + bias_research * 0.6
-			"health", "plague_resistance":
-				weight = 0.8 + maxf(0.0, 0.65 - civ.avg_satisfaction) * 2.0 + bias_welfare * 0.6
-			"stability", "legitimacy":
-				weight = 1.4 + maxf(0.0, 0.58 - civ.stability) * 3.5
-			"tax_efficiency":
-				weight = 1.0 + maxf(0.0, 80.0 - civ.treasury) / 70.0
-			"commerce", "trade_capacity":
-				weight = 0.8 + industrial * 0.6 + bias_wealth * 0.5
-			"food_reserve":
-				weight = 1.1 + maxf(0.0, 1.0 - civ.food_security) * 3.0 + (0.5 if civ.food_security < 0.92 else 0.0)
-			"farm_output":
-				weight = 0.9 + maxf(0.0, 1.0 - civ.food_security) * 2.5
-			"soil_recovery":
-				weight = 1.0 + (0.5 if civ.food_security < 0.95 else 0.0)
-			"forest_recovery":
-				weight = 1.1
-			"timber_output":
-				weight = 0.5
-			"military":
-				weight = 1.0 + (1.6 if at_war else 0.0) + bias_military * 0.5
-			"workforce":
-				weight = 1.0
-			"migration", "culture_spread":
-				weight = 0.8
-			"culture":
-				weight = 0.8 + float(civ.personality.get("piety", 0.5)) * 0.8
-			"admin":
-				weight = 1.0
-			"storage":
-				weight = 1.0
-			_: weight = 1.0
-		score += v * weight
+	var weights: Array = lctx["weights"]
+	var eff_ids: Array = meta["eff_ids"]
+	var eff_vals: Array = meta["eff_vals"]
+	for i: int in range(eff_ids.size()):
+		var wi: int = eff_ids[i]
+		var weight: float = float(weights[wi])
+		if is_nan(weight):
+			weight = _law_weight(wi, world, civ, lctx)
+			weights[wi] = weight
+		score += float(eff_vals[i]) * weight
 	# Class support, weighted by population share and a little political noise.
 	var class_delta: float = 0.0
-	for cid: String in law.get("classes", {}):
-		class_delta += float(civ.classes.get(cid, 0.0)) * float(law["classes"][cid])
+	var class_vec: PackedFloat64Array = lctx["class_vec"]
+	var cls_idx: Array = meta["cls_idx"]
+	var cls_vals: Array = meta["cls_vals"]
+	for i: int in range(cls_idx.size()):
+		class_delta += float(class_vec[int(cls_idx[i])]) * float(cls_vals[i])
 	score += class_delta * 5.5
-	score -= float(law.get("upkeep_pct", 0.0)) * (4.0 if civ.treasury < 90.0 else 2.0)
+	score -= float(meta["upkeep"]) * float(lctx["upkeep_mult"])
 	if civ.ruler != null:
-		var tr: Array[String] = civ.ruler.traits
-		if tr.has("just") and lid in ["grain_dole", "public_health", "public_schooling", "land_reform", "debt_relief"]:
-			score += 0.24
-		if tr.has("greedy") and lid in ["grain_dole", "debt_relief", "land_reform"]:
-			score -= 0.22
-		if tr.has("greedy") and lid in ["free_cities", "tariff_walls"]:
-			score += 0.14
-		if tr.has("scholarly") and lid == "public_schooling":
-			score += 0.22
-		if tr.has("martial") and lid == "military_conscription":
-			score += 0.24
-		if tr.has("diplomatic") and lid in ["open_borders", "religious_toleration"]:
-			score += 0.18
-		if tr.has("pious") and lid == "religious_toleration":
-			score += 0.1
-		if tr.has("pragmatic") and lid in ["guild_charters", "forest_stewardship"]:
-			score += 0.1
-	if lid == "military_conscription" and not at_war:
+		var tf: Dictionary = lctx["trait_flags"]
+		if not tf.is_empty():
+			match lid:
+				"grain_dole", "debt_relief", "land_reform":
+					if bool(tf.get("just", false)):
+						score += 0.24
+					if bool(tf.get("greedy", false)):
+						score -= 0.22
+				"public_health":
+					if bool(tf.get("just", false)):
+						score += 0.24
+				"public_schooling":
+					if bool(tf.get("just", false)):
+						score += 0.24
+					if bool(tf.get("scholarly", false)):
+						score += 0.22
+				"free_cities", "tariff_walls":
+					if bool(tf.get("greedy", false)):
+						score += 0.14
+				"military_conscription":
+					if bool(tf.get("martial", false)):
+						score += 0.24
+				"open_borders":
+					if bool(tf.get("diplomatic", false)):
+						score += 0.18
+				"religious_toleration":
+					if bool(tf.get("diplomatic", false)):
+						score += 0.18
+					if bool(tf.get("pious", false)):
+						score += 0.1
+				"guild_charters", "forest_stewardship":
+					if bool(tf.get("pragmatic", false)):
+						score += 0.1
+	if lid == "military_conscription" and not bool(lctx["at_war"]):
 		score -= 0.15
-	if lid == "open_borders" and civ.culture_influence > 25.0:
+	if lid == "open_borders" and float(lctx["culture_influence"]) > 25.0:
 		score += 0.08
 	# Faction pressure: powerful factions push for laws they like.
-	for cid: String in law.get("classes", {}):
-		var f: Dictionary = civ.factions.get(cid, {})
-		var p: float = float(f.get("power", 0.0))
-		score += p * float(law["classes"][cid]) * 1.6
-	if law.get("classes", {}).has("landowners") and float(law["classes"]["landowners"]) < 0.0 and float(civ.classes.get("landowners", 0.0)) > 0.14:
+	var faction_vec: PackedFloat64Array = lctx["faction_vec"]
+	for i: int in range(cls_idx.size()):
+		score += float(faction_vec[int(cls_idx[i])]) * float(cls_vals[i]) * 1.6
+	if bool(meta["landowners_neg"]) and bool(lctx["landowners_high"]):
 		score -= 0.12
 	return score
+
+
+static func _law_utility(world: WorldState, civ: CivilizationState, lid: String, lctx: Dictionary = {}) -> float:
+	_ensure_law_meta()
+	var meta_v: Variant = _law_meta_by_id.get(lid)
+	if meta_v == null:
+		return 0.0
+	if not lctx.has("weights"):
+		lctx = _law_context(world, civ)
+	return _law_utility_for_meta(world, civ, lid, meta_v, lctx)
 
 
 static func _consider_laws(world: WorldState, civ: CivilizationState, rng: RandomNumberGenerator) -> void:
 	var best_lid: String = ""
 	var best_gain: float = 0.0
-	var lctx: Dictionary = {
-		"at_war": ConflictSim.civ_at_war(world, civ.id),
-		"over": PoliticsSim.overstretch(world, civ),
-		"bias_research": Effects.ai_bias(civ, "research"),
-		"bias_welfare": Effects.ai_bias(civ, "welfare"),
-		"bias_wealth": Effects.ai_bias(civ, "wealth"),
-		"bias_military": Effects.ai_bias(civ, "military"),
-	}
-	for lid: String in GameData.laws:
-		var check: Dictionary = PoliticsSim.can_change_law(world, civ, lid, true)
-		if not bool(check["ok"]):
+	var lctx: Dictionary = _law_context(world, civ)
+	var tick_f: float = float(world.tick_count)
+	var law_state: Dictionary = civ.laws
+	var cooldowns: Dictionary = civ.law_cooldowns
+	var techs: Dictionary = civ.techs
+	for meta: Dictionary in _law_meta_order:
+		var lid: String = str(meta["lid"])
+		var req: String = str(meta["req"])
+		if req != "" and not bool(techs.get(req, false)):
 			continue
-		var active: bool = civ.has_law(lid)
-		var u: float = _law_utility(world, civ, lid, lctx) + rng.randf_range(-0.08, 0.08)
+		if float(cooldowns.get(lid, 0.0)) > tick_f:
+			continue
+		var active: bool = law_state.has(lid) and bool(law_state[lid])
+		var u: float = _law_utility_for_meta(world, civ, lid, meta, lctx) + rng.randf_range(-0.08, 0.08)
 		if active:
 			# Repeal only clearly harmful laws, and keep a margin to avoid flip-flopping.
 			if u < -0.38 and absf(u) > best_gain:
@@ -896,7 +1037,7 @@ static func _consider_laws(world: WorldState, civ: CivilizationState, rng: Rando
 				best_lid = lid
 	if best_lid == "":
 		return
-	var was_active: bool = civ.has_law(best_lid)
+	var was_active: bool = law_state.has(best_lid) and bool(law_state[best_lid])
 	var res: Dictionary = PoliticsSim.toggle_law(world, civ, best_lid, false)
 	if bool(res.get("ok", false)):
 		civ.log_decision("%s %s — %s" % ["Repealed" if was_active else "Enacted", GameData.law_name(best_lid), "factions and conditions favored the change"], world.year)

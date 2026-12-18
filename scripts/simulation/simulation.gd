@@ -203,13 +203,19 @@ static func _check_abandoned(world: WorldState) -> void:
 
 
 static func _trim_history(arr: Array[Dictionary], limit: int) -> void:
-	if arr.size() > limit:
-		var n: int = arr.size()
-		var kept: Array = arr.slice(0, n, 2)
-		if (n - 1) % 2 != 0:
-			kept.append(arr[n - 1])
-		arr.clear()
-		arr.append_array(kept)
+	# Keep every second entry plus the newest entry when the count is even, in
+	# place and in the original order, without allocating a second array.
+	var n: int = arr.size()
+	if n <= limit:
+		return
+	var write: int = 0
+	for read: int in range(0, n, 2):
+		arr[write] = arr[read]
+		write += 1
+	if (n - 1) % 2 != 0:
+		arr[write] = arr[n - 1]
+		write += 1
+	arr.resize(write)
 
 
 static func capture_yearly_snapshot(world: WorldState) -> void:
@@ -225,11 +231,14 @@ static func capture_yearly_snapshot(world: WorldState) -> void:
 		sat_sum += s.satisfaction * s.population
 		production_sum += s.production_value
 		active_settlements += 1
-	var alive: Array[CivilizationState] = world.alive_civs()
+	var alive_count: int = 0
 	var stability_sum: float = 0.0
 	var techs_sum: int = 0
 	var treasury_sum: float = 0.0
-	for c: CivilizationState in alive:
+	for c: CivilizationState in world.civs:
+		if not c.alive:
+			continue
+		alive_count += 1
 		stability_sum += c.stability
 		techs_sum += c.techs.size()
 		treasury_sum += c.treasury
@@ -259,7 +268,7 @@ static func capture_yearly_snapshot(world: WorldState) -> void:
 			active_revolts += 1
 	var entry: Dictionary = {
 		"year": snap_year, "population": total_pop, "settlements": active_settlements,
-		"civs": alive.size(), "techs": techs_sum, "stability": stability_sum / float(maxi(1, alive.size())),
+		"civs": alive_count, "techs": techs_sum, "stability": stability_sum / float(maxi(1, alive_count)),
 		# Satisfaction and food coverage are averages weighted by population.
 		"satisfaction": sat_sum / maxf(1.0, total_pop),
 		"food_index": food_sum / maxf(1.0, total_pop),

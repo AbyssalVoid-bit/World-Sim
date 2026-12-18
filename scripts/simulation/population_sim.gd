@@ -523,12 +523,18 @@ static func _migration_step(world: WorldState) -> void:
 
 static func annual_step(world: WorldState) -> void:
 	# Recompute social structure from the real job mix, then aggregate for civs.
+	var class_ids: Array = GameData.CLASS_IDS
+	var acc_classes: Array = []
+	acc_classes.resize(world.civs.size())
+	var acc_sat: Array = []
+	acc_sat.resize(world.civs.size())
 	for c: CivilizationState in world.civs:
 		if not c.alive:
 			continue
-		for k: String in GameData.CLASS_IDS:
-			c.classes[k] = 0.0
-			c.class_satisfaction[k] = 0.0
+		var ca: Array[float] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+		var sa: Array[float] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+		acc_classes[c.id] = ca
+		acc_sat[c.id] = sa
 	var civ_pop: Dictionary = {}
 	var era_techs_by_civ: Dictionary = {}
 	for s: SettlementState in world.settlements:
@@ -538,10 +544,17 @@ static func annual_step(world: WorldState) -> void:
 		if civ == null or not civ.alive:
 			continue
 		_update_class_structure(world, civ, s)
-		civ_pop[str(civ.id)] = float(civ_pop.get(str(civ.id), 0.0)) + s.population
-		for cid: String in GameData.CLASS_IDS:
-			civ.classes[cid] = float(civ.classes.get(cid, 0.0)) + float(s.classes.get(cid, 0.0)) * s.population
-			civ.class_satisfaction[cid] = float(civ.class_satisfaction.get(cid, 0.0)) + float(s.class_satisfaction.get(cid, 0.5)) * s.population * float(s.classes.get(cid, 0.0))
+		civ_pop[civ.id] = float(civ_pop.get(civ.id, 0.0)) + s.population
+		var s_classes: Dictionary = s.classes
+		var s_sat: Dictionary = s.class_satisfaction
+		var ca: Array = acc_classes[civ.id]
+		var sa: Array = acc_sat[civ.id]
+		var spop: float = s.population
+		for i: int in range(class_ids.size()):
+			var cid: String = class_ids[i]
+			var sv: float = float(s_classes.get(cid, 0.0))
+			ca[i] = float(ca[i]) + sv * spop
+			sa[i] = float(sa[i]) + float(s_sat.get(cid, 0.5)) * spop * sv
 		# Life expectancy lives in services for display.
 		var reg: RegionState = world.region(s.region_id)
 		var health: float = float(s.services.get("health", 0.5))
@@ -581,17 +594,25 @@ static func annual_step(world: WorldState) -> void:
 	for c: CivilizationState in world.civs:
 		if not c.alive:
 			continue
-		var pop: float = maxf(1.0, float(civ_pop.get(str(c.id), 1.0)))
+		var c_classes: Dictionary = c.classes
+		var c_sat: Dictionary = c.class_satisfaction
+		var ca: Array = acc_classes[c.id]
+		var sa: Array = acc_sat[c.id]
+		for i: int in range(class_ids.size()):
+			var cid: String = class_ids[i]
+			c_classes[cid] = float(ca[i])
+			c_sat[cid] = float(sa[i])
+		var pop: float = maxf(1.0, float(civ_pop.get(c.id, 1.0)))
 		var total_share: float = 0.0
-		for cid: String in GameData.CLASS_IDS:
-			c.classes[cid] = float(c.classes.get(cid, 0.0)) / pop
-			var cs: float = float(c.class_satisfaction.get(cid, 0.0)) / pop
-			var share: float = float(c.classes.get(cid, 0.0))
-			c.class_satisfaction[cid] = cs / maxf(share, 0.0001) if share > 0.0001 else 0.5
-			total_share += float(c.classes[cid])
+		for cid: String in class_ids:
+			var share: float = float(c_classes.get(cid, 0.0)) / pop
+			c_classes[cid] = share
+			var cs: float = float(c_sat.get(cid, 0.0)) / pop
+			c_sat[cid] = cs / maxf(share, 0.0001) if share > 0.0001 else 0.5
+			total_share += share
 		if total_share > 0.0001:
-			for cid: String in GameData.CLASS_IDS:
-				c.classes[cid] = float(c.classes.get(cid, 0.0)) / total_share
+			for cid: String in class_ids:
+				c_classes[cid] = float(c_classes.get(cid, 0.0)) / total_share
 
 
 static func _update_class_structure(world: WorldState, civ: CivilizationState, s: SettlementState) -> void:
@@ -607,19 +628,46 @@ static func _update_class_structure(world: WorldState, civ: CivilizationState, s
 	var effective_total: float = total_jobs + unemployed_people
 	var landowner_share: float = 0.045 if civ.has_law("land_reform") else 0.075
 	var working_total: float = maxf(0.05, 1.0 - landowner_share)
-	var desired: Dictionary = {}
-	desired["farmers"] = (farm_jobs / effective_total) * working_total
-	desired["laborers"] = ((extract_jobs + unemployed_people) / effective_total) * working_total
-	desired["artisans"] = (industry_jobs / effective_total) * working_total
-	desired["merchants"] = (trade_jobs * 1.8 / effective_total) * working_total
-	desired["scholars"] = ((scholar_jobs + float(s.buildings.get("library", 0)) * 3.0) / effective_total) * working_total
-	desired["officials"] = ((admin_jobs + 1.5) / effective_total) * working_total
-	desired["landowners"] = landowner_share
-	# Blend toward the job structure so classes change gradually.
-	for cid: String in GameData.CLASS_IDS:
-		var current: float = float(s.classes.get(cid, float(CLASS_BASE_SHARES.get(cid, 0.1))))
-		s.classes[cid] = current + (float(desired.get(cid, 0.0)) - current) * 0.22
-	s.classes = _normalized_classes(s.classes)
+	var d_farmers: float = (farm_jobs / effective_total) * working_total
+	var d_laborers: float = ((extract_jobs + unemployed_people) / effective_total) * working_total
+	var d_artisans: float = (industry_jobs / effective_total) * working_total
+	var d_merchants: float = (trade_jobs * 1.8 / effective_total) * working_total
+	var d_scholars: float = ((scholar_jobs + float(s.buildings.get("library", 0)) * 3.0) / effective_total) * working_total
+	var d_officials: float = ((admin_jobs + 1.5) / effective_total) * working_total
+	var cls: Dictionary = s.classes
+	var v_farmers: float = float(cls.get("farmers", float(CLASS_BASE_SHARES.get("farmers", 0.1))))
+	var v_laborers: float = float(cls.get("laborers", float(CLASS_BASE_SHARES.get("laborers", 0.1))))
+	var v_artisans: float = float(cls.get("artisans", float(CLASS_BASE_SHARES.get("artisans", 0.1))))
+	var v_merchants: float = float(cls.get("merchants", float(CLASS_BASE_SHARES.get("merchants", 0.1))))
+	var v_scholars: float = float(cls.get("scholars", float(CLASS_BASE_SHARES.get("scholars", 0.1))))
+	var v_officials: float = float(cls.get("officials", float(CLASS_BASE_SHARES.get("officials", 0.1))))
+	var v_landowners: float = float(cls.get("landowners", float(CLASS_BASE_SHARES.get("landowners", 0.1))))
+	v_farmers = maxf(0.0001, v_farmers + (d_farmers - v_farmers) * 0.22)
+	v_laborers = maxf(0.0001, v_laborers + (d_laborers - v_laborers) * 0.22)
+	v_artisans = maxf(0.0001, v_artisans + (d_artisans - v_artisans) * 0.22)
+	v_merchants = maxf(0.0001, v_merchants + (d_merchants - v_merchants) * 0.22)
+	v_scholars = maxf(0.0001, v_scholars + (d_scholars - v_scholars) * 0.22)
+	v_officials = maxf(0.0001, v_officials + (d_officials - v_officials) * 0.22)
+	v_landowners = maxf(0.0001, v_landowners + (landowner_share - v_landowners) * 0.22)
+	var total: float = v_farmers
+	total += v_laborers
+	total += v_artisans
+	total += v_merchants
+	total += v_scholars
+	total += v_officials
+	total += v_landowners
+	if total <= 0.0:
+		s.classes = CLASS_BASE_SHARES.duplicate()
+		return
+	s.classes = {
+		"farmers": v_farmers / total,
+		"laborers": v_laborers / total,
+		"artisans": v_artisans / total,
+		"merchants": v_merchants / total,
+		"scholars": v_scholars / total,
+		"officials": v_officials / total,
+		"landowners": v_landowners / total,
+	}
 
 
 static func _normalize_classes_in_place(classes: Dictionary) -> void:
@@ -635,17 +683,3 @@ static func _normalize_classes_in_place(classes: Dictionary) -> void:
 		return
 	for cid: String in GameData.CLASS_IDS:
 		classes[cid] = float(classes[cid]) / total
-
-
-static func _normalized_classes(classes: Dictionary) -> Dictionary:
-	var total: float = 0.0
-	var out: Dictionary = {}
-	for cid: String in GameData.CLASS_IDS:
-		var v: float = maxf(0.0001, float(classes.get(cid, 0.0001)))
-		out[cid] = v
-		total += v
-	if total <= 0.0:
-		return CLASS_BASE_SHARES.duplicate()
-	for cid: String in GameData.CLASS_IDS:
-		out[cid] = float(out[cid]) / total
-	return out

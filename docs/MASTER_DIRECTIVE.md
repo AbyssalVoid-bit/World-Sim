@@ -53,7 +53,7 @@ Workflow the user asked for:
 - `docs/VISUALS_3D.md` - what the 3D world contains, how characters, clothing, buildings,
   environment, camera, presets and the adaptive governor work, what was verified and what was
   not (no hardware GPU exists in the cloud VM).
-- `docs/PERF_REPORT.md` - simulation and 3D CPU measurements, including the 2026-12-18 late-game pass (year-200 and year-320 snapshots, exact result digests, 952/952 tests).
+- `docs/PERF_REPORT.md` - simulation and 3D CPU measurements, including the 2026-12-18 late-game and bookkeeping-spike passes (year-200 and year-320 snapshots, exact result digests, 998/998 tests).
 - `scripts/world3d/` - renderer (`world_view_3d.gd`), kits (`terrain_kit.gd`,
   `nature_kit.gd`, `building_kit.gd`, `character_kit.gd`, `mesh_kit.gd`) and shaders.
   District rivers from the simulation are carved into the 3D terrain as water channels that

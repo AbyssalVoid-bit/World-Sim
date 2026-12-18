@@ -253,7 +253,7 @@ window.
 The repository ships five headless Godot test entry points:
 
 ```bash
-# 952 data, simulation, causality, economy, diplomacy, war, armies, civil wars, Great Works,
+# 998 data, simulation, causality, economy, diplomacy, war, armies, civil wars, Great Works,
 # monuments, crown ambitions, determinism, save integrity, realism-doc, save/load and 400-year
 # soak checks (the soak runs three seeded 400-year worlds in parallel and took about 7–8 minutes
 # on the shared VM)
@@ -282,7 +282,7 @@ godot --headless --path . --script res://tests/perf_bench.gd
 
 See `docs/PERF_REPORT.md` for measured before/after results and the profiling method.
 
-Current result on Godot 4.8 Stable (Linux): **952 passed, 0 failed** (914 fast checks plus 38
+Current result on Godot 4.8 Stable (Linux): **998 passed, 0 failed** (960 fast checks plus 38
 soak checks, about 7–8 minutes on the shared VM), deep-system tests pass (**233 checks**), UI smoke
 and God UI smoke exit with **0 errors**. The suite covers:
 

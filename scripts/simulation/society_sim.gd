@@ -102,7 +102,7 @@ static func society_desc(sid: String) -> String:
 	return str(SOCIETY_DESCRIPTIONS.get(sid, ""))
 
 
-static func make_citizen(world: WorldState, civ: CivilizationState, s: SettlementState, rng: RandomNumberGenerator, age_range: Vector2i = Vector2i(18, 62)) -> Dictionary:
+static func make_citizen(world: WorldState, civ: CivilizationState, s: SettlementState, rng: RandomNumberGenerator, age_range: Vector2i = Vector2i(18, 62), faith_cache: Dictionary = {}) -> Dictionary:
 	var cid: int = world.next_citizen_id
 	world.next_citizen_id += 1
 	var class_id: String = _weighted_class(s.classes, rng)
@@ -116,34 +116,66 @@ static func make_citizen(world: WorldState, civ: CivilizationState, s: Settlemen
 	full_name = full_name.strip_edges()
 	var ident: Dictionary = CultureSim.ensure_identity(civ)
 	var traits: Array = []
-	var used: Dictionary = {}
 	for _i: int in range(3):
 		var t: String = TRAITS[rng.randi_range(0, TRAITS.size() - 1)]
-		if not used.has(t):
-			used[t] = true
+		if not traits.has(t):
 			traits.append(t)
 	var job_pool: Array = OCCUPATIONS_BY_CLASS.get(class_id, ["Villager"]) as Array
 	var job: String = str(job_pool[rng.randi_range(0, job_pool.size() - 1)])
-	var faith_id: int = ReligionSim.majority_id(civ)
-	var rels: Array[Dictionary] = ReligionSim.faith_breakdown(world, civ.religion_mix)
-	if rels.size() > 1 and rng.randf() < (1.0 - ReligionSim.majority_share(civ)) * 1.4:
-		faith_id = int(rels[1]["id"])
-	var rel_name: String = ReligionSim.religion_name(world, faith_id)
+	var fctx: Dictionary = faith_cache.get(civ.id, {})
+	if fctx.is_empty():
+		var base_faith: int = civ.religion_id
+		var base_maj_share: float = 1.0
+		var rel_mix: Dictionary = civ.religion_mix
+		if not rel_mix.is_empty():
+			var best: float = -1.0
+			base_maj_share = 0.0
+			for rk: Variant in rel_mix:
+				var rv: float = float(rel_mix[rk])
+				if rv > best:
+					best = rv
+					base_faith = int(str(rk))
+				base_maj_share = maxf(base_maj_share, rv)
+			base_maj_share = clampf(base_maj_share, 0.0, 1.0)
+		var base_rels: Array[Dictionary] = ReligionSim.faith_breakdown(world, rel_mix)
+		var second_id: int = -1
+		if base_rels.size() > 1:
+			second_id = int(base_rels[1]["id"])
+		var base_rel: Dictionary = ReligionSim.religion_by_id(world, base_faith)
+		fctx = {
+			"faith_id": base_faith,
+			"maj_share": base_maj_share,
+			"second_id": second_id,
+			"has_second": base_rels.size() > 1,
+			"name": str(base_rel.get("name", "Unknown faith")) if not base_rel.is_empty() else "No faith",
+			"deity": str(base_rel.get("deity", "the divine")),
+		}
+		faith_cache[civ.id] = fctx
+	var faith_id: int = int(fctx["faith_id"])
+	var second_id: int = int(fctx["second_id"])
+	var has_second: bool = bool(fctx["has_second"])
+	var chosen_name: String = str(fctx["name"])
+	var chosen_deity: String = str(fctx["deity"])
+	if has_second and rng.randf() < (1.0 - float(fctx["maj_share"])) * 1.4:
+		faith_id = second_id
+		var chosen_rel: Dictionary = ReligionSim.religion_by_id(world, faith_id)
+		chosen_name = str(chosen_rel.get("name", "Unknown faith")) if not chosen_rel.is_empty() else "No faith"
+		chosen_deity = str(chosen_rel.get("deity", "the divine"))
 	var family: Array = []
 	if age >= 24 and rng.randf() < 0.7:
-		family.append("Spouse: " + NameGen.person_name(civ.culture_id, rng, dynasty).split(" ")[0])
+		family.append("Spouse: " + NameGen.person_name(civ.culture_id, rng, dynasty).get_slice(" ", 0))
 	if age >= 30 and rng.randf() < 0.75:
 		var kids: int = rng.randi_range(1, 3)
 		for _k: int in range(kids):
-			family.append("Child: " + NameGen.person_name(civ.culture_id, rng, dynasty).split(" ")[0])
+			family.append("Child: " + NameGen.person_name(civ.culture_id, rng, dynasty).get_slice(" ", 0))
 	if family.is_empty():
-		family.append("Kin: " + NameGen.person_name(civ.culture_id, rng, dynasty).split(" ")[0])
+		family.append("Kin: " + NameGen.person_name(civ.culture_id, rng, dynasty).get_slice(" ", 0))
 	var loyal: String = LOYALTIES[rng.randi_range(0, LOYALTIES.size() - 1)]
 	var belief_groups: Array = ["work", "family", "realm"]
 	if float(civ.personality.get("piety", 0.5)) > 0.35 or rng.randf() < 0.5:
 		belief_groups.append("faith")
 	var beliefs: Array = []
-	beliefs.append("Believes in %s (%s)" % [str((ReligionSim.religion_by_id(world, faith_id) as Dictionary).get("deity", "the divine")), rel_name])
+	beliefs.append("Believes in %s (%s)" % [chosen_deity, chosen_name])
 	for _b: int in range(2):
 		beliefs.append(_pick_str(rng, BELIEF_SNIPPETS[_pick_str(rng, belief_groups)] as Array))
 	var wealth: float = float(s.wealth / maxf(1.0, s.population)) * rng.randf_range(0.35, 1.6) * (1.8 if class_id in ["landowners", "merchants"] else 1.0)
@@ -151,7 +183,7 @@ static func make_citizen(world: WorldState, civ: CivilizationState, s: Settlemen
 	var citizen: Dictionary = {
 		"id": cid, "name": full_name, "age": age, "class_id": class_id, "occupation": job,
 		"aspiration": aspiration, "personality": traits, "fear": FEARS[rng.randi_range(0, FEARS.size() - 1)],
-		"loyalty": loyal, "beliefs": beliefs, "religion_id": faith_id, "religion_name": rel_name,
+		"loyalty": loyal, "beliefs": beliefs, "religion_id": faith_id, "religion_name": chosen_name,
 		"culture": str(ident.get("name", civ.culture_name)), "wealth": wealth, "family": family,
 		"settlement_id": s.id, "civ_id": civ.id, "alive": true, "goal_progress": rng.randf_range(0.05, 0.3),
 		"history": ["Born in %s in Year %d." % [s.name, maxi(1, world.year - age)]],
@@ -171,21 +203,22 @@ static func _relationships_for(world: WorldState, civ: CivilizationState, s: Set
 		if n.alive and rng.randf() < 0.22 and out.size() < 3:
 			out.append("%s — %s" % [n.name, n.role_display().to_lower()])
 	if out.is_empty():
-		var peer: String = NameGen.person_name(civ.culture_id, rng).split(" ")[0]
+		var peer: String = NameGen.person_name(civ.culture_id, rng).get_slice(" ", 0)
 		out.append("%s — %s neighbour" % [peer, s.name])
 	out.append("%s — %s" % [str(ASPIRATIONS.get(str(_pick_str(rng, ["community", "faith", "leader"])), {}).get("name", "community")), "personal circle"])
 	return out
 
 
 static func _weighted_class(classes: Dictionary, rng: RandomNumberGenerator) -> String:
+	var ids: Array = GameData.CLASS_IDS
 	var total: float = 0.0
-	for cid: String in GameData.CLASS_IDS:
+	for cid: String in ids:
 		total += maxf(0.0, float(classes.get(cid, 0.0)))
 	if total <= 0.0:
 		return "farmers"
 	var roll: float = rng.randf() * total
 	var acc: float = 0.0
-	for cid2: String in GameData.CLASS_IDS:
+	for cid2: String in ids:
 		acc += maxf(0.0, float(classes.get(cid2, 0.0)))
 		if roll <= acc:
 			return cid2
@@ -429,13 +462,14 @@ static func annual_step(world: WorldState) -> void:
 		if w.active:
 			war_civs[w.attacker] = true
 			war_civs[w.defender] = true
+	var faith_cache: Dictionary = {}
 	for s: SettlementState in world.settlements:
 		if s.population < 1.0:
 			continue
 		var civ2: CivilizationState = world.civ(s.civ_id)
 		if civ2 == null or not civ2.alive:
 			continue
-		_life_step(world, civ2, s, rng, war_civs.has(civ2.id))
+		_life_step(world, civ2, s, rng, war_civs.has(civ2.id), faith_cache)
 	if Prof.enabled: Prof.add("society.life", _tlife)
 
 
@@ -448,9 +482,10 @@ static func _update_mobility(world: WorldState, civ: CivilizationState) -> void:
 			edu += float(s.services.get("education", 0.3)) * s.population
 			pop += s.population
 	edu /= maxf(1.0, pop)
-	var target: float = 0.28 + edu * 0.40 + (0.12 if civ.has_law("public_schooling") else 0.0) + (0.10 if civ.has_tech("printing_press") else 0.0)
-	target += 0.12 if civ.society_type in ["democratic", "merchant_republic", "industrial"] else -0.08 if civ.society_type in ["feudal", "aristocratic", "tribal", "clan"] else 0.0
-	if civ.has_law("land_reform"):
+	var target: float = 0.28 + edu * 0.40 + (0.12 if civ.laws.get("public_schooling", false) else 0.0) + (0.10 if civ.has_tech("printing_press") else 0.0)
+	var stype: String = civ.society_type
+	target += 0.12 if stype in ["democratic", "merchant_republic", "industrial"] else -0.08 if stype in ["feudal", "aristocratic", "tribal", "clan"] else 0.0
+	if civ.laws.get("land_reform", false):
 		target += 0.06
 	civ.social_mobility = clampf(civ.social_mobility + (clampf(target, 0.08, 0.88) - civ.social_mobility) * 0.10, 0.05, 0.95)
 
@@ -467,19 +502,24 @@ static func _update_class_wealth(world: WorldState, civ: CivilizationState, rng:
 	# in unequal societies; progressive taxation and mobility flatten the curve.
 	var inequality: float = 1.0 - civ.social_mobility
 	var base_wealth: Dictionary = _base_class_wealth()
+	var upper_cut: bool = bool(civ.laws.get("land_reform", false)) or bool(civ.laws.get("debt_relief", false))
+	var lower_boost: bool = bool(civ.laws.get("grain_dole", false)) or bool(civ.laws.get("public_health", false))
+	var merchant_rep: bool = civ.society_type == "merchant_republic"
+	var mobile: bool = civ.social_mobility > 0.5
+	var wal: Dictionary = civ.class_wealth
 	for cid: String in GameData.CLASS_IDS:
 		var base: float = float(base_wealth.get(cid, 1.0))
 		var drift: float = (rng.randf() - 0.5) * 0.03
 		var trend: float = 0.0
-		if cid in ["merchants", "landowners"]:
-			trend = 0.035 * inequality + (0.03 if civ.society_type == "merchant_republic" else 0.0)
-			if civ.has_law("land_reform") or civ.has_law("debt_relief"):
+		if cid == "merchants" or cid == "landowners":
+			trend = 0.035 * inequality + (0.03 if merchant_rep else 0.0)
+			if upper_cut:
 				trend -= 0.04
-		elif cid in ["laborers", "farmers"]:
-			trend = -0.025 * inequality + (0.035 if civ.social_mobility > 0.5 else 0.0)
-			if civ.has_law("grain_dole") or civ.has_law("public_health"):
+		elif cid == "laborers" or cid == "farmers":
+			trend = -0.025 * inequality + (0.035 if mobile else 0.0)
+			if lower_boost:
 				trend += 0.03
-		civ.class_wealth[cid] = clampf(float(civ.class_wealth.get(cid, base)) + trend + drift, 0.2, 6.0)
+		wal[cid] = clampf(float(wal.get(cid, base)) + trend + drift, 0.2, 6.0)
 	if production > 0.0 and world.year % 5 == 0 and rng.randf() < 0.25:
 		# A wealthy class funds something visible.
 		if float(civ.class_wealth.get("merchants", 1.0)) > 2.2:
@@ -490,7 +530,22 @@ static func _update_class_wealth(world: WorldState, civ: CivilizationState, rng:
 				civ.add_history({"year": world.year, "merchant_wealth": float(civ.class_wealth["merchants"])})
 
 
-static func _life_step(world: WorldState, civ: CivilizationState, s: SettlementState, rng: RandomNumberGenerator, at_war: bool) -> void:
+static func _life_bonuses(s: SettlementState, civ: CivilizationState, at_war: bool, has_school_or_library: bool, has_cropland: bool, has_sailing: bool, education_service: float, order_service: float, wealth_ratio_ok: bool, stability_gt_05: bool, stability_gt_045: bool, clergy_gt: bool, landowners_low: bool) -> Dictionary:
+	return {
+		"wealth": 0.05 if wealth_ratio_ok else 0.0,
+		"leader": 0.04 if stability_gt_05 and civ.legitimacy > 0.5 else 0.0,
+		"family": 0.06 if s.satisfaction > 0.5 and s.last_food_ratio > 0.85 else 0.0,
+		"scholar": 0.06 if education_service > 0.4 or has_school_or_library else 0.0,
+		"faith": 0.045 if clergy_gt or civ.religious_tolerance < 0.5 else 0.0,
+		"explore": 0.05 if s.trade_volume > 5.0 or has_sailing else 0.0,
+		"land": 0.035 if landowners_low or has_cropland else 0.0,
+		"military": 0.05 if civ.military > 0.0 and (at_war or civ.military > 30.0) else 0.0,
+		"community": 0.045 if s.satisfaction > 0.48 or s.infrastructure > 35.0 else 0.0,
+		"influence": 0.04 if stability_gt_045 and order_service > 0.4 else 0.0,
+	}
+
+
+static func _life_step(world: WorldState, civ: CivilizationState, s: SettlementState, rng: RandomNumberGenerator, at_war: bool, faith_cache: Dictionary = {}) -> void:
 	if s.citizens.is_empty():
 		_populate_citizens(world, civ, s, rng)
 	var has_school_or_library: bool = s.has_building("school") or s.has_building("library")
@@ -506,6 +561,13 @@ static func _life_step(world: WorldState, civ: CivilizationState, s: SettlementS
 	var clergy_gt: bool = civ.clergy_power > 0.3
 	var landowners_low: bool = float(civ.classes.get("landowners", 0.0)) < 0.2
 	var unrest_high: bool = civ.unrest > 0.55
+	var asp_bonus: Dictionary = _life_bonuses(s, civ, at_war, has_school_or_library, has_cropland, has_sailing, education_service, order_service, wealth_ratio_ok, stability_gt_05, stability_gt_045, clergy_gt, landowners_low)
+	var hardship_now: bool = s.satisfaction < 0.38 or s.last_food_ratio < 0.7 or unrest_high
+	var year_now: int = world.year
+	var s_name: String = s.name
+	var s_pop_den: float = maxf(1.0, s.population)
+	var civ_culture: String = civ.culture_id
+	var mobility_roll: float = 0.08 * civ.social_mobility
 	var keep: Array = []
 	for entry: Variant in s.citizens:
 		if typeof(entry) != TYPE_DICTIONARY:
@@ -513,8 +575,8 @@ static func _life_step(world: WorldState, civ: CivilizationState, s: SettlementS
 		var c: Dictionary = entry as Dictionary
 		if not bool(c.get("alive", true)):
 			continue
-		c["age"] = int(c.get("age", 30)) + 1
-		var age: int = int(c["age"])
+		var age: int = int(c.get("age", 30)) + 1
+		c["age"] = age
 		# Mortality and aging out of the representative roster.
 		var death_chance: float = 0.0
 		if age >= 55:
@@ -527,51 +589,24 @@ static func _life_step(world: WorldState, civ: CivilizationState, s: SettlementS
 			c["alive"] = false
 			var hist_v: Variant = c.get("history", [])
 			var hist: Array = hist_v if typeof(hist_v) == TYPE_ARRAY else []
-			hist.append("Year %d — Died at age %d in %s." % [world.year, age, s.name])
+			hist.append("Year %d — Died at age %d in %s." % [year_now, age, s_name])
 			c["history"] = hist
 			# A younger relative or neighbour takes their place in the roster.
-			var newcomer: Dictionary = make_citizen(world, civ, s, rng)
+			var newcomer: Dictionary = make_citizen(world, civ, s, rng, Vector2i(18, 62), faith_cache)
 			newcomer["family"] = (c.get("family", []) as Array).duplicate() if typeof(c.get("family")) == TYPE_ARRAY else []
 			keep.append(newcomer)
 			continue
-		# Aspiration progress responds to real settlement conditions.
+		# Aspiration progress responds to real settlement conditions. The bonus
+		# table is cached per settlement and refreshed after a milestone can alter
+		# local conditions.
 		var prog: float = float(c.get("goal_progress", 0.1))
 		var asp: String = str(c.get("aspiration", "community"))
 		var gain: float = 0.02 + rng.randf() * 0.04
-		match asp:
-			"wealth":
-				if wealth_ratio_ok:
-					gain += 0.05
-				c["wealth"] = float(c.get("wealth", 0.0)) + maxf(0.0, float(s.wealth) / maxf(1.0, s.population)) * 0.08
-			"leader":
-				if stability_gt_05 and civ.legitimacy > 0.5:
-					gain += 0.04
-			"family":
-				if s.satisfaction > 0.5 and s.last_food_ratio > 0.85:
-					gain += 0.06
-			"scholar":
-				if education_service > 0.4 or has_school_or_library:
-					gain += 0.06
-			"faith":
-				if clergy_gt or civ.religious_tolerance < 0.5:
-					gain += 0.045
-			"explore":
-				if s.trade_volume > 5.0 or has_sailing:
-					gain += 0.05
-			"land":
-				if landowners_low or has_cropland:
-					gain += 0.035
-			"military":
-				if civ.military > 0.0 and (at_war or civ.military > 30.0):
-					gain += 0.05
-			"community":
-				if s.satisfaction > 0.48 or s.infrastructure > 35.0:
-					gain += 0.045
-			"influence":
-				if stability_gt_045 and order_service > 0.4:
-					gain += 0.04
+		gain += float(asp_bonus.get(asp, 0.0))
+		if asp == "wealth":
+			c["wealth"] = float(c.get("wealth", 0.0)) + maxf(0.0, float(s.wealth) / s_pop_den) * 0.08
 		# Hardship stalls or reverses progress.
-		if s.satisfaction < 0.38 or s.last_food_ratio < 0.7 or unrest_high:
+		if hardship_now:
 			gain -= 0.07
 		prog = clampf(prog + gain, 0.0, 1.0)
 		c["goal_progress"] = prog
@@ -580,31 +615,35 @@ static func _life_step(world: WorldState, civ: CivilizationState, s: SettlementS
 			var fam_v: Variant = c.get("family", [])
 			var fam: Array = fam_v if typeof(fam_v) == TYPE_ARRAY else []
 			if fam.size() < 4 and age >= 22 and age <= 44 and asp == "family":
-				fam.append("Child: " + NameGen.person_name(civ.culture_id, rng, "").split(" ")[0])
+				fam.append("Child: " + NameGen.person_name(civ_culture, rng, "").get_slice(" ", 0))
 				c["family"] = fam
-				_append_citizen_history(c, "Year %d — Welcomed a new child." % world.year)
+				_append_citizen_history(c, "Year %d — Welcomed a new child." % year_now)
 		# Aspiration milestone: a life event grounded in the citizen's goal.
-		if prog >= 1.0 and not bool(c.get("aspiration_done", false)):
+		var asp_done: bool = bool(c.get("aspiration_done", false))
+		if prog >= 1.0 and not asp_done:
 			c["aspiration_done"] = true
+			asp_done = true
 			_citizen_fulfilled(world, civ, s, c, rng)
+			asp_bonus = _life_bonuses(s, civ, at_war, has_school_or_library, has_cropland, has_sailing, education_service, order_service, wealth_ratio_ok, stability_gt_05, stability_gt_045, clergy_gt, landowners_low)
+			hardship_now = s.satisfaction < 0.38 or s.last_food_ratio < 0.7 or unrest_high
 		# Ambition can shift after a milestone or after long frustration.
-		if bool(c.get("aspiration_done", false)) and rng.randf() < 0.15:
+		if asp_done and rng.randf() < 0.15:
 			var new_asp: String = _pick_str(rng, ASPIRATION_BY_CLASS.get(str(c.get("class_id", "farmers")), ["community"]) as Array)
 			if new_asp != asp:
 				c["aspiration"] = new_asp
 				c["goal_progress"] = 0.0
 				c["aspiration_done"] = false
-				_append_citizen_history(c, "Year %d — Turned from %s to a new aim: %s." % [world.year, aspiration_name(asp), aspiration_name(new_asp)])
+				_append_citizen_history(c, "Year %d — Turned from %s to a new aim: %s." % [year_now, aspiration_name(asp), aspiration_name(new_asp)])
 		# Rare upward mobility or office for high-achieving citizens.
-		if float(c["goal_progress"]) > 0.7 and rng.randf() < 0.08 * civ.social_mobility and str(c.get("class_id", "")) in ["farmers", "laborers", "artisans"]:
+		if float(c.get("goal_progress", 0.1)) > 0.7 and rng.randf() < mobility_roll and str(c.get("class_id", "")) in ["farmers", "laborers", "artisans"]:
 			var from_cls: String = str(c["class_id"])
 			var to_cls: String = "merchants" if from_cls == "artisans" else "artisans" if from_cls == "laborers" else "officials" if asp in ["leader", "influence"] else from_cls
 			if to_cls != from_cls:
 				c["class_id"] = to_cls
 				var occ: Array = OCCUPATIONS_BY_CLASS.get(to_cls, ["Villager"]) as Array
 				c["occupation"] = str(occ[rng.randi_range(0, occ.size() - 1)])
-				_append_citizen_history(c, "Year %d — Rose from %s to %s through %s." % [world.year, GameData.class_display(from_cls).to_lower(), GameData.class_display(to_cls).to_lower(), aspiration_name(asp).to_lower()])
-				civ.add_history({"year": world.year, "mobility": 1.0, "mobility_rate": civ.social_mobility})
+				_append_citizen_history(c, "Year %d — Rose from %s to %s through %s." % [year_now, GameData.class_display(from_cls).to_lower(), GameData.class_display(to_cls).to_lower(), aspiration_name(asp).to_lower()])
+				civ.add_history({"year": year_now, "mobility": 1.0, "mobility_rate": civ.social_mobility})
 		keep.append(c)
 	# Keep roster bounded; living citizens first.
 	if keep.size() > 6:

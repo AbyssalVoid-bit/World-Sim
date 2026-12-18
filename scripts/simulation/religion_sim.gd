@@ -1,5 +1,6 @@
 class_name ReligionSim
 extends RefCounted
+const Prof = preload("res://scripts/simulation/sim_profiler.gd")
 ## Living religious simulation: emergence, founders, deities, doctrines, texts,
 ## temples/holy sites, clergy, festivals, pilgrimage, conversion, tolerance,
 ## state religions, theocracies, secularisation, reforms, syncretism and schisms.
@@ -340,13 +341,13 @@ static func _align_settlement_faith(world: WorldState, civ: CivilizationState, n
 
 static func _sync_civ_majority(world: WorldState, civ: CivilizationState, silent: bool = true) -> void:
 	var old_id: int = civ.religion_id
-	var old_name: String = religion_name(world, old_id)
 	civ.religion_mix = normalize_mix(civ.religion_mix)
 	var maj: int = majority_id(civ)
 	civ.religion_id = maj
 	if civ.denomination_id < 0:
 		civ.denomination_id = 0
 	if old_id != maj and maj >= 0 and not silent:
+		var old_name: String = religion_name(world, old_id)
 		var new_rel: Dictionary = religion_by_id(world, maj)
 		var share: int = int(round(majority_share(civ) * 100.0))
 		world.record_event("religion", "%s turns to %s" % [civ.name, str(new_rel.get("name", "a new faith"))],
@@ -481,8 +482,10 @@ static func faith_breakdown(world: WorldState, mix: Dictionary) -> Array[Diction
 		var rid: int = int(str(k))
 		var r: Dictionary = religion_by_id(world, rid)
 		out.append({"id": rid, "name": str(r.get("name", "Folk belief")), "share": share})
-	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["share"]) > float(b["share"]))
+	if out.size() > 1:
+		out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["share"]) > float(b["share"]))
 	return out
+
 
 
 static func tension(civ: CivilizationState) -> float:
@@ -517,9 +520,11 @@ static func annual_step(world: WorldState) -> void:
 			continue
 		var sc: CivilizationState = world.civ(s.civ_id)
 		if sc != null and sc.alive:
+			var sfm: Dictionary = s.faith_mix
 			for k: Variant in sc.religion_mix:
-				s.faith_mix[str(k)] = float(s.faith_mix.get(str(k), 0.0)) * 0.7 + float(sc.religion_mix[k]) * 0.3
-			s.faith_mix = normalize_mix(s.faith_mix)
+				var ks: String = str(k)
+				sfm[ks] = float(sfm.get(ks, 0.0)) * 0.7 + float(sc.religion_mix[k]) * 0.3
+			s.faith_mix = normalize_mix(sfm)
 	# 2. Adherent counts and influence for each religion.
 	# Settlement populations do not change here, so sum them once per realm.
 	var civ_pop: Dictionary = {}
@@ -532,10 +537,11 @@ static func annual_step(world: WorldState) -> void:
 		civ_pop[civ2.id] = cp_total
 	for rel: Dictionary in world.religions:
 		var rid: int = int(rel.get("id", -1))
+		var rid_key: String = str(rid)
 		var adherents: float = 0.0
 		var followers: Array[CivilizationState] = []
 		for civ2: CivilizationState in alive_civs:
-			var share: float = float(civ2.religion_mix.get(str(rid), 0.0))
+			var share: float = float(civ2.religion_mix.get(rid_key, 0.0))
 			if share > 0.01:
 				var cp: float = float(civ_pop.get(civ2.id, 0.0))
 				adherents += cp * share
@@ -558,23 +564,22 @@ static func annual_step(world: WorldState) -> void:
 	for rel2: Dictionary in world.religions:
 		if festivals_this_year >= 2:
 			break
-		if _maybe_festival(world, rel2, rng):
+		if _maybe_festival(world, rel2, rng, alive_civs):
 			festivals_this_year += 1
 	for rel3: Dictionary in world.religions:
-		_maybe_pilgrimage(world, rel3, rng)
-	for civ3: CivilizationState in world.alive_civs():
+		_maybe_pilgrimage(world, rel3, rng, alive_civs)
+	for civ3: CivilizationState in alive_civs:
 		_maybe_religious_conflict(world, civ3, rng)
 	for rel4: Dictionary in world.religions:
-		_maybe_schism(world, rel4, rng)
+		_maybe_schism(world, rel4, rng, alive_civs)
 	for rel5: Dictionary in world.religions:
-		_maybe_reform(world, rel5, rng)
+		_maybe_reform(world, rel5, rng, alive_civs)
 	_maybe_emergence(world, rng)
 	_maybe_syncretism(world, rng)
 	_apply_religious_laws(world)
 
 
 static func _update_civ_religiosity(world: WorldState, civ: CivilizationState, rng: RandomNumberGenerator) -> void:
-	var rel: Dictionary = religion_by_id(world, civ.religion_id)
 	var edu: float = 0.0
 	var pop: float = 0.0
 	for sid: int in civ.settlement_ids:
@@ -614,19 +619,21 @@ static func _update_civ_religiosity(world: WorldState, civ: CivilizationState, r
 			civ.state_religion_id = civ.religion_id
 
 
-static func _followers_of(world: WorldState, rid: int) -> Array[CivilizationState]:
+static func _followers_of(world: WorldState, rid: int, alive_civs: Array[CivilizationState] = []) -> Array[CivilizationState]:
 	var out: Array[CivilizationState] = []
-	for civ: CivilizationState in world.alive_civs():
-		if float(civ.religion_mix.get(str(rid), 0.0)) >= 0.25:
+	var civs: Array[CivilizationState] = alive_civs if not alive_civs.is_empty() else world.alive_civs()
+	var rid_key: String = str(rid)
+	for civ: CivilizationState in civs:
+		if float(civ.religion_mix.get(rid_key, 0.0)) >= 0.25:
 			out.append(civ)
 	return out
 
 
-static func _maybe_festival(world: WorldState, rel: Dictionary, rng: RandomNumberGenerator) -> bool:
+static func _maybe_festival(world: WorldState, rel: Dictionary, rng: RandomNumberGenerator, alive_civs: Array[CivilizationState] = []) -> bool:
 	var rid: int = int(rel.get("id", -1))
 	if world.year - int(rel.get("last_festival_year", -999)) < 7:
 		return false
-	var followers: Array[CivilizationState] = _followers_of(world, rid)
+	var followers: Array[CivilizationState] = _followers_of(world, rid, alive_civs)
 	if followers.is_empty():
 		return false
 	var host: CivilizationState = followers[rng.randi_range(0, followers.size() - 1)]
@@ -651,14 +658,21 @@ static func _maybe_festival(world: WorldState, rel: Dictionary, rng: RandomNumbe
 	return true
 
 
-static func _maybe_pilgrimage(world: WorldState, rel: Dictionary, rng: RandomNumberGenerator) -> void:
+static func _maybe_pilgrimage(world: WorldState, rel: Dictionary, rng: RandomNumberGenerator, alive_civs: Array[CivilizationState] = []) -> void:
 	if world.year - int(rel.get("last_pilgrimage_year", -999)) < 9:
 		return
-	var followers: Array[CivilizationState] = _followers_of(world, int(rel.get("id", -1)))
 	var sites_v: Variant = rel.get("holy_sites", [])
 	var sites: Array = sites_v if typeof(sites_v) == TYPE_ARRAY else []
-	if sites.is_empty() or (followers.size() < 2 and float(rel.get("influence", 0.0)) < 42.0):
+	if sites.is_empty():
 		return
+	var influence: float = float(rel.get("influence", 0.0))
+	var followers: Array[CivilizationState] = []
+	var followers_known: bool = false
+	if influence < 42.0:
+		followers = _followers_of(world, int(rel.get("id", -1)), alive_civs)
+		followers_known = true
+		if followers.size() < 2:
+			return
 	if rng.randf() > 0.45:
 		return
 	var site: SettlementState = null
@@ -669,8 +683,12 @@ static func _maybe_pilgrimage(world: WorldState, rel: Dictionary, rng: RandomNum
 	if site == null:
 		return
 	var site_civ: CivilizationState = world.civ(site.civ_id)
-	if followers.size() < 2 and site_civ == null:
-		return
+	if site_civ == null:
+		if not followers_known:
+			followers = _followers_of(world, int(rel.get("id", -1)), alive_civs)
+			followers_known = true
+		if followers.size() < 2:
+			return
 	rel["last_pilgrimage_year"] = world.year
 	var visitors: float = site.population * 0.04 + 20.0
 	site.wealth += visitors * 0.6
@@ -690,10 +708,11 @@ static func _maybe_pilgrimage(world: WorldState, rel: Dictionary, rng: RandomNum
 static func _maybe_religious_conflict(world: WorldState, civ: CivilizationState, rng: RandomNumberGenerator) -> void:
 	if world.year - int(civ.culture_identity.get("last_religious_conflict_year", -999)) < 9:
 		return
-	var tens: float = tension(civ)
+	var maj_share: float = majority_share(civ)
+	var tens: float = clampf((1.0 - maj_share) * (1.0 - civ.religious_tolerance) * 1.6 + civ.clergy_power * 0.12 * (1.0 - civ.religious_tolerance), 0.0, 1.0)
 	if tens < 0.20 or civ.religious_tolerance > 0.62:
 		return
-	if majority_share(civ) > 0.86:
+	if maj_share > 0.86:
 		return
 	if rng.randf() > 0.26 + tens * 0.4:
 		return
@@ -726,11 +745,11 @@ static func _maybe_religious_conflict(world: WorldState, civ: CivilizationState,
 			civ.relation_reasons[str(other.id)] = reasons.slice(maxi(0, reasons.size() - 4))
 
 
-static func _maybe_schism(world: WorldState, rel: Dictionary, rng: RandomNumberGenerator) -> void:
+static func _maybe_schism(world: WorldState, rel: Dictionary, rng: RandomNumberGenerator, alive_civs: Array[CivilizationState] = []) -> void:
 	var rid: int = int(rel.get("id", -1))
 	if world.year - int(rel.get("last_schism_year", -999)) < 32:
 		return
-	var followers: Array[CivilizationState] = _followers_of(world, rid)
+	var followers: Array[CivilizationState] = _followers_of(world, rid, alive_civs)
 	if followers.size() < 2 or float(rel.get("influence", 0.0)) < 26.0:
 		return
 	var host: CivilizationState = null
@@ -795,21 +814,26 @@ static func _maybe_schism(world: WorldState, rel: Dictionary, rng: RandomNumberG
 	rel["history"] = (rel.get("history", []) as Array) + ["Year %d — %s broke away in %s." % [world.year, dname, host.name]]
 
 
-static func _maybe_reform(world: WorldState, rel: Dictionary, rng: RandomNumberGenerator) -> void:
+static func _maybe_reform(world: WorldState, rel: Dictionary, rng: RandomNumberGenerator, alive_civs: Array[CivilizationState] = []) -> void:
 	var rid: int = int(rel.get("id", -1))
 	if world.year - int(rel.get("last_reform_year", -999)) < 36:
 		return
-	var followers: Array[CivilizationState] = _followers_of(world, rid)
+	var followers: Array[CivilizationState] = _followers_of(world, rid, alive_civs)
 	if followers.is_empty():
 		return
 	var reformer: CivilizationState = null
 	for c: CivilizationState in followers:
+		if c.religious_tolerance <= 0.45:
+			continue
+		if c.secularism > 0.35:
+			reformer = c
+			break
 		var edu: float = 0.0
 		for sid: int in c.settlement_ids:
 			var s: SettlementState = world.settlement(sid)
 			if s != null:
 				edu = maxf(edu, float(s.services.get("education", 0.3)))
-		if (c.secularism > 0.35 or edu > 0.55) and c.religious_tolerance > 0.45:
+		if edu > 0.55:
 			reformer = c
 			break
 	if reformer == null or rng.randf() > 0.40:
@@ -890,6 +914,8 @@ static func _maybe_syncretism(world: WorldState, rng: RandomNumberGenerator) -> 
 	if world.year - world.last_emergence_year < 10:
 		return
 	for civ: CivilizationState in world.alive_civs():
+		if civ.religion_mix.size() < 2:
+			continue
 		var rels: Array[Dictionary] = faith_breakdown(world, civ.religion_mix)
 		if rels.size() < 2:
 			continue

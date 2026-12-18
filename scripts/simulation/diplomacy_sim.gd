@@ -342,38 +342,57 @@ static func _trade_reachable_raw(world: WorldState, a: CivilizationState, b: Civ
 	var range_b: float = Effects.sea_trade_range(b)
 	var sea_limit: float = maxf(range_a, range_b) + 4.0
 	var sea_ok: bool = range_a > 0.0 and range_b > 0.0
-	var coast_a: Dictionary = {}
-	var coast_b: Dictionary = {}
 	var regs: Array[RegionState] = world.regions
-	var ax_a: Dictionary = {}
-	var ax_b: Dictionary = {}
-	var y_a: Dictionary = {}
-	var y_b: Dictionary = {}
+	var a_rid: Array[int] = []
+	var a_coast: Array[bool] = []
+	var a_ax: Array[float] = []
+	var a_y: Array[float] = []
+	var a_coord: Array[bool] = []
 	for x: SettlementState in sa:
-		coast_a[x.id] = world.is_coastal(x.region_id)
-		var xr: RegionState = world.region(x.region_id)
+		a_rid.append(x.region_id)
+		a_coast.append(world.is_coastal(x.region_id))
+		var xr: RegionState = regs[x.region_id] if x.region_id >= 0 and x.region_id < regs.size() else null
 		if xr != null:
-			ax_a[x.id] = float(xr.x) + 0.5 * float(xr.y & 1)
-			y_a[x.id] = float(xr.y)
+			a_ax.append(float(xr.x) + 0.5 * float(xr.y & 1))
+			a_y.append(float(xr.y))
+			a_coord.append(true)
+		else:
+			a_ax.append(0.0)
+			a_y.append(0.0)
+			a_coord.append(false)
+	var b_rid: Array[int] = []
+	var b_coast: Array[bool] = []
+	var b_ax: Array[float] = []
+	var b_y: Array[float] = []
+	var b_coord: Array[bool] = []
 	for y: SettlementState in sb:
-		coast_b[y.id] = world.is_coastal(y.region_id)
-		var yr: RegionState = world.region(y.region_id)
+		b_rid.append(y.region_id)
+		b_coast.append(world.is_coastal(y.region_id))
+		var yr: RegionState = regs[y.region_id] if y.region_id >= 0 and y.region_id < regs.size() else null
 		if yr != null:
-			ax_b[y.id] = float(yr.x) + 0.5 * float(yr.y & 1)
-			y_b[y.id] = float(yr.y)
-	for x: SettlementState in sa:
-		for y: SettlementState in sb:
-			var ld: int = world.land_distance(x.region_id, y.region_id, int(land_reach) + 3)
+			b_ax.append(float(yr.x) + 0.5 * float(yr.y & 1))
+			b_y.append(float(yr.y))
+			b_coord.append(true)
+		else:
+			b_ax.append(0.0)
+			b_y.append(0.0)
+			b_coord.append(false)
+	var land_depth: int = int(land_reach) + 3
+	for ia: int in range(sa.size()):
+		var x_rid: int = a_rid[ia]
+		for ib: int in range(sb.size()):
+			var y_rid: int = b_rid[ib]
+			var ld: int = world.land_distance(x_rid, y_rid, land_depth)
 			if ld >= 0 and float(ld) <= land_reach:
 				return true
-			if sea_ok and bool(coast_a.get(x.id, false)) and bool(coast_b.get(y.id, false)):
+			if sea_ok and a_coast[ia] and b_coast[ib]:
 				var dist: float = 9999.0
-				if ax_a.has(x.id) and ax_b.has(y.id):
-					var dx: float = float(ax_a[x.id]) - float(ax_b[y.id])
-					var dy: float = (float(y_a[x.id]) - float(y_b[y.id])) * 0.8660254
+				if a_coord[ia] and b_coord[ib]:
+					var dx: float = a_ax[ia] - b_ax[ib]
+					var dy: float = (a_y[ia] - b_y[ib]) * 0.8660254
 					dist = sqrt(dx * dx + dy * dy)
 				else:
-					dist = world.hex_distance(x.region_id, y.region_id)
+					dist = world.hex_distance(x_rid, y_rid)
 				if dist <= sea_limit:
 					return true
 	return false

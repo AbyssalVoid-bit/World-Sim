@@ -55,6 +55,7 @@ var _trade_partners: Dictionary = {}
 var _trade_partners_sig: String = ""
 var _trade_partner_sets: Dictionary = {}
 var _fast_land_dist_cache: Dictionary = {}
+var _fast_land_dist_full_cache: Dictionary = {}
 var _army_order_cost_cache: Dictionary = {}
 var _owned_reach_cache: Dictionary = {}
 var _owned_regions_cache: Dictionary = {}
@@ -77,6 +78,7 @@ var _two_ring_cache: Dictionary = {}
 # Non-serialized lookup caches. Rebuilt lazily when the underlying lists change.
 var _settlement_index: Dictionary = {}
 var _land_neighbors_cache: Dictionary = {}
+var _coastal_cache: Dictionary = {}
 var _army_path_cache: Dictionary = {}
 
 const MONTH_NAMES: Array[String] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
@@ -188,14 +190,18 @@ func land_neighbors(rid: int) -> Array[int]:
 
 
 func is_coastal(rid: int) -> bool:
+	if _coastal_cache.has(rid):
+		return bool(_coastal_cache[rid])
 	var r: RegionState = region(rid)
-	if r == null or not r.land:
-		return false
-	for nid: int in r.neighbors:
-		var n: RegionState = region(nid)
-		if n != null and not n.land and not n.lake:
-			return true
-	return false
+	var result: bool = false
+	if r != null and r.land:
+		for nid: int in r.neighbors:
+			var n: RegionState = region(nid)
+			if n != null and not n.land and not n.lake:
+				result = true
+				break
+	_coastal_cache[rid] = result
+	return result
 
 
 func is_lake_adjacent(rid: int) -> bool:
@@ -238,43 +244,64 @@ func land_distance(from_rid: int, to_rid: int, max_depth: int = 99) -> int:
 
 
 func land_distances_fast(from_rid: int, max_depth: int) -> PackedInt32Array:
-	# Array-backed breadth-first distance table for hot reach checks. Cached per
-	# source region and rebuilt only when a deeper horizon is requested or the
-	# terrain changes. Distances beyond max_depth stay -1.
-	var hit: Variant = _fast_land_dist_cache.get(from_rid)
-	if hit != null and int((hit as Array)[1]) >= max_depth:
-		return (hit as Array)[0]
+	# Array-backed breadth-first distance table for hot reach checks. The full
+	# connected-component table is cached once per source region, then each
+	# requested depth gets its own exact truncated copy. Distances beyond
+	# max_depth stay -1, even when a deeper table was requested first. Both
+	# caches are cleared on terrain edits.
 	var n: int = regions.size()
-	var dist: PackedInt32Array = PackedInt32Array()
-	dist.resize(n)
-	dist.fill(-1)
-	var a: RegionState = region(from_rid)
-	if a != null and a.land:
-		dist[from_rid] = 0
-		var queue: PackedInt32Array = PackedInt32Array()
-		queue.resize(n)
-		queue[0] = from_rid
-		var head: int = 0
-		var tail: int = 1
-		var neighbor_cache: Dictionary = _land_neighbors_cache
-		while head < tail:
-			var rid: int = queue[head]
-			head += 1
-			var cd: int = dist[rid]
-			if cd >= max_depth:
-				continue
-			var nd: int = cd + 1
-			var nbs: Array[int]
-			if neighbor_cache.has(rid):
-				nbs = neighbor_cache[rid]
-			else:
-				nbs = land_neighbors(rid)
-			for nid: int in nbs:
-				if dist[nid] < 0:
-					dist[nid] = nd
-					queue[tail] = nid
-					tail += 1
-	_fast_land_dist_cache[from_rid] = [dist, max_depth]
+	if from_rid < 0 or from_rid >= n:
+		var empty: PackedInt32Array = PackedInt32Array()
+		empty.resize(n)
+		empty.fill(-1)
+		return empty
+	if max_depth < -1:
+		max_depth = -1
+	var full: PackedInt32Array
+	if _fast_land_dist_full_cache.has(from_rid):
+		full = _fast_land_dist_full_cache[from_rid]
+	else:
+		full = PackedInt32Array()
+		full.resize(n)
+		full.fill(-1)
+		var a: RegionState = region(from_rid)
+		if a != null and a.land:
+			full[from_rid] = 0
+			var queue: PackedInt32Array = PackedInt32Array()
+			queue.resize(n)
+			queue[0] = from_rid
+			var head: int = 0
+			var tail: int = 1
+			var neighbor_cache: Dictionary = _land_neighbors_cache
+			while head < tail:
+				var rid: int = queue[head]
+				head += 1
+				var nd: int = full[rid] + 1
+				var nbs: Array[int]
+				if neighbor_cache.has(rid):
+					nbs = neighbor_cache[rid]
+				else:
+					nbs = land_neighbors(rid)
+				for nid: int in nbs:
+					if full[nid] < 0:
+						full[nid] = nd
+						queue[tail] = nid
+						tail += 1
+		_fast_land_dist_full_cache[from_rid] = full
+	if max_depth >= n:
+		return full
+	var key: int = from_rid * 1000003 + max_depth
+	if _fast_land_dist_cache.has(key):
+		return _fast_land_dist_cache[key]
+	var dist: PackedInt32Array = full.duplicate()
+	for i: int in range(n):
+		var d: int = dist[i]
+		if d >= 0 and i != from_rid and d > max_depth:
+			dist[i] = -1
+	if max_depth < 0 and from_rid >= 0 and from_rid < n:
+		# A fresh shallow search still reports the source itself at distance 0.
+		dist[from_rid] = full[from_rid]
+	_fast_land_dist_cache[key] = dist
 	return dist
 
 
@@ -293,8 +320,11 @@ func invalidate_terrain(rid: int = -1) -> void:
 	_owned_regions_cache.clear()
 	_owned_regions_cache_rev = -1
 	_reach_cache.clear()
+	_settlement_plan_cache.clear()
 	_land_neighbors_cache.clear()
+	_coastal_cache.clear()
 	_fast_land_dist_cache.clear()
+	_fast_land_dist_full_cache.clear()
 	_army_order_cost_cache.clear()
 	_army_path_cache.clear()
 	_terrain_rev += 1
@@ -561,7 +591,10 @@ func set_region_owner(rid: int, new_owner: int, record: bool = true) -> void:
 	r.owner = new_owner
 	_border_cache.clear()
 	_border_counts_dirty = true
-	_region_count_cache.clear()
+	if _region_count_cache.has(old_owner):
+		_region_count_cache[old_owner] = maxi(0, int(_region_count_cache[old_owner]) - 1)
+	if new_owner >= 0 and _region_count_cache.has(new_owner):
+		_region_count_cache[new_owner] = int(_region_count_cache[new_owner]) + 1
 	_owner_rev += 1
 	_trade_partners_sig = ""
 	_trade_partner_sets = {}
@@ -925,8 +958,12 @@ static func from_dict(d: Dictionary) -> WorldState:
 		w.rng_states[str(k)] = str(d["rng_states"][k])
 	w._rngs.clear()
 	w._settlement_index.clear()
+	w._settlement_plan_cache.clear()
 	w._land_neighbors_cache.clear()
+	w._fast_land_dist_cache.clear()
+	w._fast_land_dist_full_cache.clear()
 	w._army_path_cache.clear()
+	w._army_order_cost_cache.clear()
 	w._trade_partners.clear()
 	w._trade_partners_sig = ""
 	w._owned_reach_cache.clear()

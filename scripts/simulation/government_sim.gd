@@ -197,8 +197,12 @@ static func _consider_constitutional_change(world: WorldState, civ: Civilization
 	var from_gov: String = civ.government
 	var to_gov: String = ""
 	var cause: String = ""
-	var edu: float = _average_education(world, civ)
-	var pop: float = _civ_pop(world, civ)
+	var edu: float = 0.0
+	var pop: float = 0.0
+	if from_gov == "feudal_monarchy":
+		pop = _civ_pop(world, civ)
+	elif from_gov in ["monarchy", "oligarchy", "republic", "theocracy"]:
+		edu = _average_education(world, civ)
 	# Peaceful evolution follows real social and intellectual conditions.
 	if from_gov in ["tribal_confederation", "clan_chiefdom"] and civ.settlement_ids.size() >= 3 and civ.has_tech("writing") and civ.treasury > 70.0:
 		to_gov = "feudal_monarchy" if float(civ.classes.get("landowners", 0.0)) > 0.09 else "monarchy"

@@ -29,9 +29,15 @@ static func _update_politics(world: WorldState, civ: CivilizationState) -> void:
 	var total_pop: float = 0.0
 	var sat_sum: float = 0.0
 	var food_sum: float = 0.0
+	var over_n: int = 0
+	var over_pop: float = 0.0
 	for sid: int in civ.settlement_ids:
 		var s: SettlementState = world.settlement(sid)
-		if s == null or s.civ_id != civ.id or s.population < 1.0:
+		if s == null or s.civ_id != civ.id:
+			continue
+		over_n += 1
+		over_pop += s.population
+		if s.population < 1.0:
 			continue
 		sat_sum += s.satisfaction * s.population
 		food_sum += s.last_food_ratio * s.population
@@ -42,7 +48,9 @@ static func _update_politics(world: WorldState, civ: CivilizationState) -> void:
 	# Class shares may come from saved games created before classes existed.
 	if civ.classes.is_empty():
 		civ.classes = PopulationSim.CLASS_BASE_SHARES.duplicate()
-	var over: float = overstretch(world, civ)
+	var over_regions: int = world.region_count(civ.id)
+	var over_load: float = 1.5 * float(over_n) + over_pop * 0.0015 + float(over_regions) * 0.04
+	var over: float = clampf(over_load / maxf(civ.admin_capacity, 0.5) - 1.0, 0.0, 1.0)
 	var expectations: float = _class_spread(civ)
 	# Legitimacy drifts toward what current conditions justify.
 	var legit_target: float = 0.34 + civ.modifier("legitimacy") + civ.modifier("stability") * 0.2
@@ -93,45 +101,53 @@ static func _class_spread(civ: CivilizationState) -> float:
 
 
 static func _update_factions(civ: CivilizationState) -> void:
-	var powers: Dictionary = {}
+	var ids: Array = GameData.CLASS_IDS
+	var classes: Dictionary = civ.classes
+	var sats: Dictionary = civ.class_satisfaction
+	var gov: String = civ.government
+	var law_land_reform: bool = bool(civ.laws.get("land_reform", false))
+	var law_schooling: bool = bool(civ.laws.get("public_schooling", false))
+	var law_dole: bool = bool(civ.laws.get("grain_dole", false))
+	var raw_arr: Array[float] = []
 	var total: float = 0.0
-	for cid: String in GameData.CLASS_IDS:
-		var share: float = float(civ.classes.get(cid, 0.0))
+	for cid: String in ids:
+		var share: float = float(classes.get(cid, 0.0))
 		var infl: float = float(FACTION_INFLUENCE.get(cid, 1.0))
 		var gov_bonus: float = 1.0
-		match cid:
-			"landowners":
-				if civ.government == "oligarchy" or civ.government == "monarchy":
-					gov_bonus = 1.25
-				elif civ.has_law("land_reform"):
-					gov_bonus = 0.8
-			"merchants":
-				if civ.government in ["republic", "oligarchy", "city_state"]:
-					gov_bonus = 1.25
-			"officials":
-				if civ.government in ["monarchy", "theocracy", "oligarchy"]:
-					gov_bonus = 1.2
-			"scholars":
-				if civ.has_law("public_schooling"):
-					gov_bonus = 1.15
-			"laborers":
-				if civ.has_law("grain_dole"):
-					gov_bonus = 1.1
-			"farmers":
-				if civ.has_law("land_reform"):
-					gov_bonus = 1.15
+		if cid == "landowners":
+			if gov == "oligarchy" or gov == "monarchy":
+				gov_bonus = 1.25
+			elif law_land_reform:
+				gov_bonus = 0.8
+		elif cid == "merchants":
+			if gov in ["republic", "oligarchy", "city_state"]:
+				gov_bonus = 1.25
+		elif cid == "officials":
+			if gov in ["monarchy", "theocracy", "oligarchy"]:
+				gov_bonus = 1.2
+		elif cid == "scholars":
+			if law_schooling:
+				gov_bonus = 1.15
+		elif cid == "laborers":
+			if law_dole:
+				gov_bonus = 1.1
+		elif cid == "farmers":
+			if law_land_reform:
+				gov_bonus = 1.15
 		var raw: float = share * infl * gov_bonus
-		powers[cid] = raw
+		raw_arr.append(raw)
 		total += raw
 	if total <= 0.0:
 		return
-	for cid: String in GameData.CLASS_IDS:
-		var entry: Dictionary = civ.factions.get(cid, {})
+	var factions: Dictionary = civ.factions
+	for i: int in range(ids.size()):
+		var cid: String = ids[i]
+		var entry: Dictionary = factions.get(cid, {})
 		if entry.is_empty():
 			entry = {"power": 0.0, "loyalty": 0.5, "interest": str(FACTION_INTERESTS.get(cid, ""))}
-			civ.factions[cid] = entry
-		entry["power"] = float(powers.get(cid, 0.0)) / total
-		entry["loyalty"] = float(civ.class_satisfaction.get(cid, 0.5))
+			factions[cid] = entry
+		entry["power"] = raw_arr[i] / total
+		entry["loyalty"] = float(sats.get(cid, 0.5))
 
 
 static func _update_military(world: WorldState, civ: CivilizationState, total_pop: float) -> void:
@@ -286,28 +302,32 @@ static func annual_step(world: WorldState) -> void:
 		_refresh_factions_events(world, civ)
 		if civ.crisis_months >= 9:
 			_handle_crisis(world, civ)
-		for lid: String in civ.laws:
-			pass
 		# Keep law cooldown keys that belong to laws clean.
-		for lid: String in GameData.laws:
-			if civ.law_cooldowns.has(lid) and float(civ.law_cooldowns[lid]) <= float(world.tick_count):
-				civ.law_cooldowns.erase(lid)
+		if not civ.law_cooldowns.is_empty():
+			var tick_f: float = float(world.tick_count)
+			var cooldowns: Dictionary = civ.law_cooldowns
+			for lid: String in GameData.laws:
+				if cooldowns.has(lid) and float(cooldowns[lid]) <= tick_f:
+					cooldowns.erase(lid)
 	# Also age governors (settlement-level) and replace the dead.
+	var politics_rng: RandomNumberGenerator = null
 	for s: SettlementState in world.settlements:
 		if s.population < 1.0 or s.governor == null:
 			continue
 		var civ: CivilizationState = world.civ(s.civ_id)
 		if civ == null or not civ.alive:
 			continue
+		if politics_rng == null:
+			politics_rng = world.rng("politics")
 		s.governor.age += 1
 		var death_chance: float = 0.0
 		if s.governor.age >= 48:
 			death_chance = clampf((float(s.governor.age) - 44.0) * 0.011, 0.0, 0.6)
 		if s.governor.traits.has("ailing"):
 			death_chance += 0.05
-		if world.rng("politics").randf() < death_chance:
+		if politics_rng.randf() < death_chance:
 			var old_name: String = s.governor.name
-			s.governor = NotableFactory.governor(world, civ, world.rng("politics"))
+			s.governor = NotableFactory.governor(world, civ, politics_rng)
 			world.record_event("politics", "New governor for %s" % s.name, "%s succeeds %s as governor of %s." % [s.governor.name, old_name, s.name], 1, {
 				"region_id": s.region_id, "settlement_id": s.id, "civ_ids": [civ.id],
 				"causes": ["Governor %s died at the age of %d." % [old_name, int(age_before_death(s.governor))]],

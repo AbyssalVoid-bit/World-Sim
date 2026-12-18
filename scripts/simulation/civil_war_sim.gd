@@ -60,26 +60,30 @@ static func _seed_discontent(world: WorldState, civ: CivilizationState, s: Settl
 	score += s.unrest * 0.5 + (1.0 - s.satisfaction) * 0.35
 	score += _faith_minority_share(world, civ, s) * 0.3
 	score += _culture_minority_share(civ, s) * 0.2
-	var cap: SettlementState = world.settlement(civ.capital_id)
-	if cap != null:
-		var d: int = -1
-		if cap_row.size() > 0:
-			if s.region_id >= 0 and s.region_id < cap_row.size():
-				d = cap_row[s.region_id]
-				if d < 0 or d > 40:
-					d = -1
-		else:
+	var d: int = -1
+	if cap_row.size() > 0:
+		if s.region_id >= 0 and s.region_id < cap_row.size():
+			d = cap_row[s.region_id]
+			if d < 0 or d > 40:
+				d = -1
+	else:
+		var cap: SettlementState = world.settlement(civ.capital_id)
+		if cap != null:
 			d = world.land_distance(s.region_id, cap.region_id, 40)
-		if d > 0:
-			score += minf(0.2, float(d) * 0.015)
+	if d > 0:
+		score += minf(0.2, float(d) * 0.015)
 	return score
 
 
-static func _pick_seed(world: WorldState, civ: CivilizationState, preferred_sid: int = -1, preferred_rid: int = -1, cap_row: PackedInt32Array = PackedInt32Array()) -> SettlementState:
+static func _pick_seed(world: WorldState, civ: CivilizationState, preferred_sid: int = -1, preferred_rid: int = -1, cap_row: PackedInt32Array = PackedInt32Array(), known: Array = []) -> SettlementState:
 	var settlements: Array[SettlementState] = []
-	for s: SettlementState in world.settlements:
-		if s.civ_id == civ.id and s.population > 0.0:
+	if not known.is_empty():
+		for s: SettlementState in known:
 			settlements.append(s)
+	else:
+		for s: SettlementState in world.settlements:
+			if s.civ_id == civ.id and s.population > 0.0:
+				settlements.append(s)
 	if settlements.is_empty():
 		return null
 	if preferred_sid >= 0:
@@ -128,15 +132,15 @@ static func _analyze(world: WorldState, civ: CivilizationState, seed: Settlement
 		reasons.append("Faith tension is %d%% and %s holds a %d%% minority under %d%% toleration." % [int(round(civ.religious_tension * 100.0)), seed.name if seed != null else "the province", int(round(alien * 100.0)), int(round(civ.religious_tolerance * 100.0))])
 	var auto_pen: float = 0.0
 	if seed != null:
-		var cap: SettlementState = world.settlement(civ.capital_id)
 		var dist: int = 0
-		if cap != null:
-			if cap_row.size() > 0:
-				if seed.region_id >= 0 and seed.region_id < cap_row.size():
-					dist = cap_row[seed.region_id]
-					if dist < 0 or dist > 40:
-						dist = -1
-			else:
+		if cap_row.size() > 0:
+			if seed.region_id >= 0 and seed.region_id < cap_row.size():
+				dist = cap_row[seed.region_id]
+				if dist < 0 or dist > 40:
+					dist = -1
+		else:
+			var cap: SettlementState = world.settlement(civ.capital_id)
+			if cap != null:
 				dist = world.land_distance(seed.region_id, cap.region_id, 40)
 		auto_pen = seed.unrest * 0.3 + _culture_minority_share(civ, seed) * 0.35 + maxf(0.0, float(dist) - 2) * 0.02
 		if ["centralized_empire", "monarchy", "feudal_monarchy", "dictatorship"].has(civ.government):
@@ -214,12 +218,12 @@ static func _analyze(world: WorldState, civ: CivilizationState, seed: Settlement
 	}
 
 
-static func revolt_risk_breakdown(world: WorldState, civ: CivilizationState) -> Dictionary:
+static func revolt_risk_breakdown(world: WorldState, civ: CivilizationState, known: Array = []) -> Dictionary:
 	if civ == null or not civ.alive or civ.is_rebel:
 		return {"risk": 0.0, "cause": "", "cause_label": "", "reasons": [], "seed": null}
 	var cap: SettlementState = world.settlement(civ.capital_id)
 	var cap_row: PackedInt32Array = world.land_distances_fast(cap.region_id, 40) if cap != null else PackedInt32Array()
-	var seed: SettlementState = _pick_seed(world, civ, -1, -1, cap_row)
+	var seed: SettlementState = _pick_seed(world, civ, -1, -1, cap_row, known)
 	return _analyze(world, civ, seed, cap_row)
 
 
@@ -251,6 +255,14 @@ static func annual_step(world: WorldState) -> void:
 			active_total += 1
 	if active_total >= 2:
 		return
+	var by_civ: Dictionary = {}
+	for s: SettlementState in world.settlements:
+		if s.population > 0.0:
+			var bucket: Variant = by_civ.get(s.civ_id)
+			if bucket == null:
+				bucket = []
+				by_civ[s.civ_id] = bucket
+			(bucket as Array).append(s)
 	for civ: CivilizationState in world.civs:
 		if not civ.alive or civ.is_rebel:
 			continue
@@ -260,7 +272,7 @@ static func annual_step(world: WorldState) -> void:
 			continue
 		if active_revolt_for(world, civ.id) != null:
 			continue
-		var info: Dictionary = revolt_risk_breakdown(world, civ)
+		var info: Dictionary = revolt_risk_breakdown(world, civ, by_civ.get(civ.id, []))
 		if float(info["risk"]) < REVOLT_THRESHOLD:
 			continue
 		var seed: SettlementState = info["seed"]

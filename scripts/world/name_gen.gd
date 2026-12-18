@@ -17,21 +17,34 @@ static func world_name(rng: RandomNumberGenerator) -> String:
 	return "Eldoria"
 
 
+static var _syl_version: int = -1
+static var _syl_cache: Dictionary = {}
+
+
 static func _civ_def(culture_id: String) -> Dictionary:
 	return GameData.cultures.get(culture_id, {})
 
 
+static func _syl_arrays(culture_id: String) -> Dictionary:
+	if _syl_version != GameData.data_version:
+		_syl_version = GameData.data_version
+		_syl_cache = {}
+		for cid: Variant in GameData.cultures:
+			var def: Dictionary = GameData.cultures[cid]
+			var syl_v: Variant = def.get("syllables", {})
+			_syl_cache[str(cid)] = syl_v if typeof(syl_v) == TYPE_DICTIONARY else {}
+	return _syl_cache.get(culture_id, {})
+
+
 static func _syllable(culture_id: String, key: String) -> String:
-	var syl: Dictionary = _civ_def(culture_id).get("syllables", {})
-	var arr: Array = syl.get(key, [])
+	var arr: Array = _syl_arrays(culture_id).get(key, [])
 	if arr.is_empty():
 		return ""
 	return str(arr[randi() % arr.size()])
 
 
 static func _pick_syl(rng: RandomNumberGenerator, culture_id: String, key: String) -> String:
-	var syl: Dictionary = _civ_def(culture_id).get("syllables", {})
-	var arr: Array = syl.get(key, [])
+	var arr: Array = _syl_arrays(culture_id).get(key, [])
 	if arr.is_empty():
 		return "a"
 	return str(arr[rng.randi_range(0, arr.size() - 1)])
@@ -98,15 +111,17 @@ static func dynasty_name(culture_id: String, rng: RandomNumberGenerator) -> Stri
 
 
 static func person_name(culture_id: String, rng: RandomNumberGenerator, dynasty: String = "") -> String:
-	var first: String = str(GameData.given_names[rng.randi_range(0, GameData.given_names.size() - 1)]) if not GameData.given_names.is_empty() else "Ari"
+	var given: Array = GameData.given_names
+	var epithets: Array = GameData.epithets
+	var first: String = str(given[rng.randi_range(0, given.size() - 1)]) if not given.is_empty() else "Ari"
 	# Occasionally use a culture-flavored first name instead of the shared pool.
 	if rng.randf() < 0.35:
 		first = _title_case(_pick_syl(rng, culture_id, "start") + _pick_syl(rng, culture_id, "mid"))
-	var epithet: String = str(GameData.epithets[rng.randi_range(0, GameData.epithets.size() - 1)]) if not GameData.epithets.is_empty() else ""
+	var epithet: String = str(epithets[rng.randi_range(0, epithets.size() - 1)]) if not epithets.is_empty() else ""
 	var use_epithet: bool = rng.randf() < 0.55
 	var full: String = first
 	if dynasty != "":
-		full = "%s %s" % [first, dynasty]
+		full = first + " " + dynasty
 	if use_epithet and epithet != "":
 		full += " " + epithet
 	return full

@@ -10,6 +10,17 @@ const SoakCore = preload("res://tests/soak_core.gd")
 const WarChecks = preload("res://tests/war_checks.gd")
 const WORK_TEST_GOODS: Array[String] = ["timber", "stone", "lumber", "building_materials", "tools", "clay", "iron", "pottery", "furniture", "clothing", "bread", "grain", "vegetables", "livestock"]
 
+
+class _HudStubApp extends Node:
+	var world: WorldState = null
+	var speed: int = 0
+
+	func player_civ() -> CivilizationState:
+		return null
+
+	func is_god() -> bool:
+		return false
+
 var passed: int = 0
 var failed: int = 0
 var current: String = ""
@@ -41,6 +52,7 @@ func _init() -> void:
 		["armies, battles and civil wars", Callable(self, "_test_military_and_revolts")],
 		["construction and founding", Callable(self, "_test_construction")],
 		["save, load, recovery, rejection", Callable(self, "_test_save_load")],
+		["bookkeeping cache regressions", Callable(self, "_test_bookkeeping_caches")],
 		["realism doc and version claims", Callable(self, "_test_realism_docs")],
 	]
 	# The 400-year historical soak is part of the normal suite; developers can
@@ -3161,9 +3173,9 @@ func _test_realism_docs() -> void:
 		"%d-row number table" % actual.size(),
 		"%d stored formula samples" % samples_parsed.size(),
 		"94-check realism-doc group",
-		"# 952 data",
-		"**952 passed, 0 failed**",
-		"914 fast checks plus 38",
+		"# 998 data",
+		"**998 passed, 0 failed**",
+		"960 fast checks plus 38",
 		"**233 checks**",
 	]
 	var readme_missing: Array[String] = []
@@ -3418,6 +3430,225 @@ func _test_realism_docs() -> void:
 		if not gd_c.contains(_realism_compact(str(pc["text"]))):
 			gd_missing.append(str(pc["name"]))
 	_ok(gd_missing.is_empty(), "GAME_DESIGN counts, bounds and formulas match live code (%d missing: %s)" % [gd_missing.size(), ", ".join(gd_missing)])
+
+
+func _reference_land_bfs(w: WorldState, from_rid: int, max_depth: int) -> PackedInt32Array:
+	var dist: PackedInt32Array = PackedInt32Array()
+	dist.resize(w.regions.size())
+	dist.fill(-1)
+	var src: RegionState = w.region(from_rid)
+	if src == null or not src.land:
+		return dist
+	dist[from_rid] = 0
+	var queue: Array[int] = [from_rid]
+	var head: int = 0
+	while head < queue.size():
+		var rid: int = queue[head]
+		head += 1
+		var cd: int = dist[rid]
+		if cd >= max_depth:
+			continue
+		for nid: int in w.land_neighbors(rid):
+			if dist[nid] < 0:
+				dist[nid] = cd + 1
+				queue.append(nid)
+	return dist
+
+
+func _arrays_equal_i32(a: PackedInt32Array, b: PackedInt32Array) -> bool:
+	if a.size() != b.size():
+		return false
+	for i: int in range(a.size()):
+		if a[i] != b[i]:
+			return false
+	return true
+
+
+func _sum_pop(w: WorldState) -> float:
+	var p: float = 0.0
+	for s: SettlementState in w.settlements:
+		p += s.population
+	return p
+
+
+func _test_bookkeeping_caches() -> void:
+	# --- land_distance depth limit ---
+	var w: WorldState = WorldGen.generate(24680, {"size": "small", "mode": "god"})
+	var anchor: RegionState = null
+	for r: RegionState in w.regions:
+		if r.land:
+			anchor = r
+			break
+	_ok(anchor != null, "test map has land")
+	if anchor != null:
+		var full: PackedInt32Array = w.land_distances_fast(anchor.id, 99)
+		var far_rid: int = -1
+		var far_d: int = 0
+		for i: int in range(w.regions.size()):
+			if full[i] > far_d:
+				far_d = full[i]
+				far_rid = i
+		_ok(far_rid >= 0 and far_d >= 3, "test map has land at distance 3+ (%d)" % far_d)
+		for depth: int in [0, 1, 2, 4, 99]:
+			var got: PackedInt32Array = w.land_distances_fast(anchor.id, depth)
+			var want: PackedInt32Array = _reference_land_bfs(w, anchor.id, depth)
+			_ok(_arrays_equal_i32(got, want), "land_distances_fast matches bounded BFS at depth %d after deeper cache" % depth)
+		if far_rid >= 0 and far_d >= 3:
+			var shallow: PackedInt32Array = w.land_distances_fast(anchor.id, 2)
+			var max_seen: int = -1
+			for v: int in shallow:
+				max_seen = maxi(max_seen, v)
+			_ok(max_seen == 2, "shallow fast table never exposes distances beyond depth 2")
+			_ok(shallow[far_rid] == -1, "deep district is -1 in the shallow fast table")
+			_ok(w.land_distance(anchor.id, far_rid, 2) == -1, "land_distance respects max_depth after a deeper cache")
+			_ok(w.land_distance(anchor.id, far_rid, far_d) == far_d, "land_distance returns the full distance at sufficient depth")
+			_ok(w.land_distance(anchor.id, far_rid, far_d - 1) == -1, "land_distance excludes a district one step beyond max_depth")
+			_ok(w.land_distance(anchor.id, anchor.id, 0) == 0, "land_distance keeps the zero-distance source")
+			# Reverse cache order: shallow first, then deep on another source.
+			var second_src: int = far_rid
+			var deep_second: PackedInt32Array = w.land_distances_fast(second_src, 99)
+			var other: int = -1
+			for i: int in range(deep_second.size()):
+				if deep_second[i] >= 3:
+					other = i
+					break
+			if other >= 0:
+				var shallow_first: PackedInt32Array = w.land_distances_fast(second_src, 1)
+				_ok(_arrays_equal_i32(shallow_first, _reference_land_bfs(w, second_src, 1)), "shallow-first fast table is exact")
+				var deep_after: PackedInt32Array = w.land_distances_fast(second_src, 99)
+				_ok(_arrays_equal_i32(deep_after, _reference_land_bfs(w, second_src, 99)), "deep table is exact after a shallow cache")
+				_ok(shallow_first[other] == -1, "later deep request does not widen the cached shallow table")
+				_ok(w.land_distance(second_src, other, 1) == -1, "land_distance stays bounded after shallow then deep caches")
+		_ok(w.land_distance(-1, anchor.id) == -1, "invalid source district returns -1")
+	_ok(_arrays_equal_i32(w.land_distances_fast(anchor.id, -3), _reference_land_bfs(w, anchor.id, -3)), "negative depth keeps only the source district")
+	var bad_fast: PackedInt32Array = w.land_distances_fast(-1, 4)
+	var all_neg: bool = bad_fast.size() == w.regions.size()
+	if all_neg:
+		for v: int in bad_fast:
+			if v != -1:
+				all_neg = false
+				break
+	_ok(all_neg, "invalid source fast table is all -1 with full length")
+	var owned_rid: int = -1
+	for rr: RegionState in w.regions:
+		if rr.owner == 0:
+			owned_rid = rr.id
+			break
+	if owned_rid >= 0:
+		var c0_before: int = w.region_count(0)
+		var c1_before: int = w.region_count(1)
+		w.set_region_owner(owned_rid, 1, false)
+		_ok(w.region_count(0) == c0_before - 1 and w.region_count(1) == c1_before + 1, "ownership changes keep cached region counts exact")
+		w.set_region_owner(owned_rid, 0, false)
+
+	# --- top-bar population cache ---
+	var hud: HudLayer = HudLayer.new()
+	var stub: _HudStubApp = _HudStubApp.new()
+	stub.world = w
+	hud.app = stub
+	hud._built = true
+	hud._lbl_world = Label.new()
+	hud._lbl_date = Label.new()
+	hud._pause_btn = Button.new()
+	hud._ticker_btn = Button.new()
+	for n: Node in [hud._lbl_world, hud._lbl_date, hud._pause_btn, hud._ticker_btn]:
+		hud.add_child(n)
+	var expected: float = _sum_pop(w)
+	_ok(is_equal_approx(hud._total_pop(), expected), "top-bar population starts from settlement sum")
+	var s0: SettlementState = w.settlements[0]
+	var orig_pop: float = s0.population
+	s0.population = orig_pop + 25.0
+	_ok(is_equal_approx(hud._total_pop(), expected), "top-bar cache reuses same-tick population")
+	hud.refresh_live(false, false)
+	_ok(is_equal_approx(hud._total_pop(), expected), "ordinary live refresh keeps same-tick population cache")
+	hud.refresh_live(true, false)
+	_ok(is_equal_approx(hud._total_pop(), expected + 25.0), "forced refresh after a population edit recomputes the top bar")
+	s0.population = orig_pop
+	hud.refresh_all()
+	_ok(is_equal_approx(hud._total_pop(), expected), "refresh_all invalidates the top-bar population cache")
+	s0.population = orig_pop + 7.0
+	w.tick_count += 1
+	_ok(is_equal_approx(hud._total_pop(), expected + 7.0), "tick change invalidates the top-bar population cache")
+	s0.population = orig_pop
+	w.tick_count -= 1
+	hud.free()
+	stub.free()
+
+	# --- God Mode terrain invalidation ---
+	var wg: WorldState = WorldGen.generate(13579, {"size": "small", "mode": "god"})
+	var target: RegionState = null
+	var neighbor_rid: int = -1
+	for r: RegionState in wg.regions:
+		if r.land and r.settlement_id < 0:
+			var nbs: Array[int] = wg.land_neighbors(r.id)
+			if not nbs.is_empty():
+				target = r
+				neighbor_rid = nbs[0]
+				break
+	_ok(target != null and neighbor_rid >= 0, "test map has a free land district with a land neighbour")
+	if target != null:
+		var rev_before: int = wg._terrain_rev
+		wg.land_distances_fast(target.id, 40)
+		wg.land_distances_fast(neighbor_rid, 40)
+		wg.land_distance(neighbor_rid, target.id, 40)
+		wg.owned_region_set(0)
+		if wg.regions[neighbor_rid].owner >= 0:
+			wg.owned_reach_from(wg.regions[neighbor_rid].owner, neighbor_rid)
+		if not wg.settlements.is_empty():
+			wg.settlement_plan(wg.settlements[0])
+		wg._army_path_cache[999] = PackedInt32Array([1, 2])
+		wg._army_order_cost_cache[999] = 1.0
+		var res: Dictionary = GodMode.terraform(wg, target.id, "make_bay")
+		_ok(bool(res.get("ok", false)), "God Mode make_bay succeeds on a free land district")
+		_ok(not target.land, "make_bay turns the district to water")
+		_ok(wg._terrain_rev == rev_before + 1, "terrain revision advances after terraforming")
+		_ok(wg._fast_land_dist_cache.is_empty() and wg._fast_land_dist_full_cache.is_empty(), "terrain edit clears fast land-distance caches")
+		_ok(wg._land_neighbors_cache.is_empty(), "terrain edit clears land-neighbour cache")
+		_ok(wg._owned_reach_cache.is_empty() and wg._owned_regions_cache.is_empty(), "terrain edit clears owned-reach and owned-region caches")
+		_ok(wg._reach_dist_cache.is_empty() and wg._settlement_plan_cache.is_empty(), "terrain edit clears reach and settlement-plan caches")
+		_ok(wg._army_path_cache.is_empty() and wg._army_order_cost_cache.is_empty(), "terrain edit clears army path and cost caches")
+		_ok(wg.land_distance(neighbor_rid, target.id, 40) == -1, "land distance to the sunk district is -1 after invalidation")
+		_ok(wg.land_distances_fast(neighbor_rid, 40)[target.id] == -1, "rebuilt fast distance table excludes the sunk district")
+		_ok(not wg.land_neighbors(neighbor_rid).has(target.id), "rebuilt land-neighbour list excludes the sunk district")
+		# Raising new land must also invalidate and rebuild connectivity.
+		var water_rid: int = -1
+		for r2: RegionState in wg.regions:
+			if not r2.land and r2.settlement_id < 0 and r2.neighbors.has(neighbor_rid):
+				water_rid = r2.id
+				break
+		if water_rid >= 0:
+			var wl: RegionState = wg.region(water_rid)
+			wg.land_distances_fast(neighbor_rid, 40)
+			var rev2: int = wg._terrain_rev
+			var res2: Dictionary = GodMode.terraform(wg, water_rid, "make_land")
+			_ok(bool(res2.get("ok", false)) and wl.land, "God Mode make_land raises a new district")
+			_ok(wg._terrain_rev == rev2 + 1 and wg._fast_land_dist_cache.is_empty() and wg._fast_land_dist_full_cache.is_empty(), "make_land invalidates terrain and both distance caches")
+			_ok(wg.land_distance(neighbor_rid, water_rid, 4) == 1, "land distance sees the newly raised adjacent district")
+
+	# --- law effect weight coverage ---
+	CivilizationAI._ensure_law_meta()
+	var data_keys: Dictionary = {}
+	for lid: String in GameData.laws:
+		for key: String in GameData.laws[lid].get("effects", {}):
+			data_keys[key] = true
+	var missing: Array[String] = []
+	for key: String in data_keys:
+		if not CivilizationAI.LAW_WEIGHT_IDS.has(key):
+			missing.append(key)
+	_ok(missing.is_empty(), "every law effect key has an explicit weight id (%s)" % str(missing))
+	var law_civ: CivilizationState = null
+	for c: CivilizationState in w.alive_civs():
+		law_civ = c
+		break
+	_ok(law_civ != null, "test world has a living realm for law weights")
+	if law_civ != null:
+		var old_treasury: float = law_civ.treasury
+		law_civ.treasury = 30.0
+		var lctx: Dictionary = CivilizationAI._law_context(w, law_civ)
+		_ok(is_equal_approx(CivilizationAI._law_weight(14, w, law_civ, lctx), 1.0 + (80.0 - 30.0) / 70.0), "tax_efficiency law weight reflects a thin treasury")
+		var tariff_meta: Dictionary = CivilizationAI._law_meta_by_id.get("tariff_walls", {})
+		_ok((tariff_meta.get("eff_ids", []) as Array).has(14), "tax_efficiency effect is indexed in law metadata")
+		law_civ.treasury = old_treasury
 
 
 func _test_soak() -> void:

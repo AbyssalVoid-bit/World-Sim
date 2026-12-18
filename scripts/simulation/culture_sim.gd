@@ -365,8 +365,23 @@ static func total_admixture(ident: Dictionary) -> float:
 
 static func annual_step(world: WorldState) -> void:
 	var rng: RandomNumberGenerator = world.rng("culture")
+	var ident_by_civ: Dictionary = {}
+	var main_by_civ: Dictionary = {}
+	var adm_by_civ: Dictionary = {}
+	var mix_template_by_civ: Dictionary = {}
 	for civ: CivilizationState in world.alive_civs():
 		var ident: Dictionary = ensure_identity(civ)
+		ident_by_civ[civ.id] = ident
+		var main_name: String = str(ident.get("name", civ.culture_name))
+		main_by_civ[civ.id] = main_name
+		var adm: Dictionary = ident.get("admixture", {})
+		adm_by_civ[civ.id] = adm
+		var tmpl: Dictionary = {main_name: 0.80}
+		for k2: Variant in adm:
+			var ks: String = str(k2)
+			if ks != main_name:
+				tmpl[ks] = float(tmpl.get(ks, 0.0)) + clampf(float(adm[k2]), 0.0, 0.18)
+		mix_template_by_civ[civ.id] = tmpl
 		# Generations turn over every 25 years and slowly shift inherited identity.
 		var last_gen: int = int(ident.get("last_generation_year", world.year))
 		if world.year - last_gen >= 25:
@@ -424,23 +439,36 @@ static func annual_step(world: WorldState) -> void:
 		var civ2: CivilizationState = world.civ(s.civ_id)
 		if civ2 == null or not civ2.alive:
 			continue
-		var ident2: Dictionary = ensure_identity(civ2)
-		civ2.culture_name = str(ident2.get("name", civ2.culture_name))
-		var mix: Dictionary = {}
-		var main_name: String = str(ident2.get("name", civ2.culture_name))
-		mix[main_name] = 0.80
-		var adm: Dictionary = ident2.get("admixture", {})
-		for k2: Variant in adm:
-			if str(k2) != main_name:
-				mix[str(k2)] = float(mix.get(str(k2), 0.0)) + clampf(float(adm[k2]), 0.0, 0.18)
-		if s.culture_mix.has("_local"):
-			mix["_local"] = float(s.culture_mix["_local"])
+		var ident2: Dictionary = ident_by_civ.get(civ2.id, {})
+		if ident2.is_empty():
+			ident2 = ensure_identity(civ2)
+			ident_by_civ[civ2.id] = ident2
+			main_by_civ[civ2.id] = str(ident2.get("name", civ2.culture_name))
+			adm_by_civ[civ2.id] = ident2.get("admixture", {})
+		var main_name: String = str(main_by_civ[civ2.id])
+		if civ2.culture_name != main_name:
+			civ2.culture_name = main_name
+		var old_mix: Dictionary = s.culture_mix
+		var tmpl_v: Variant = mix_template_by_civ.get(civ2.id)
+		var mix: Dictionary
+		if typeof(tmpl_v) == TYPE_DICTIONARY:
+			mix = (tmpl_v as Dictionary).duplicate(false)
+		else:
+			mix = {main_name: 0.80}
+			var adm: Dictionary = adm_by_civ.get(civ2.id, {})
+			for k2: Variant in adm:
+				var ks: String = str(k2)
+				if ks != main_name:
+					mix[ks] = float(mix.get(ks, 0.0)) + clampf(float(adm[k2]), 0.0, 0.18)
+		if old_mix.has("_local"):
+			mix["_local"] = float(old_mix["_local"])
 		# Preserve half of prior local variation to avoid abrupt identity swaps.
-		if not s.culture_mix.is_empty():
-			for oldk: Variant in s.culture_mix:
-				if str(oldk).begins_with("_"):
+		if not old_mix.is_empty():
+			for oldk: Variant in old_mix:
+				var ok: String = str(oldk)
+				if ok.begins_with("_"):
 					continue
-				mix[str(oldk)] = float(mix.get(str(oldk), 0.0)) * 0.5 + float(s.culture_mix[oldk]) * 0.5
+				mix[ok] = float(mix.get(ok, 0.0)) * 0.5 + float(old_mix[oldk]) * 0.5
 		var total: float = 0.0
 		for mk: Variant in mix:
 			total += float(mix[mk])

@@ -295,3 +295,80 @@ profile rows. All changes preserve arithmetic order, RNG draws, and output order
   audit fixes).
 - Saved-world digests after 24 simulated months matched the pre-pass baseline exactly for
   both the year-200 and year-320 snapshots, including the interleaved runs.
+
+## Bookkeeping spike pass (2026-12-18)
+
+This pass targets the remaining yearly bookkeeping work that still made late-game year-end
+months spike. The baseline is commit `f649e29` (the build after the late-game pass above).
+All optimizations keep the original arithmetic order, RNG draw order, and canonical output.
+
+### What changed
+
+- **Distance and map caches (`world_state.gd`):** `land_distances_fast` caches the full
+  connected land component for each source and builds exact per-depth truncated copies, so a
+  deeper request does not change a shallower result. Negative depths return the source-only
+  row, an invalid source returns a full all-`-1` row, and both caches clear on terrain edits
+  and save loads. `is_coastal` is cached until the next terrain edit. Ownership changes now
+  adjust cached per-realm region counts by one instead of clearing every realm count.
+- **Annual AI (`civilization_ai.gd`):** law metadata, per-realm law context and lazy weights
+  are cached, and one shared evaluator serves the annual law loop and the public law-utility
+  helper. The restored `tax_efficiency` weight and explicit default-weight keys keep every
+  law effect covered. Goal updates use one war scan and direct settlement totals.
+- **Annual society and population:** settlement life bonuses are built once per settlement,
+  per-realm faith context is shared by new citizens, and annual population aggregation uses
+  per-realm arrays then writes a fresh canonical class dictionary in `GameData.CLASS_IDS`
+  order. Dead helper code was removed.
+- **Annual religion, culture, politics, government and civil war:** alive-realm lists and
+  capital distance rows are reused, single-faith sorting and empty cooldown work are skipped,
+  the politics RNG stream is created only when an eligible governor exists, and culture mix
+  templates are duplicated per settlement with the original blend order.
+- **History, diplomacy and names:** yearly snapshot history trimming is in place and keeps
+  the exact entries in the exact order; trade reachability scans use flat arrays in the same
+  settlement order with cached coastal checks; name generation caches syllable arrays and
+  builds names without `%` formatting.
+- **Regression group (`tests/run_tests.gd`):** the 46-check bookkeeping group covers the
+  `land_distance` depth limit and cache edge cases (including negative depths and invalid
+  sources), the top-bar population cache across refreshes and ticks, God Mode terrain
+  invalidation for both distance caches, law-weight coverage, and ownership region counts.
+
+### Measurements
+
+Shared-VM wall times drift with host load. Use the interleaved pairs for the relative effect
+and the quiet-session run for absolute numbers. Both snapshots ran 24 months after one
+warm-up month with `--threads=1` and the full canonical digest before and after.
+
+Final build, quiet session (load average about 0.6):
+
+| Snapshot or benchmark | Average | p50 | p95 | Worst month |
+|---|---:|---:|---:|---:|
+| Year 200 snapshot | 25.82 ms | 23.97 ms | 46.07 ms | 46.86 ms (index 10) |
+| Year 320 snapshot | 31.81 ms | 27.04 ms | 49.17 ms | 53.35 ms (index 22) |
+| `+10 Years` (`perf_bench`) | 3.141 ms/month | - | - | 7.966 ms (month 12) |
+| `+100 Years` (`perf_bench`) | 7.393 ms/month | - | - | 23.882 ms (month 1188) |
+
+The `+10 Years` run ended at population 1700, 6 realms, 6 settlements, 110 events and 8
+routes. The `+100 Years` run ended at population 4188, 9 realms, 39 settlements, 1957 events
+and 309 routes, the same counts as the baseline and earlier runs.
+
+Interleaved `HEAD` (`f649e29`) and new build, two rounds each in the same session:
+
+- Year 320 p95 was 64.50 / 65.09 ms before and 58.66 / 58.05 ms after; worst was 66.95 ms
+  before and 62.45 ms after in round 1, and 65.28 vs 66.81 ms in round 2 while host load
+  rose. Average was 37.10 / 36.20 ms before and 36.73 / 36.86 ms after.
+- `+100 Years` worst month was 37.754 / 37.746 ms before and 33.263 / 30.076 ms after;
+  average was 9.210 / 10.637 ms per month before and 9.211 / 9.513 ms after.
+- In the first paired year-320 worst month, yearly bookkeeping (`sim.annual`) fell from
+  18.43 to 15.19 ms: annual AI 4.36 to 3.30 ms, religion 2.56 to 1.98 ms, population 2.07
+  to 1.29 ms, society 4.62 to 4.34 ms, snapshot 1.17 to 1.21 ms. A louder-load run measured
+  the yearly block at 21.13 to 16.12 ms.
+
+### Checks for this pass
+
+- Standard seed 4242 digests after 10 and 100 years are unchanged:
+  `std_at_10=2a25e52b62094f267166db54ff608509e608fe2e1c40edde710736a45b1bb94b` and
+  `std_at_100=9e0630083c56898cb2c05dc248e16026e407e3165bb7c38d1d97416b3e1f43ce`.
+- Year-200 digest after 24 months: `6b9018500c423145d0dffb43908aa643230c252b964a92a2ce6f27bae27fafc0`.
+- Year-320 digest after 24 months: `f5be87d3b3301dd3448bdcc1048002e6ace4ab91163cfc5c54e6f991de939f49`.
+  Both match the baseline exactly, including every interleaved run.
+- `tests/run_tests.gd -- --no-soak`: 960 passed, 0 failed (8.4 s).
+- `tests/run_tests.gd` (full, with 400-year soak): 998 passed, 0 failed (58.2 s).

@@ -185,6 +185,14 @@ All notable changes to WORLDSEED are recorded here. The format follows
 
 ### Changed
 
+- **Bookkeeping spike pass:** cached full land-distance components with exact per-depth
+  truncation and terrain invalidation, cached coastal checks, and incremental region-count
+  updates; cached annual law metadata/context, shared law utility evaluator with the restored
+  `tax_efficiency` weight, cached settlement life bonuses and faith context, fresh canonical
+  class dictionaries, in-place history trimming, and cheaper religion, politics, culture and
+  civil-war annual work. Results and RNG order stay identical. Regression tests cover
+  `land_distance` depth limits, the top-bar population cache, God Mode terrain invalidation,
+  law-weight coverage and ownership counts (960 fast / 998 full checks).
 - **Performance pass: CPU threads, exact-order caches, and lower draw cost:**
   - Settlement production, population needs/demography, and quarterly AI building scans now
     run on independent worker threads on desktop builds (`scripts/simulation/parallel_pool.gd`),

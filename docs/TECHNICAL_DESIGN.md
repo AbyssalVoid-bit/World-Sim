@@ -503,8 +503,8 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
 
 ## 9. Testing and CI
 
-- `tests/run_tests.gd` (SceneTree script, Godot headless): 914 fast checks plus 38 soak checks
-  (952 total), including a 121-check `_test_military_and_revolts` group for on-map warfare and
+- `tests/run_tests.gd` (SceneTree script, Godot headless): 960 fast checks plus 38 soak checks
+  (998 total), including a 121-check `_test_military_and_revolts` group for on-map warfare and
   civil wars, a 75-check `_test_crown_ambitions` group for ruler ambitions, a 46-check
   `_test_monuments` group for Great Work monuments and God raising, a 77-check `_test_save_load`
   group (round-trip, continuation chain, recovery and damaged-save refusal), a 13-check
