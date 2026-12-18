@@ -73,6 +73,36 @@ All notable changes to WORLDSEED are recorded here. The format follows
   `CivilizationState` save and load with legacy backfill; old saves adopt an ambition on
   their next month.
 
+### Changed
+
+- **Visual clarity and responsiveness overhaul:**
+  - **Sharp rendering:** the world map now draws static terrain, settlements and borders into
+    a crisp native-resolution baked texture (SubViewport, redrawn on pan/zoom settle and content
+    changes) and keeps only labels, units, selection, citizens, trade traffic, atmosphere and
+    the tooltip on the live layer. Fonts use explicit `FontVariation` weights (body 520, display
+    560) instead of the raw variable-font defaults (200/300) that made text look thin and fuzzy;
+    dim/faint text and panel borders gained contrast; 2D MSAA is off (unsupported by WebGL).
+    Hover monolith glow, capital-star and settlement-label spacing, army-name collision
+    skipping, and soft elliptical mist replace the old overlapping cloud discs.
+  - **Simulation speed:** trade reachability now uses shared cached BFS land-distance tables,
+    cached owned-land reach sets, partner-set dictionaries and reused same-civilization route
+    data, invalidated when region ownership changes. A year-101 test month fell from about
+    99 ms to about 25 ms (economy 1520 ms to 256 ms over 24 months); all trade rules and
+    deterministic results are unchanged.
+  - **Instant interface:** clicking a month or year button now starts a single bulk step
+    instead of rebuilding the inspector and queueing UI nodes every month. Multi-month and
+    +10 Years steps run asynchronously in `_process` (12 ms slices, first slice 7 ms) with
+    "Advancing history… N / M months" progress in the top bar and the map bake paused during
+    steps. Live inspector refreshes are throttled to 350 ms while actions, selection, pause and
+    modal close refresh immediately; ticking UI slices are capped at 120 ms; modals pause map
+    animation; save-slot listing validates readable world data first and caches metadata by
+    file size and modification time. Click handlers measured 22–62 ms natively instead of
+    seconds-long freezes. Opening a modal, changing speed or returning to the title screen
+    cleanly ends an active step; extra step clicks extend it. Trade routes bake under
+    settlements with live flow glints, and light river glints and smoke stay on the live
+    overlay, while the bake signature also tracks forest, soil, infrastructure and
+    denomination changes.
+
 ### Fixed
 
 - **Preview startup on a fresh checkout:** `start_preview.sh` now gives a newly launched

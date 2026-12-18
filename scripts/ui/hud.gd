@@ -98,17 +98,17 @@ func _build_topbar() -> void:
 	var step_m: Button = UIKit.small_button("+ Month", "ghost", 12)
 	step_m.custom_minimum_size = Vector2(62, 30)
 	step_m.tooltip_text = "Advance one month while paused"
-	step_m.pressed.connect(func() -> void: app.step_months(1))
+	step_m.pressed.connect(func() -> void: app.request_months(1))
 	center.add_child(step_m)
 	var step_y: Button = UIKit.small_button("+ Year", "ghost", 12)
 	step_y.custom_minimum_size = Vector2(54, 30)
 	step_y.tooltip_text = "Advance twelve months"
-	step_y.pressed.connect(func() -> void: app.step_months(12))
+	step_y.pressed.connect(func() -> void: app.request_months(12))
 	center.add_child(step_y)
 	var step_10y: Button = UIKit.small_button("+10 Years", "ghost", 12)
 	step_10y.custom_minimum_size = Vector2(72, 30)
 	step_10y.tooltip_text = "Advance history ten years at once (pauses live play)"
-	step_10y.pressed.connect(func() -> void: app.simulate_years(10))
+	step_10y.pressed.connect(func() -> void: app.request_simulate_years(10))
 	center.add_child(step_10y)
 	row.add_child(center)
 	row.add_child(UIKit.spacer(true))
@@ -154,9 +154,12 @@ func _update_topbar() -> void:
 	if _god_btn != null and is_instance_valid(_god_btn):
 		_god_btn.visible = app.is_god()
 	_lbl_world.text = w.world_name
-	_lbl_date.text = "%s %d · Year %d  |  %s  |  %s  |  %s people" % [
-		WorldState.MONTH_NAMES[clampi(w.month, 0, 11)], 15, w.year, w.era_name,
-		role_text, UIKit.fmt_int(_total_pop())]
+	if _step_progress_text != "":
+		_lbl_date.text = _step_progress_text
+	else:
+		_lbl_date.text = "%s %d · Year %d  |  %s  |  %s  |  %s people" % [
+			WorldState.MONTH_NAMES[clampi(w.month, 0, 11)], 15, w.year, w.era_name,
+			role_text, UIKit.fmt_int(_total_pop())]
 	_pause_btn.text = "Resume" if app.speed == 0 else "Pause"
 	UIKit.style_button(_pause_btn, "active" if app.speed == 0 else "secondary", 12)
 	for sp: int in _speed_buttons:
@@ -302,6 +305,11 @@ func refresh_speed() -> void:
 	_update_topbar()
 
 
+const INSPECTOR_MIN_INTERVAL_MS: int = 350
+var _last_inspector_ms: int = -100000
+var _step_progress_text: String = ""
+
+
 func refresh_all() -> void:
 	if not _built:
 		return
@@ -310,12 +318,33 @@ func refresh_all() -> void:
 	_update_ticker()
 	if inspector != null:
 		inspector.refresh()
+		note_inspector_refresh()
 
 
-func refresh_live() -> void:
+func note_inspector_refresh() -> void:
+	_last_inspector_ms = Time.get_ticks_msec()
+
+
+func refresh_step_progress(done: int, total: int) -> void:
+	if total <= 0 or done <= 0:
+		_step_progress_text = ""
+	else:
+		_step_progress_text = "Advancing history… %d / %d months" % [done, total]
+	_update_topbar()
+
+
+func refresh_live(force_inspector: bool = false, throttled_inspector: bool = true) -> void:
 	if not _built:
 		return
 	_update_topbar()
 	_update_ticker()
-	if inspector != null:
+	if inspector == null:
+		return
+	if force_inspector:
+		_last_inspector_ms = Time.get_ticks_msec()
 		inspector.refresh()
+	elif throttled_inspector:
+		var now_ms: int = Time.get_ticks_msec()
+		if now_ms - _last_inspector_ms >= INSPECTOR_MIN_INTERVAL_MS:
+			_last_inspector_ms = now_ms
+			inspector.refresh()

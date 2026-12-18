@@ -16,12 +16,14 @@ const DEFAULT_SETTINGS: Dictionary = {
 
 static var base_dir: String = "user://saves"
 static var settings_path: String = "user://settings.json"
+static var _slot_info_cache: Dictionary = {}
 
 
 static func configure_for_tests(dir_path: String) -> void:
 	# Keeps automated tests away from real player saves.
 	base_dir = dir_path
 	settings_path = dir_path.path_join("settings.json")
+	_slot_info_cache.clear()
 
 
 static func _dir_global() -> String:
@@ -52,6 +54,7 @@ static func _meta_for(world: WorldState) -> Dictionary:
 
 
 static func save_game(world: WorldState, key: String, label: String = "") -> Dictionary:
+	_slot_info_cache.erase(key)
 	if world == null:
 		return {"ok": false, "message": "There is no world to save."}
 	if not SLOT_KEYS.has(key) and key != AUTO_KEY:
@@ -222,27 +225,64 @@ static func load_slot(key: String, allow_backup: bool = true) -> Dictionary:
 		"message": "Save was damaged; the previous good backup was restored." if used_backup else ""}
 
 
+static func _file_sig(path: String) -> String:
+	if not FileAccess.file_exists(path):
+		return "missing"
+	var f: FileAccess = FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return "unreadable"
+	var sz: int = f.get_length()
+	f.close()
+	return "%d:%d" % [sz, FileAccess.get_modified_time(path)]
+
+
+static func _inspect_file_meta(path: String) -> Dictionary:
+	# Slot lists only need to know whether a save is structurally sound and its
+	# metadata. Validate the readable world first and skip the expensive blob
+	# hash/decode path unless the readable world is damaged (then the exact
+	# loader check decides whether the binary copy rescues it).
+	var parsed: Dictionary = _parse_file(path)
+	if not bool(parsed["ok"]):
+		return {"ok": false, "message": str(parsed.get("message", "unknown error")), "root": {}, "world_dict": {}}
+	var root: Dictionary = parsed["root"] as Dictionary
+	var world_v: Variant = root.get("world", {})
+	if typeof(world_v) == TYPE_DICTIONARY:
+		var wd: Dictionary = world_v
+		if WorldState.validate_dict(wd) == "":
+			return {"ok": true, "message": "", "root": root, "world_dict": wd}
+	return _inspect_file(path)
+
+
 static func slot_info(key: String) -> Dictionary:
 	var dir_g: String = _dir_global()
 	var fname: String = _file_name(key)
+	var primary_path: String = dir_g.path_join(fname)
+	var backup_path: String = dir_g.path_join(fname + ".bak")
+	var sig: String = _file_sig(primary_path) + "|" + _file_sig(backup_path)
+	if _slot_info_cache.has(key) and str((_slot_info_cache[key] as Dictionary).get("sig", "")) == sig:
+		return ((_slot_info_cache[key] as Dictionary)["info"] as Dictionary).duplicate(true)
 	var info: Dictionary = {"key": key, "exists": false, "valid": false, "corrupt": false, "backup_ok": false, "meta": {}}
-	var primary: Dictionary = _inspect_file(dir_g.path_join(fname))
-	var backup: Dictionary = _inspect_file(dir_g.path_join(fname + ".bak"))
-	var backup_good: bool = bool(backup["ok"])
-	info["backup_ok"] = backup_good
+	var primary: Dictionary = _inspect_file_meta(primary_path)
 	if bool(primary["ok"]):
+		# A healthy primary is enough for the slot list; the backup is only
+		# parsed when it is needed to describe a damaged slot.
 		info["exists"] = true
 		info["valid"] = true
 		info["meta"] = (primary["root"] as Dictionary).get("meta", {})
-	elif backup_good:
-		info["exists"] = true
-		info["corrupt"] = true
-		info["valid"] = true
-		info["meta"] = (backup["root"] as Dictionary).get("meta", {})
-	elif FileAccess.file_exists(dir_g.path_join(fname)):
-		info["exists"] = true
-		info["corrupt"] = true
-	return info
+	else:
+		var backup: Dictionary = _inspect_file_meta(backup_path)
+		var backup_good: bool = bool(backup["ok"])
+		info["backup_ok"] = backup_good
+		if backup_good:
+			info["exists"] = true
+			info["corrupt"] = true
+			info["valid"] = true
+			info["meta"] = (backup["root"] as Dictionary).get("meta", {})
+		elif FileAccess.file_exists(primary_path):
+			info["exists"] = true
+			info["corrupt"] = true
+	_slot_info_cache[key] = {"sig": sig, "info": info}
+	return info.duplicate(true)
 
 
 static func list_slots() -> Array[Dictionary]:
@@ -266,6 +306,7 @@ static func latest_key() -> String:
 
 
 static func delete_slot(key: String) -> void:
+	_slot_info_cache.erase(key)
 	if not SLOT_KEYS.has(key) and key != AUTO_KEY:
 		return
 	var dir_g: String = _dir_global()

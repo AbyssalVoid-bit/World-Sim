@@ -46,29 +46,37 @@ const LAYER_DESCRIPTIONS: Dictionary = {
 
 
 const FONT_BOOST: float = 1.08
+const BODY_WEIGHT: int = 520
+const DISPLAY_WEIGHT: int = 560
 
 
 static func fs(size: int) -> int:
 	return maxi(9, int(round(float(size) * FONT_BOOST * font_scale)))
 
 
+static func _weighted_font(path: String, weight: int) -> Font:
+	var res: Resource = load(path)
+	if not (res is Font):
+		return ThemeDB.fallback_font
+	# Both bundled families are variable fonts whose default instance is very
+	# light (Manrope 200, Cormorant 300). Selecting a medium weight keeps small
+	# UI text solid and crisp instead of thin and washed out.
+	var fv: FontVariation = FontVariation.new()
+	fv.base_font = res as Font
+	var tag: int = TextServerManager.get_primary_interface().name_to_tag("wght")
+	fv.variation_opentype = {tag: weight}
+	return fv
+
+
 static func display_font() -> Font:
 	if _display == null:
-		var res: Resource = load("res://assets/fonts/CormorantGaramond-Variable.ttf")
-		if res is Font:
-			_display = res as Font
-		else:
-			_display = ThemeDB.fallback_font
+		_display = _weighted_font("res://assets/fonts/CormorantGaramond-Variable.ttf", DISPLAY_WEIGHT)
 	return _display
 
 
 static func body_font() -> Font:
 	if _body == null:
-		var res: Resource = load("res://assets/fonts/Manrope-Variable.ttf")
-		if res is Font:
-			_body = res as Font
-		else:
-			_body = ThemeDB.fallback_font
+		_body = _weighted_font("res://assets/fonts/Manrope-Variable.ttf", BODY_WEIGHT)
 	return _body
 
 
@@ -101,11 +109,11 @@ static func panel_hi() -> Color:
 
 
 static func border() -> Color:
-	return Color("#5d7896") if high_contrast else Color("#26384c")
+	return Color("#6d8dae") if high_contrast else Color("#30455c")
 
 
 static func border_soft() -> Color:
-	return Color("#3b526c") if high_contrast else Color("#1c2b3b")
+	return Color("#466179") if high_contrast else Color("#223447")
 
 
 static func text() -> Color:
@@ -113,11 +121,11 @@ static func text() -> Color:
 
 
 static func dim() -> Color:
-	return Color("#c9d6e5") if high_contrast else Color("#9eacbd")
+	return Color("#d7e2ee") if high_contrast else Color("#b3c1d2")
 
 
 static func faint() -> Color:
-	return Color("#93a6bc") if high_contrast else Color("#6f8094")
+	return Color("#a9bbd0") if high_contrast else Color("#8a9db3")
 
 
 static func accent() -> Color:

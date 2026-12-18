@@ -53,6 +53,10 @@ var rng_states: Dictionary = {}
 var _rngs: Dictionary = {}
 var _trade_partners: Dictionary = {}
 var _trade_partners_sig: String = ""
+var _trade_partner_sets: Dictionary = {}
+var _land_distance_cache: Dictionary = {}
+var _land_distance_depth: Dictionary = {}
+var _owned_reach_cache: Dictionary = {}
 var _reach_cache: Dictionary = {}
 var _border_cache: Dictionary = {}
 # Non-serialized lookup caches. Rebuilt lazily when the underlying lists change.
@@ -222,6 +226,58 @@ func land_distance(from_rid: int, to_rid: int, max_depth: int = 99) -> int:
 	return -1
 
 
+
+func land_distance_table(from_rid: int, max_depth: int) -> Dictionary:
+	# Shared breadth-first table reused by trade reach checks. Land layout is
+	# static during normal play, so cached depth maps stay valid until the
+	# terrain changes (god powers clear the cache).
+	if _land_distance_cache.has(from_rid) and int(_land_distance_depth.get(from_rid, -1)) >= max_depth:
+		return _land_distance_cache[from_rid]
+	var a: RegionState = region(from_rid)
+	var dist: Dictionary = {}
+	if a != null and a.land:
+		dist[from_rid] = 0
+		var frontier: Array[int] = [from_rid]
+		var depth: int = 0
+		while not frontier.is_empty() and depth < max_depth:
+			depth += 1
+			var nxt: Array[int] = []
+			for rid: int in frontier:
+				for nid: int in land_neighbors(rid):
+					if dist.has(nid):
+						continue
+					dist[nid] = depth
+					nxt.append(nid)
+			frontier = nxt
+	_land_distance_cache[from_rid] = dist
+	_land_distance_depth[from_rid] = max_depth
+	return dist
+
+
+func owned_reach_from(civ_id: int, from_rid: int) -> Dictionary:
+	# Cached owned-land flood (same 28-step horizon as the trade check).
+	var key: int = civ_id * 100000 + from_rid
+	if _owned_reach_cache.has(key):
+		return _owned_reach_cache[key]
+	var seen: Dictionary = {from_rid: true}
+	var frontier: Array[int] = [from_rid]
+	for _d: int in range(28):
+		if frontier.is_empty():
+			break
+		var nxt: Array[int] = []
+		for rid: int in frontier:
+			for nid: int in land_neighbors(rid):
+				if seen.has(nid):
+					continue
+				var n: RegionState = region(nid)
+				if n != null and n.owner == civ_id:
+					seen[nid] = true
+					nxt.append(nid)
+		frontier = nxt
+	_owned_reach_cache[key] = seen
+	return seen
+
+
 func war_between(a: int, b: int) -> WarState:
 	for w: WarState in wars:
 		if not w.active:
@@ -301,6 +357,8 @@ func set_region_owner(rid: int, new_owner: int, record: bool = true) -> void:
 	r.owner = new_owner
 	_border_cache.clear()
 	_trade_partners_sig = ""
+	_trade_partner_sets = {}
+	_owned_reach_cache = {}
 	if record:
 		r.owner_history.append({"year": year, "civ": new_owner})
 		if r.owner_history.size() > 24:

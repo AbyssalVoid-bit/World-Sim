@@ -353,27 +353,22 @@ static func _run_trade(world: WorldState, desires_by_sid: Dictionary = {}) -> vo
 	# modifiers change, so it is cached and recomputed only when that signature moves.
 	var sig: String = _trade_signature(world)
 	var partners: Dictionary = {}
+	var partner_sets: Dictionary = {}
 	if sig == world._trade_partners_sig:
 		partners = world._trade_partners
-	else:
-		for s: SettlementState in active_sales:
-			partners[s.id] = []
-		for i: int in range(active_sales.size()):
-			for j: int in range(i + 1, active_sales.size()):
-				var a: SettlementState = active_sales[i]
-				var b: SettlementState = active_sales[j]
-				if _can_trade(world, a, b):
-					(partners[a.id] as Array).append(b.id)
-					(partners[b.id] as Array).append(a.id)
+		partner_sets = world._trade_partner_sets
+	if partners.is_empty():
+		partners = _compute_trade_partners(world, active_sales)
 		world._trade_partners = partners
 		world._trade_partners_sig = sig
-	# Set views of partner lists keep the inner buyer/seller loop O(1) per pair.
-	var partner_sets: Dictionary = {}
-	for pid_key: Variant in partners:
-		var pset: Dictionary = {}
-		for pid_val: Variant in partners[pid_key]:
-			pset[int(pid_val)] = true
-		partner_sets[int(pid_key)] = pset
+	if partner_sets.is_empty():
+		# Set views of partner lists keep the inner buyer/seller loop O(1) per pair.
+		for pid_key: Variant in partners:
+			var pset: Dictionary = {}
+			for pid_val: Variant in partners[pid_key]:
+				pset[int(pid_val)] = true
+			partner_sets[int(pid_key)] = pset
+		world._trade_partner_sets = partner_sets
 	# Temporary aggregate flows per settlement pair.
 	var flow_agg: Dictionary = {}
 	var civ_flow: Dictionary = {}
@@ -452,11 +447,115 @@ static func _run_trade(world: WorldState, desires_by_sid: Dictionary = {}) -> vo
 				agg["volume"] = float(agg["volume"]) + qty
 				agg["value"] = float(agg["value"]) + cost
 				agg["goods"][res_id] = float(agg["goods"].get(res_id, 0.0)) + qty
-	_ensure_same_civ_routes(world, active_sales, flow_agg, civ_flow)
+	_ensure_same_civ_routes(world, active_sales, flow_agg, civ_flow, partners, partner_sets, desires, targets)
 	_update_routes(world, flow_agg)
 
 
-static func _ensure_same_civ_routes(world: WorldState, active_sales: Array[SettlementState], flow_agg: Dictionary, civ_flow: Dictionary) -> void:
+
+# ---------------------- PARTNER REACH CACHES -------------------------------
+# Partner reachability is recomputed when the trade signature moves. A shared
+# BFS table per settlement region and cached owned-land reach sets replace a
+# separate search for every settlement pair, which kept year-100+ worlds busy
+# for about a tenth of a second each time infrastructure changed.
+
+
+static func _compute_trade_partners(world: WorldState, active_sales: Array[SettlementState]) -> Dictionary:
+	var partners: Dictionary = {}
+	var n: int = active_sales.size()
+	for s: SettlementState in active_sales:
+		partners[s.id] = []
+	var civ_of: Dictionary = {}
+	var alive_civ: Dictionary = {}
+	var tc_mod: Dictionary = {}
+	var sea_range: Dictionary = {}
+	var coastal: Dictionary = {}
+	var max_tc: float = -10.0
+	var max_infra: float = 0.0
+	for s: SettlementState in active_sales:
+		var c: CivilizationState = world.civ(s.civ_id)
+		civ_of[s.id] = c
+		alive_civ[s.id] = c != null and c.alive
+		if c != null and not tc_mod.has(c.id):
+			var tc: float = float(c.modifier("trade_capacity"))
+			tc_mod[c.id] = tc
+			sea_range[c.id] = Effects.sea_trade_range(c)
+			max_tc = maxf(max_tc, tc)
+		max_infra = maxf(max_infra, s.infrastructure)
+		coastal[s.id] = world.is_coastal(s.region_id)
+	var war_pairs: Dictionary = {}
+	for w: WarState in world.wars:
+		if w.active:
+			war_pairs[mini(w.attacker, w.defender) * 1000 + maxi(w.attacker, w.defender)] = true
+	var max_depth: int = int(ceil(maxf(13.0 + max_tc * 8.0 + max_infra * 0.035, 12.0 + max_tc * 8.0 + 3.0))) + 5
+	if max_depth < 8:
+		max_depth = 8
+	for i: int in range(n):
+		var a: SettlementState = active_sales[i]
+		if not bool(alive_civ[a.id]):
+			continue
+		var ca: CivilizationState = civ_of[a.id]
+		for j: int in range(i + 1, n):
+			var b: SettlementState = active_sales[j]
+			if not bool(alive_civ[b.id]):
+				continue
+			var cb: CivilizationState = civ_of[b.id]
+			if ca.embargoes.has(b.civ_id) or cb.embargoes.has(a.civ_id):
+				continue
+			if a.civ_id == b.civ_id:
+				if _fast_owned_connected(world, a.civ_id, a.region_id, b.region_id):
+					(partners[a.id] as Array).append(b.id)
+					(partners[b.id] as Array).append(a.id)
+					continue
+				var reach: float = 13.0 + float(tc_mod.get(a.civ_id, 0.0)) * 8.0 + a.infrastructure * 0.035
+				var ld: int = _cached_land_distance(world, a.region_id, b.region_id, max_depth)
+				if ld >= 0 and float(ld) <= reach:
+					(partners[a.id] as Array).append(b.id)
+					(partners[b.id] as Array).append(a.id)
+					continue
+				if bool(coastal[a.id]) and bool(coastal[b.id]):
+					var sr: float = float(sea_range.get(a.civ_id, 0.0))
+					if sr > 0.0 and world.hex_distance(a.region_id, b.region_id) <= sr:
+						(partners[a.id] as Array).append(b.id)
+						(partners[b.id] as Array).append(a.id)
+				continue
+			if war_pairs.has(mini(a.civ_id, b.civ_id) * 1000 + maxi(a.civ_id, b.civ_id)):
+				continue
+			if not ca.treaty_with(cb.id, "trade") or not cb.treaty_with(ca.id, "trade"):
+				continue
+			var reach_a: float = 12.0 + float(tc_mod.get(ca.id, 0.0)) * 8.0
+			var reach_b: float = 12.0 + float(tc_mod.get(cb.id, 0.0)) * 8.0
+			var land_reach: float = maxf(reach_a, reach_b)
+			if world.border_contact(a.civ_id, b.civ_id):
+				land_reach += 3.0
+			var ld2: int = _cached_land_distance(world, a.region_id, b.region_id, max_depth)
+			var ok: bool = ld2 >= 0 and float(ld2) <= land_reach
+			if not ok and bool(coastal[a.id]) and bool(coastal[b.id]):
+				var common: float = minf(float(sea_range.get(ca.id, 0.0)), float(sea_range.get(cb.id, 0.0)))
+				if common > 0.0 and world.hex_distance(a.region_id, b.region_id) <= common:
+					ok = true
+			if ok:
+				(partners[a.id] as Array).append(b.id)
+				(partners[b.id] as Array).append(a.id)
+	return partners
+
+
+static func _cached_land_distance(world: WorldState, from_rid: int, to_rid: int, max_depth: int) -> int:
+	if from_rid == to_rid:
+		return 0
+	return int(world.land_distance_table(from_rid, max_depth).get(to_rid, -1))
+
+
+static func _fast_owned_connected(world: WorldState, civ_id: int, from_rid: int, to_rid: int) -> bool:
+	if from_rid == to_rid:
+		return true
+	var rf: RegionState = world.region(from_rid)
+	var rt: RegionState = world.region(to_rid)
+	if rf == null or rt == null or rf.owner != civ_id or rt.owner != civ_id:
+		return _owned_connected(world, civ_id, from_rid, to_rid)
+	return world.owned_reach_from(civ_id, from_rid).has(to_rid)
+
+
+static func _ensure_same_civ_routes(world: WorldState, active_sales: Array[SettlementState], flow_agg: Dictionary, civ_flow: Dictionary, partners: Dictionary = {}, partner_sets: Dictionary = {}, desires_by_sid: Dictionary = {}, targets_by_sid: Dictionary = {}) -> void:
 	# Nearby settlements of one realm always exchange a little of whatever they
 	# hold in relative surplus, even when both markets sit near their target
 	# stocks. Without this floor a self-sufficient two-town realm could go
@@ -484,7 +583,10 @@ static func _ensure_same_civ_routes(world: WorldState, active_sales: Array[Settl
 			for j: int in range(i + 1, list.size()):
 				var pa: SettlementState = list[i]
 				var pb: SettlementState = list[j]
-				if not _can_trade(world, pa, pb):
+				if partner_sets.is_empty():
+					if not _can_trade(world, pa, pb):
+						continue
+				elif not (partner_sets.get(pa.id, {}) as Dictionary).has(pb.id):
 					continue
 				var d: int = world.hex_distance(pa.region_id, pb.region_id)
 				if d < best_dist:
@@ -494,10 +596,10 @@ static func _ensure_same_civ_routes(world: WorldState, active_sales: Array[Settl
 			continue
 		var a: SettlementState = best_pair[0]
 		var b: SettlementState = best_pair[1]
-		var da: Dictionary = _monthly_desires(world, a)
-		var db: Dictionary = _monthly_desires(world, b)
-		var ta: Dictionary = _target_stocks(world, a, da)
-		var tb: Dictionary = _target_stocks(world, b, db)
+		var da: Dictionary = desires_by_sid[a.id] if desires_by_sid.has(a.id) else _monthly_desires(world, a)
+		var db: Dictionary = desires_by_sid[b.id] if desires_by_sid.has(b.id) else _monthly_desires(world, b)
+		var ta: Dictionary = targets_by_sid[a.id] if targets_by_sid.has(a.id) else _target_stocks(world, a, da)
+		var tb: Dictionary = targets_by_sid[b.id] if targets_by_sid.has(b.id) else _target_stocks(world, b, db)
 		var best_good: String = ""
 		var best_diff: float = 0.0
 		var seller: SettlementState = null

@@ -141,6 +141,11 @@ static func create_civilization(world: WorldState, args: Dictionary = {}) -> Dic
 			world.set_region_owner(nid, civ.id)
 	world._border_cache.clear()
 	world._land_neighbors_cache.clear()
+	world._land_distance_cache.clear()
+	world._land_distance_depth.clear()
+	world._owned_reach_cache.clear()
+	world._trade_partners_sig = ""
+	world._trade_partner_sets = {}
 	# Faith, society, notables, modifiers and initial diplomacy.
 	ReligionSim.found_religion(world, civ, {}, true)
 	civ.religion_id = int(civ.religion_id)
@@ -367,6 +372,11 @@ static func edit_resource(world: WorldState, civ_id: int, sid: int, resource_id:
 static func _clear_geo_caches(world: WorldState) -> void:
 	world._border_cache.clear()
 	world._land_neighbors_cache.clear()
+	world._land_distance_cache.clear()
+	world._land_distance_depth.clear()
+	world._owned_reach_cache.clear()
+	world._trade_partners_sig = ""
+	world._trade_partner_sets = {}
 	world._reach_cache.clear()
 	world._trade_partners_sig = ""
 

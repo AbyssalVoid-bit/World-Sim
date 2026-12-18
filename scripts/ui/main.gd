@@ -5,6 +5,8 @@ extends Control
 
 const SHOWCASE_SEED: int = 20260715
 const SPEED_INTERVALS: Dictionary = {1: 1.6, 2: 0.6, 3: 0.2}
+const STEP_SLICE_BUDGET_USEC: int = 12000
+const STEP_FIRST_SLICE_USEC: int = 7000
 
 var world: WorldState = null
 var showcase: WorldState = null
@@ -23,6 +25,14 @@ var overlays: OverlayLayer = null
 var _toast_box: VBoxContainer = null
 var _accum: float = 0.0
 var _ready_done: bool = false
+# Chunked history stepping keeps the frame loop responsive during long jumps.
+var _step_active: bool = false
+var _step_months_left: int = 0
+var _step_months_done: int = 0
+var _step_months_total: int = 0
+var _step_start_year: int = 0
+var _step_report_years: bool = false
+var _step_progress_ms: int = 0
 
 
 func _ready() -> void:
@@ -153,6 +163,7 @@ func toast(text: String, kind: String = "info") -> void:
 # ----------------------------- GAME FLOW ----------------------------------
 
 func show_main_menu() -> void:
+	_reset_step()
 	state = "menu"
 	modal = ""
 	modal_arg = null
@@ -191,6 +202,7 @@ func _selection_default() -> Dictionary:
 
 
 func _enter_game(new_world: WorldState) -> void:
+	_reset_step()
 	world = new_world
 	state = "game"
 	modal = ""
@@ -271,10 +283,18 @@ func delete_save_key(key: String) -> void:
 
 
 func open_modal(modal_name: String, arg: Variant = null) -> void:
+	if state == "game" and _step_active:
+		# Stop the batch at the current month instead of leaving a half-run
+		# step alive behind the modal.
+		_reset_step()
+		_validate_selection()
+		_refresh_ui(true, false)
 	modal = modal_name
 	modal_arg = arg
 	if state == "game":
 		_accum = 0.0
+		if world_map != null:
+			world_map.live_paused = true
 	overlays.show_modal(modal_name, arg)
 
 
@@ -285,10 +305,12 @@ func open_chronicle(event_id: int = 0) -> void:
 func close_modal() -> void:
 	modal = ""
 	modal_arg = null
+	if world_map != null:
+		world_map.live_paused = false
 	if overlays != null:
 		overlays.clear_modal()
 	if state == "game" and world != null:
-		_refresh_ui()
+		_refresh_ui(true, false)
 	elif state == "menu" and overlays != null:
 		# Closing a dialog opened from the title screen (New World, Load,
 		# Settings, Help) must put the main menu back instead of leaving the
@@ -299,7 +321,13 @@ func close_modal() -> void:
 # ----------------------------- SIMULATION ---------------------------------
 
 func _process(delta: float) -> void:
-	if state != "game" or world == null or modal != "":
+	if state != "game" or world == null:
+		return
+	if _step_active:
+		if modal == "":
+			_run_step_slice(STEP_SLICE_BUDGET_USEC)
+		return
+	if modal != "":
 		return
 	if speed <= 0:
 		return
@@ -320,18 +348,31 @@ func _advance_one_month() -> void:
 	if world.year != prev_year:
 		SaveManager.autosave(world)
 	_validate_selection()
-	_refresh_ui()
+	_refresh_ui(false, true)
 
 
 func step_months(count: int) -> void:
-	if state != "game" or world == null or modal != "":
+	if state != "game" or world == null or modal != "" or _step_active:
 		return
 	if speed != 0:
 		last_speed = speed
 		speed = 0
-	for _i: int in range(count):
-		_advance_one_month()
-	_refresh_ui()
+		if hud != null:
+			hud.refresh_speed()
+	var prev_year: int = world.year
+	var was_paused: bool = world_map != null and world_map.bake_paused
+	if world_map != null:
+		world_map.bake_paused = true
+	for _i: int in range(maxi(0, count)):
+		Simulation.advance_month(world)
+	if world_map != null:
+		world_map.bake_paused = was_paused
+		world_map._bake_dirty = true
+	# One autosave and one UI refresh per bulk step instead of one per month.
+	if world.year != prev_year:
+		SaveManager.autosave(world)
+	_validate_selection()
+	_refresh_ui(true, false)
 
 
 func simulate_years(years: int) -> void:
@@ -346,13 +387,122 @@ func simulate_years(years: int) -> void:
 		hud.refresh_speed()
 
 
+func request_months(count: int) -> void:
+	if state != "game" or world == null or modal != "":
+		return
+	count = maxi(1, count)
+	if _step_active:
+		_step_months_left += count
+		_step_months_total += count
+		return
+	if count == 1:
+		step_months(1)
+		return
+	_start_async_step(count, false)
+
+
+func request_simulate_years(years: int) -> void:
+	if state != "game" or world == null or modal != "":
+		return
+	var yrs: int = clampi(years, 1, 200)
+	if _step_active:
+		_step_months_left += yrs * 12
+		_step_months_total += yrs * 12
+		_step_report_years = true
+		return
+	_start_async_step(yrs * 12, true)
+
+
+func is_stepping() -> bool:
+	return _step_active
+
+
+func _reset_step() -> void:
+	# One owner for async-step cleanup: used on finish, cancel, new/load game
+	# and return to the title screen. Also clears the map pause left by modals.
+	_step_active = false
+	_step_months_left = 0
+	_step_months_done = 0
+	_step_months_total = 0
+	_step_report_years = false
+	_step_progress_ms = 0
+	if world_map != null:
+		world_map.bake_paused = false
+		world_map.live_paused = false
+		world_map._bake_dirty = true
+	if hud != null:
+		hud.refresh_step_progress(0, 0)
+		hud.refresh_speed()
+
+
+func _start_async_step(count: int, report_years: bool) -> void:
+	if speed != 0:
+		last_speed = speed
+		speed = 0
+		if hud != null:
+			hud.refresh_speed()
+	_step_start_year = world.year
+	_step_months_total = count
+	_step_months_done = 0
+	_step_months_left = count
+	_step_report_years = report_years
+	_step_progress_ms = 0
+	_step_active = true
+	if world_map != null:
+		world_map.bake_paused = true
+	_run_step_slice(STEP_FIRST_SLICE_USEC)
+
+
+func _run_step_slice(budget_usec: int) -> void:
+	if not _step_active or world == null:
+		return
+	var t0: int = Time.get_ticks_usec()
+	while _step_months_left > 0:
+		Simulation.advance_month(world)
+		_step_months_left -= 1
+		_step_months_done += 1
+		if Time.get_ticks_usec() - t0 >= budget_usec:
+			break
+	_validate_selection()
+	if _step_months_left <= 0:
+		_finish_async_step()
+		return
+	var now_ms: int = Time.get_ticks_msec()
+	if hud != null and now_ms - _step_progress_ms >= 120:
+		_step_progress_ms = now_ms
+		hud.refresh_step_progress(_step_months_done, _step_months_total)
+		hud.refresh_live(false, false)
+
+
+func _finish_async_step() -> void:
+	var report_years: bool = _step_report_years
+	var start_year: int = _step_start_year
+	_reset_step()
+	if world != null:
+		SaveManager.autosave(world)
+	_validate_selection()
+	_refresh_ui(true, false)
+	if report_years and state == "game" and world != null:
+		toast("History advanced %d years — now Year %d." % [world.year - start_year, world.year], "gold")
+		if overlays != null:
+			overlays.refresh_current()
+
+
 func set_speed(new_speed: int) -> void:
+	var cancel_step: bool = _step_active
+	if cancel_step:
+		_reset_step()
+		_validate_selection()
 	speed = clampi(new_speed, 0, 3)
 	if speed > 0:
 		last_speed = speed
 	_accum = 0.0
 	if hud != null:
 		hud.refresh_speed()
+		if cancel_step and state == "game" and world != null and modal == "":
+			hud.refresh_live(true, false)
+		elif speed == 0 and state == "game" and world != null and modal == "":
+			hud.refresh_live(true, false)
 
 
 func toggle_pause() -> void:
@@ -368,12 +518,12 @@ func fit_map() -> void:
 		world_map.queue_redraw()
 
 
-func _refresh_ui() -> void:
+func _refresh_ui(force_inspector: bool = true, throttled_inspector: bool = false) -> void:
 	if world_map != null:
 		world_map.set_selection(selection)
 		world_map.refresh()
 	if hud != null:
-		hud.refresh_live()
+		hud.refresh_live(force_inspector, throttled_inspector)
 
 
 # ----------------------------- SELECTION ----------------------------------
@@ -444,6 +594,7 @@ func set_selection(sel: Dictionary) -> void:
 		world_map.set_selection(selection)
 	if hud != null and hud.inspector != null:
 		hud.inspector.refresh()
+		hud.note_inspector_refresh()
 
 
 func _validate_selection() -> void:

@@ -90,16 +90,65 @@ var _road_segments: Array = []
 var _select_pulse: float = 0.0
 var _settle_sig: String = ""
 var _feat_check_accum: float = 0.0
+# Static map baking: terrain, terrain details, fields, roads, borders and
+# settlement buildings render once into a SubViewport texture. Idle frames draw
+# only the light dynamic overlay (labels, units, selection, weather).
+var bake_mode: bool = false
+var bake_paused: bool = false
+var live_paused: bool = false
+var _bake_vp: SubViewport = null
+var _bake_map: WorldMap = null
+var _bake_rect: TextureRect = null
+var _bake_dirty: bool = true
+var _bake_last_ms: int = -100000
+var _bake_content_sig: String = ""
+var _bake_camera_pan: Vector2 = Vector2.ZERO
+var _bake_camera_zoom: float = -1.0
+const BAKE_MIN_INTERVAL_MS: int = 160
 
 
 func _ready() -> void:
+	if bake_mode:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		set_process(false)
+		return
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	clip_contents = true
 	resized.connect(_on_resized)
 	mouse_exited.connect(_on_mouse_exited)
+	_setup_bake_layer()
+
+
+func _setup_bake_layer() -> void:
+	_bake_vp = SubViewport.new()
+	_bake_vp.name = "StaticMapBake"
+	_bake_vp.disable_3d = true
+	_bake_vp.transparent_bg = false
+	_bake_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	_bake_vp.size = Vector2i(64, 64)
+	add_child(_bake_vp)
+	_bake_map = WorldMap.new()
+	_bake_map.bake_mode = true
+	_bake_map.interactive = false
+	_bake_vp.add_child(_bake_map)
+	_bake_rect = TextureRect.new()
+	_bake_rect.name = "StaticMapTexture"
+	_bake_rect.texture = _bake_vp.get_texture()
+	_bake_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_bake_rect.stretch_mode = TextureRect.STRETCH_SCALE
+	_bake_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bake_rect.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	_bake_rect.show_behind_parent = true
+	_bake_rect.position = Vector2.ZERO
+	_bake_rect.size = size
+	add_child(_bake_rect)
 
 
 func _on_resized() -> void:
+	if bake_mode:
+		queue_redraw()
+		return
+	_bake_dirty = true
 	if world != null and size.x > 40.0 and size.y > 40.0:
 		fit_view()
 		queue_redraw()
@@ -112,12 +161,14 @@ func apply_settings(settings: Dictionary) -> void:
 	show_citizens = bool(settings.get("show_citizens", true))
 	show_weather = bool(settings.get("show_weather", true))
 	reduced_motion = bool(settings.get("reduced_motion", false))
+	_bake_dirty = true
 	queue_redraw()
 
 
 func set_chrome(visible_hud: bool) -> void:
 	chrome = Rect2(156, 74, 404, 42) if visible_hud else Rect2(0, 0, 0, 0)
 	fit_view()
+	_bake_dirty = true
 	queue_redraw()
 
 
@@ -134,7 +185,11 @@ func set_world(new_world: WorldState) -> void:
 	_hover_building_sid = -1
 	_cam_easing = false
 	_cam_target_zoom = -1.0
-	_build_features()
+	_bake_dirty = true
+	_bake_content_sig = ""
+	_bake_camera_zoom = -1.0
+	if not bake_mode:
+		_build_features()
 	call_deferred("_deferred_fit")
 
 
@@ -146,6 +201,7 @@ func _deferred_fit() -> void:
 
 func set_layer(new_layer: String) -> void:
 	layer = new_layer
+	_bake_dirty = true
 	queue_redraw()
 
 
@@ -161,6 +217,8 @@ func set_follow_target(sel: Dictionary) -> void:
 
 func refresh() -> void:
 	_check_settlement_features()
+	if not bake_mode:
+		_bake_dirty = true
 	queue_redraw()
 
 
@@ -355,6 +413,8 @@ func _check_settlement_features(force: bool = false) -> void:
 	if force or sig != _settle_sig:
 		_settle_sig = sig
 		_build_settlement_features()
+		if not bake_mode:
+			_bake_dirty = true
 		queue_redraw()
 
 
@@ -1084,6 +1144,7 @@ func _draw_military(rad: float) -> void:
 				var tip: Vector2 = np - dir * rad * 0.55
 				draw_colored_polygon(PackedVector2Array([tip + dir * rad * 0.26, tip + Vector2(-dir.y, dir.x) * rad * 0.17, tip - Vector2(-dir.y, dir.x) * rad * 0.17]), _alpha(route_col.lightened(0.2), 0.95))
 	# Armies.
+	var name_rects: Array[Rect2] = []
 	for a: ArmyState in world.armies:
 		if not a.active or a.strength < 0.5:
 			continue
@@ -1158,7 +1219,17 @@ func _draw_military(rad: float) -> void:
 		draw_rect(Rect2(bx + 1.0, by + bar_h + 2.0, (bar_w - 2.0) * clampf(a.morale, 0.0, 1.0), maxf(1.2, mh - 1.5)), Color("#7fb6e6"))
 		if zoom_ratio >= 1.45 or sel_a or hov_a:
 			var short_name: String = a.display_name() if (sel_a or hov_a or a.name == "") else a.name
-			_military_font_text(Vector2(p.x - unit * 3.2, plate_y + plate_h + float(UITheme.fs(int(round(fs_name)))) + 4.0), short_name, unit * 6.4, fs_name, _alpha(Color("#f7eedb"), 0.96 if (sel_a or hov_a) else 0.86))
+			var name_y: float = plate_y + plate_h + float(UITheme.fs(int(round(fs_name)))) + 4.0
+			var name_w: float = unit * 6.4
+			var name_rect: Rect2 = Rect2(p.x - name_w * 0.5, name_y - float(UITheme.fs(int(round(fs_name)))), name_w, float(UITheme.fs(int(round(fs_name)))) + 4.0)
+			var collides: bool = false
+			for prev_rect: Rect2 in name_rects:
+				if prev_rect.intersects(name_rect):
+					collides = true
+					break
+			if sel_a or hov_a or not collides:
+				name_rects.append(name_rect)
+				_military_font_text(Vector2(p.x - unit * 3.2, name_y), short_name, unit * 6.4, fs_name, _alpha(Color("#f7eedb"), 0.96 if (sel_a or hov_a) else 0.86))
 		if a.status == "fighting":
 			draw_circle(p + Vector2(unit * 0.98, -unit * 1.0 + bob), unit * 0.3, Color(0.06, 0.04, 0.04, 0.9))
 			draw_circle(p + Vector2(unit * 0.98, -unit * 1.0 + bob), unit * 0.2, Color("#ff7a52"))
@@ -1399,16 +1470,19 @@ func _region_at(pos: Vector2) -> int:
 
 
 func _process(delta: float) -> void:
-	if world == null:
+	if world == null or bake_mode:
 		return
-	_feat_check_accum += delta
-	if _feat_check_accum >= 0.75:
-		_feat_check_accum = 0.0
-		_check_settlement_features()
+	if not live_paused:
+		_feat_check_accum += delta
+		if _feat_check_accum >= 0.75:
+			_feat_check_accum = 0.0
+			_check_settlement_features()
+			if _compute_bake_content_sig() != _bake_content_sig:
+				_bake_dirty = true
 	var cam_moved: bool = false
 	var pan_before: Vector2 = pan
 	var zoom_before: float = zoom
-	if not reduced_motion:
+	if not reduced_motion and not live_paused:
 		_time += delta
 		_select_pulse = 0.5 + 0.5 * sin(_time * 3.0)
 	# Follow camera or focus easing. This runs even with reduced motion, where
@@ -1437,15 +1511,131 @@ func _process(delta: float) -> void:
 				pan = _cam_target_pan
 				_cam_easing = false
 	cam_moved = pan.distance_to(pan_before) > 0.01 or absf(zoom - zoom_before) > 0.0001
+	_maybe_update_bake()
+	if live_paused:
+		if cam_moved:
+			queue_redraw()
+		return
 	if reduced_motion:
 		if cam_moved:
 			queue_redraw()
+		return
+	if not interactive:
+		# Title backdrop: the baked layer is static, so skip continuous redraws.
 		return
 	_redraw_accum += delta
 	var interval: float = 0.05 if quality == "high" else (0.08 if quality == "medium" else 0.14)
 	if _redraw_accum >= interval:
 		_redraw_accum = 0.0
 		queue_redraw()
+
+
+func _bake_pixel_scale() -> float:
+	var vis: Vector2 = get_viewport().get_visible_rect().size
+	if vis.x < 10.0:
+		return 1.0
+	var win: Vector2 = Vector2(DisplayServer.window_get_size())
+	if win.x < 10.0:
+		return 1.0
+	return clampf(win.x / vis.x, 0.75, 3.0)
+
+
+func _compute_bake_content_sig() -> String:
+	if world == null:
+		return ""
+	var h: int = 17
+	h = h * 31 + layer.hash()
+	h = h * 31 + quality.hash()
+	h = h * 31 + world.settlements.size()
+	for s: SettlementState in world.settlements:
+		var pop_flags: int = (1 if s.population >= 150.0 else 0) + (2 if s.population >= 360.0 else 0) + (4 if s.population >= 500.0 else 0)
+		h = h * 31 + s.id * 7 + s.civ_id * 13 + s.tier.hash() % 1009 + pop_flags * 3 + (1 if s.infrastructure >= 68.0 else 0) * 5
+		h = h * 31 + int(round(s.infrastructure / 10.0)) + s.monuments.size() * 11
+	for c: CivilizationState in world.civs:
+		if c.alive:
+			h = h * 31 + c.id * 3 + c.capital_id * 5 + c.society_type.hash() % 997 + c.government.hash() % 991
+			h = h * 31 + (1 if c.clergy_power > 0.48 else 0) * 7 + c.culture_id.hash() % 983 + c.religion_id * 17
+			h = h * 31 + c.denomination_id * 23
+	h = h * 31 + (1 if _is_data_layer() else 0)
+	if not _is_data_layer():
+		for r: RegionState in world.regions:
+			h = h * 31 + r.owner * 3 + (r.anomaly.hash() % 499 if r.anomaly != "" else 0) + (1 if r.lake else 0) * 2
+			# Forest cover, soil colour and terrain details are painted into the bake.
+			h = h * 31 + int(round(r.forest * 16.0)) * 3 + int(round(r.soil_health * 16.0)) * 5
+	if layer == "trade" or layer == "economy":
+		for rt: TradeRouteState in world.trade_routes:
+			h = h * 31 + rt.a_settlement * 7 + rt.b_settlement * 11 + rt.a_civ * 3 + rt.b_civ * 5 + (1 if rt.active else 0) * 2 + int(round(rt.value * 4.0))
+	return str(h) + ":" + _settle_sig
+
+
+func _maybe_update_bake() -> void:
+	if _bake_vp == null or size.x < 8.0 or size.y < 8.0:
+		return
+	if _bake_map.zoom != zoom or _bake_map.pan != pan or _bake_map.size != size:
+		_bake_dirty = true
+	if bake_paused:
+		_update_bake_rect_transform()
+		return
+	if not _bake_dirty:
+		_update_bake_rect_transform()
+		return
+	var now: int = Time.get_ticks_msec()
+	var moving: bool = _pressing or _cam_easing or not _follow_target.is_empty()
+	var min_wait: int = BAKE_MIN_INTERVAL_MS if moving else 260
+	if _bake_camera_zoom > 0.0 and now - _bake_last_ms < min_wait:
+		_update_bake_rect_transform()
+		return
+	_bake_now()
+	_update_bake_rect_transform()
+
+
+func _bake_now() -> void:
+	if _bake_map == null or world == null:
+		return
+	_bake_last_ms = Time.get_ticks_msec()
+	_bake_dirty = false
+	_bake_content_sig = _compute_bake_content_sig()
+	var ps: float = _bake_pixel_scale()
+	var px: Vector2i = Vector2i(clampi(int(round(size.x * ps)), 64, 4096), clampi(int(round(size.y * ps)), 64, 4096))
+	if _bake_vp.size != px:
+		_bake_vp.size = px
+	_bake_vp.size_2d_override = Vector2i(maxi(8, int(round(size.x))), maxi(8, int(round(size.y))))
+	_bake_vp.size_2d_override_stretch = true
+	var bm: WorldMap = _bake_map
+	bm.world = world
+	bm.layer = layer
+	bm.zoom = zoom
+	bm.fit_zoom = fit_zoom
+	bm.pan = pan
+	bm.quality = quality
+	bm.show_citizens = false
+	bm.show_weather = false
+	bm.reduced_motion = true
+	bm.selected = {"type": "world", "id": -1}
+	bm.chrome = chrome
+	bm.position = Vector2.ZERO
+	bm.size = size
+	bm._features = _features
+	bm._settle_feat = _settle_feat
+	bm._water_dirs = _water_dirs
+	bm._settle_sig = _settle_sig
+	bm.queue_redraw()
+	_bake_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	_bake_camera_pan = pan
+	_bake_camera_zoom = zoom
+
+
+func _update_bake_rect_transform() -> void:
+	if _bake_rect == null or _bake_camera_zoom <= 0.0:
+		return
+	var ratio: float = zoom / maxf(_bake_camera_zoom, 0.0001)
+	if absf(ratio - 1.0) < 0.00001 and pan.is_equal_approx(_bake_camera_pan):
+		_bake_rect.position = Vector2.ZERO
+		_bake_rect.scale = Vector2.ONE
+	else:
+		_bake_rect.position = pan - _bake_camera_pan * ratio
+		_bake_rect.scale = Vector2(ratio, ratio)
+	_bake_rect.size = size
 
 
 func _follow_world_point() -> Vector2:
@@ -1516,6 +1706,28 @@ func _draw() -> void:
 	if world == null:
 		draw_rect(Rect2(Vector2.ZERO, size), UITheme.bg_deep())
 		return
+	if bake_mode:
+		_draw_bake_layer()
+		return
+	# Static terrain and buildings live in the baked layer texture behind us;
+	# this pass only draws live overlays.
+	_prepare_stats()
+	var rad: float = R * zoom
+	if layer == "trade" or layer == "economy":
+		_draw_trade_flows(rad)
+	_draw_selection(rad)
+	_draw_settlements(rad)
+	_draw_military(rad)
+	_draw_settlement_labels(rad)
+	if not _is_data_layer() and quality != "low":
+		_draw_traffic(rad)
+		_draw_ambient_motion(rad)
+	_draw_atmosphere(rad)
+	if _mouse_inside and not _pressing and (_hover_region >= 0 or _hover_settlement >= 0 or _hover_citizen_id >= 0 or _hover_building_sid >= 0 or _hover_army >= 0 or _hover_battle >= 0 or _hover_revolt >= 0 or _hover_monument_sid >= 0):
+		_draw_tooltip()
+
+
+func _draw_bake_layer() -> void:
 	_prepare_stats()
 	var rad: float = R * zoom
 	var view: Rect2 = Rect2(Vector2(-rad * 3.0, -rad * 3.0), size + Vector2(rad * 6.0, rad * 6.0))
@@ -1529,15 +1741,8 @@ func _draw() -> void:
 	if layer == "trade" or layer == "economy":
 		_draw_trade_routes(rad)
 	_draw_outlines(rad)
-	_draw_selection(rad)
-	_draw_settlements(rad)
-	_draw_military(rad)
+	_draw_settlements_baked(rad)
 	_draw_monuments(rad)
-	if not _is_data_layer() and quality != "low":
-		_draw_traffic(rad)
-	_draw_atmosphere(rad)
-	if _mouse_inside and not _pressing and (_hover_region >= 0 or _hover_settlement >= 0 or _hover_citizen_id >= 0 or _hover_building_sid >= 0 or _hover_army >= 0 or _hover_battle >= 0 or _hover_revolt >= 0 or _hover_monument_sid >= 0):
-		_draw_tooltip()
 
 
 func _is_data_layer() -> bool:
@@ -2192,6 +2397,89 @@ func _draw_trade_routes(rad: float) -> void:
 		_draw_route_curve(rt2, rad, 0.86, true)
 
 
+func _draw_trade_flows(rad: float) -> void:
+	# The route curves are baked under the settlements; these moving glints keep
+	# the live layer animated without redrawing the whole terrain.
+	if reduced_motion or quality == "low":
+		return
+	for rt: TradeRouteState in world.trade_routes:
+		if not rt.active or (rt.a_civ == rt.b_civ and rt.value < 0.8):
+			continue
+		var g: Dictionary = _draw_route_geometry(rt, rad)
+		if g.is_empty():
+			continue
+		var a: Vector2 = g["a"]
+		var b: Vector2 = g["b"]
+		var mid: Vector2 = g["mid"]
+		var col: Color = Color(1.0, 0.96, 0.78)
+		var width: float = clampf(0.9 + sqrt(maxf(rt.value, 0.0)) * 0.32, 1.2, 5.0) * clampf(rad / (R * maxf(fit_zoom, 0.01)), 0.75, 1.7)
+		var phase: float = fmod(_time * 0.35 + float(rt.id) * 0.21, 1.0)
+		for k: int in range(3):
+			var tt: float = fmod(phase + float(k) / 3.0, 1.0)
+			var p1: Vector2 = a.lerp(mid, tt).lerp(mid.lerp(b, tt), tt)
+			var tt2: float = minf(1.0, tt + 0.045)
+			var p2: Vector2 = a.lerp(mid, tt2).lerp(mid.lerp(b, tt2), tt2)
+			draw_line(p1, p2, _alpha(col, 0.62), maxf(1.2, width * 0.5), true)
+
+
+func _draw_ambient_motion(rad: float) -> void:
+	# Light moving details that stay crisp on the dynamic layer: river glints
+	# and hearth/industrial smoke, while terrain and buildings remain baked.
+	if reduced_motion or quality == "low":
+		return
+	var flow: float = _time
+	for r: RegionState in world.regions:
+		if not r.river:
+			continue
+		var c: Vector2 = _screen_center(r)
+		if c.x < -rad * 3.0 or c.y < -rad * 3.0 or c.x > size.x + rad * 3.0 or c.y > size.y + rad * 3.0:
+			continue
+		var target: Vector2 = c
+		if r.flow_to >= 0:
+			var n: RegionState = world.region(r.flow_to)
+			if n != null:
+				target = _screen_center(n)
+		else:
+			for nid: int in r.neighbors:
+				var n2: RegionState = world.region(nid)
+				if n2 != null and not n2.land and not n2.lake:
+					target = _screen_center(n2)
+					break
+		if target == c or rad < 9.0:
+			continue
+		var delta: Vector2 = target - c
+		var side: Vector2 = delta.orthogonal().normalized()
+		var bend: float = sin(float(r.x) * 1.3 + float(r.y) * 0.7) * rad * 0.34
+		var mid: Vector2 = c + delta * 0.5 + side * bend
+		var pts: PackedVector2Array = PackedVector2Array()
+		for i: int in range(8):
+			var t: float = float(i) / 7.0
+			pts.append(c.lerp(mid, t).lerp(mid.lerp(target, t), t))
+		var phase: float = fmod(flow * 0.55 + float(r.id) * 0.37, 1.0)
+		var idx_f: float = phase * float(pts.size() - 1)
+		var i0: int = clampi(int(idx_f), 0, pts.size() - 2)
+		var a: Vector2 = pts[i0].lerp(pts[i0 + 1], idx_f - float(i0))
+		var b: Vector2 = pts[min(i0 + 1, pts.size() - 1)].lerp(pts[mini(i0 + 2, pts.size() - 1)], 0.35)
+		draw_line(a, b, _alpha(Color("#d8f2f8"), 0.68), maxf(1.1, rad * 0.05), true)
+	for s: SettlementState in world.settlements:
+		if s.population < 150.0:
+			continue
+		var rr: RegionState = world.region(s.region_id)
+		if rr == null:
+			continue
+		var sc: Vector2 = _screen_center(rr)
+		if sc.x < -rad * 3.0 or sc.y < -rad * 3.0 or sc.x > size.x + rad * 3.0 or sc.y > size.y + rad * 3.0:
+			continue
+		var sr: float = _settle_radius(s, rad)
+		if sr < 3.0:
+			continue
+		var puffs: int = 3 if s.population >= 500.0 else 2
+		for k2: int in range(puffs):
+			var t2: float = fmod(flow * 0.34 + float(k2) * 0.37 + float(s.id) * 0.19, 1.0)
+			var puff: Vector2 = sc + Vector2(sr * (0.16 + 0.17 * float(k2)), -sr * (0.5 + 0.7 * t2))
+			draw_circle(puff, sr * (0.07 + 0.12 * t2), Color(0.92, 0.9, 0.86, 0.18 * (1.0 - t2)))
+
+
 func _draw_route_geometry(rt: TradeRouteState, rad: float) -> Dictionary:
 	var sa: SettlementState = world.settlement(rt.a_settlement)
 	var sb: SettlementState = world.settlement(rt.b_settlement)
@@ -2432,6 +2720,19 @@ func _border_color(r: RegionState) -> Color:
 
 func _draw_selection(rad: float) -> void:
 	var pulse: float = 0.5 + 0.5 * sin(_select_pulse * TAU) if not reduced_motion else 0.6
+	if _hover_monument_sid >= 0 and _hover_monument_wid != "":
+		var hms: SettlementState = world.settlement(_hover_monument_sid)
+		if hms != null:
+			var hmsr: RegionState = world.region(hms.region_id)
+			if hmsr != null:
+				var hc: Vector2 = _screen_center(hmsr)
+				var hsr: float = _settle_radius(hms, rad)
+				for he: Dictionary in _monument_positions(hms, hc, hsr):
+					if str(he["wid"]) == _hover_monument_wid:
+						var hp: Vector2 = he["pos"]
+						var hsz: float = float(he["size"])
+						draw_circle(hp + Vector2(0.0, -hsz * 0.35), hsz * 1.25, _alpha(Color("#ffe7a3"), 0.28))
+						break
 	if _hover_region >= 0:
 		var hr: RegionState = world.region(_hover_region)
 		if hr != null:
@@ -2784,19 +3085,7 @@ func _civ_roof_palette(civ: CivilizationState) -> Array:
 	return palette
 
 
-func _draw_settlements(rad: float) -> void:
-	var zoom_ratio: float = zoom / maxf(fit_zoom, 0.001)
-	var fs: int = clampi(int(round(11.0 * pow(zoom_ratio, 0.32) * UITheme.font_scale)), 9, 17)
-	var font: Font = UITheme.body_font()
-	var show_all: bool = world.settlements.size() <= 30 or zoom >= fit_zoom * 1.22
-	var war_civs: Dictionary = {}
-	for w: WarState in world.wars:
-		if w.active:
-			war_civs[w.attacker] = true
-			war_civs[w.defender] = true
-	var sel_sid: int = int(selected.get("id", -1)) if str(selected.get("type", "")) == "settlement" else -1
-	if str(selected.get("type", "")) == "building":
-		sel_sid = int(selected.get("sid", -1))
+func _draw_settlements_baked(rad: float) -> void:
 	var detail: bool = _detail_zoom() and quality != "low" and rad >= 8.0
 	for s: SettlementState in world.settlements:
 		var r: RegionState = world.region(s.region_id)
@@ -2811,6 +3100,26 @@ func _draw_settlements(rad: float) -> void:
 			_draw_settlement_cluster(s, c, rad, sr, civ)
 		else:
 			_draw_settlement_icon(s, c, rad, sr, civ)
+
+
+func _draw_settlements(rad: float) -> void:
+	# Dynamic settlement overlay: citizens, war and famine markers. Labels are
+	# drawn in a later pass above army plates and battles.
+	var war_civs: Dictionary = {}
+	for w: WarState in world.wars:
+		if w.active:
+			war_civs[w.attacker] = true
+			war_civs[w.defender] = true
+	var detail: bool = _detail_zoom() and quality != "low" and rad >= 8.0
+	for s: SettlementState in world.settlements:
+		var r: RegionState = world.region(s.region_id)
+		if r == null:
+			continue
+		var c: Vector2 = _screen_center(r)
+		if c.x < -rad * 3.0 or c.y < -rad * 3.0 or c.x > size.x + rad * 3.0 or c.y > size.y + rad * 3.0:
+			continue
+		var civ: CivilizationState = world.civ(s.civ_id)
+		var sr: float = _settle_radius(s, rad)
 		# Animated citizens wandering the settlement.
 		if _citizens_visible(rad) and (detail or zoom >= fit_zoom * 0.9):
 			_draw_citizens(s, c, rad, sr, civ)
@@ -2822,7 +3131,31 @@ func _draw_settlements(rad: float) -> void:
 			var warn_p: Vector2 = c + Vector2(sr * 1.1 + 3.0, -sr * 0.95 - 2.0)
 			draw_circle(warn_p, maxf(3.4, sr * 0.16), Color(0.1, 0.04, 0.04, 0.85))
 			draw_circle(warn_p, maxf(2.4, sr * 0.11), UITheme.bad() if s.epidemic_months > 0 else UITheme.warn())
-		# Label.
+
+
+func _draw_settlement_labels(rad: float) -> void:
+	# Name pills are drawn above army plates and battles so settlement names stay
+	# readable even when forces are stationed in the district.
+	var zoom_ratio: float = zoom / maxf(fit_zoom, 0.001)
+	var fs: int = clampi(int(round(11.0 * pow(zoom_ratio, 0.32) * UITheme.font_scale)), 9, 17)
+	var font: Font = UITheme.body_font()
+	var show_all: bool = world.settlements.size() <= 30 or zoom >= fit_zoom * 1.22
+	var sel_sid: int = int(selected.get("id", -1)) if str(selected.get("type", "")) == "settlement" else -1
+	if str(selected.get("type", "")) == "building":
+		sel_sid = int(selected.get("sid", -1))
+	var sb_shadow: StyleBoxFlat = UIKit.sb(Color(0, 0, 0, 0.25), Color(0, 0, 0, 0), 6, 0)
+	var sb_normal: StyleBoxFlat = UIKit.sb(Color(0.045, 0.07, 0.09, 0.86) if not UITheme.high_contrast else Color(0.0, 0.0, 0.0, 0.95), Color(1, 1, 1, 0.14), 6, 1)
+	var sb_sel: StyleBoxFlat = UIKit.sb(Color(UITheme.accent().r * 0.22, UITheme.accent().g * 0.2, UITheme.accent().b * 0.15, 0.95), UITheme.accent(), 6, 1)
+	for s: SettlementState in world.settlements:
+		var r: RegionState = world.region(s.region_id)
+		if r == null:
+			continue
+		var c: Vector2 = _screen_center(r)
+		if c.x < -rad * 3.0 or c.y < -rad * 3.0 or c.x > size.x + rad * 3.0 or c.y > size.y + rad * 3.0:
+			continue
+		var civ: CivilizationState = world.civ(s.civ_id)
+		var sr: float = _settle_radius(s, rad)
+		var is_cap: bool = civ != null and civ.capital_id == s.id
 		var show_label: bool = show_all or is_cap or _label_ids.has(s.id) or s.id == sel_sid or s.id == _hover_settlement
 		if not show_label:
 			continue
@@ -2846,17 +3179,15 @@ func _draw_settlements(rad: float) -> void:
 				if civ != null:
 					txt = "%s · %s" % [s.name, SocietySim.society_name(civ.society_type)]
 		var tsize: Vector2 = font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
+		var star_pad: float = 10.0 if is_cap else 0.0
 		var label_y: float = c.y + sr * 1.08 + 7.0
-		var lx: float = c.x - tsize.x * 0.5
+		var lx: float = c.x - (tsize.x + star_pad) * 0.5 + star_pad
 		var ly: float = label_y + float(fs)
-		var pill: Rect2 = Rect2(lx - 6.0, label_y, tsize.x + 12.0, float(fs) + 7.0)
+		var pill: Rect2 = Rect2(lx - 6.0 - star_pad, label_y, tsize.x + 12.0 + star_pad, float(fs) + 7.0)
 		var is_sel: bool = s.id == sel_sid
-		var pill_bg: Color = Color(0.045, 0.07, 0.09, 0.86) if not UITheme.high_contrast else Color(0.0, 0.0, 0.0, 0.95)
-		if is_sel:
-			pill_bg = Color(UITheme.accent().r * 0.22, UITheme.accent().g * 0.2, UITheme.accent().b * 0.15, 0.95)
 		# Soft label shadow then pill.
-		draw_style_box(UIKit.sb(Color(0, 0, 0, 0.25), Color(0, 0, 0, 0), 6, 0), Rect2(pill.position + Vector2(1.5, 2.0), pill.size))
-		draw_style_box(UIKit.sb(pill_bg, UITheme.accent() if is_sel else Color(1, 1, 1, 0.14), 6, 1), pill)
+		draw_style_box(sb_shadow, Rect2(pill.position + Vector2(1.5, 2.0), pill.size))
+		draw_style_box(sb_sel if is_sel else sb_normal, pill)
 		if is_cap:
 			# Tiny star before capital names.
 			draw_circle(Vector2(pill.position.x + 8.0, label_y + 4.0), 2.6, UITheme.accent() if not is_sel else UITheme.text())
@@ -3229,6 +3560,14 @@ func _draw_person(p: Vector2, sz: float, base_col: Color, class_id: String, high
 
 # ----------------------------- ATMOSPHERE --------------------------------
 
+func _draw_ellipse(center: Vector2, rx: float, ry: float, col: Color, points: int = 18) -> void:
+	var pts: PackedVector2Array = PackedVector2Array()
+	for i: int in range(points):
+		var ang: float = TAU * float(i) / float(points)
+		pts.append(center + Vector2(cos(ang) * rx, sin(ang) * ry))
+	draw_colored_polygon(pts, col)
+
+
 func _draw_atmosphere(rad: float) -> void:
 	# Soft vignette.
 	if quality != "low":
@@ -3242,14 +3581,14 @@ func _draw_atmosphere(rad: float) -> void:
 			var cx: float = fmod(float(i) * 340.0 + _time * (5.0 + float(i) * 1.4), size.x + 420.0) - 210.0
 			var cy: float = 80.0 + float(i) * 137.0 + sin(_time * 0.16 + float(i)) * 26.0
 			var cw: float = 110.0 + float(i % 3) * 42.0
-			# Cloud shadow.
-			draw_circle(Vector2(cx + 34.0, cy + 26.0), cw * 0.62, Color(0.03, 0.08, 0.1, 0.055))
-			draw_circle(Vector2(cx + cw * 0.45, cy + 30.0), cw * 0.42, Color(0.03, 0.08, 0.1, 0.045))
-			# Wispy cloud.
-			var cloud_col: Color = Color(0.92, 0.96, 0.97, 0.075 if not UITheme.high_contrast else 0.03)
-			draw_circle(Vector2(cx, cy), cw * 0.42, cloud_col)
-			draw_circle(Vector2(cx + cw * 0.38, cy + 5.0), cw * 0.3, cloud_col)
-			draw_circle(Vector2(cx - cw * 0.35, cy + 8.0), cw * 0.26, cloud_col)
+			# Drifting mist: soft elongated veils instead of disc-shaped clouds.
+			var sh_col: Color = Color(0.03, 0.08, 0.1, 0.045)
+			_draw_ellipse(Vector2(cx + 34.0, cy + 26.0), cw * 0.72, cw * 0.2, sh_col)
+			_draw_ellipse(Vector2(cx + cw * 0.5, cy + 32.0), cw * 0.46, cw * 0.13, Color(0.03, 0.08, 0.1, 0.035))
+			var cloud_col: Color = Color(0.92, 0.96, 0.97, 0.05 if not UITheme.high_contrast else 0.025)
+			_draw_ellipse(Vector2(cx, cy), cw * 0.62, cw * 0.13, cloud_col)
+			_draw_ellipse(Vector2(cx + cw * 0.34, cy + 6.0), cw * 0.42, cw * 0.1, cloud_col)
+			_draw_ellipse(Vector2(cx - cw * 0.3, cy + 8.0), cw * 0.36, cw * 0.09, cloud_col)
 	if UITheme.high_contrast:
 		draw_rect(Rect2(0, 0, size.x, size.y), Color(0, 0, 0, 0.0))
 
