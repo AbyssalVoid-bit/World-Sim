@@ -64,9 +64,10 @@ static func _seed_discontent(world: WorldState, civ: CivilizationState, s: Settl
 	if cap != null:
 		var d: int = -1
 		if cap_row.size() > 0:
-			d = cap_row[s.region_id]
-			if d < 0 or d > 40:
-				d = -1
+			if s.region_id >= 0 and s.region_id < cap_row.size():
+				d = cap_row[s.region_id]
+				if d < 0 or d > 40:
+					d = -1
 		else:
 			d = world.land_distance(s.region_id, cap.region_id, 40)
 		if d > 0:
@@ -131,9 +132,10 @@ static func _analyze(world: WorldState, civ: CivilizationState, seed: Settlement
 		var dist: int = 0
 		if cap != null:
 			if cap_row.size() > 0:
-				dist = cap_row[seed.region_id]
-				if dist < 0 or dist > 40:
-					dist = -1
+				if seed.region_id >= 0 and seed.region_id < cap_row.size():
+					dist = cap_row[seed.region_id]
+					if dist < 0 or dist > 40:
+						dist = -1
 			else:
 				dist = world.land_distance(seed.region_id, cap.region_id, 40)
 		auto_pen = seed.unrest * 0.3 + _culture_minority_share(civ, seed) * 0.35 + maxf(0.0, float(dist) - 2) * 0.02
@@ -393,9 +395,11 @@ static func _pick_rebel_district(world: WorldState, parent: CivilizationState) -
 			continue
 		var sc: float = 0.0
 		if cap != null:
-			var d: int = cap_row[r.id]
-			if d < 0 or d > 40:
-				d = -1
+			var d: int = -1
+			if r.id >= 0 and r.id < cap_row.size():
+				d = cap_row[r.id]
+				if d < 0 or d > 40:
+					d = -1
 			sc += float(d) * 0.04
 		var has_neighbor_owner: bool = false
 		for nb: int in world.land_neighbors(r.id):

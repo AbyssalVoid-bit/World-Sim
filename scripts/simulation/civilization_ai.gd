@@ -8,8 +8,6 @@ static var _w_civ: Variant = null
 static var _w_settlements: Array = []
 static var _w_packs: Array = []
 static var _w_results: Array = []
-static var _w_cost_cache: Dictionary = {}
-static var _w_bids: Array = []
 static var _w_scan_meta: Array = []
 const EMPTY_COST: Dictionary = {"goods": {}, "gold": 0.0}
 const EMPTY_GOODS: Dictionary = {}
@@ -83,7 +81,6 @@ static func quarterly_step(world: WorldState, civ: CivilizationState) -> void:
 	# so drop them once instead of rechecking them in every settlement.
 	var _tcost: int = Time.get_ticks_usec() if Prof.enabled else 0
 	var scan_meta: Array = []
-	var cost_cache: Dictionary = {}
 	for bid: String in b_ids:
 		var m: Dictionary = GameData.building_meta.get(bid, {})
 		if m.is_empty():
@@ -99,7 +96,6 @@ static func quarterly_step(world: WorldState, civ: CivilizationState) -> void:
 		var by_level: Dictionary = {}
 		for lvl: int in range(1, max_lvl + 1):
 			by_level[lvl] = DevelopmentSim.building_cost(world, civ, bid, lvl)
-		cost_cache[bid] = by_level
 		scan_meta.append([bid, max_lvl, need, by_level])
 	if Prof.enabled: Prof.add("ai.q_costs", _tcost)
 	var bias_map: Dictionary = _ai_bias_map(civ)
@@ -123,16 +119,12 @@ static func quarterly_step(world: WorldState, civ: CivilizationState) -> void:
 		_w_settlements = active
 		_w_packs = packs
 		_w_results = results
-		_w_cost_cache = cost_cache
-		_w_bids = b_ids
 		_w_scan_meta = scan_meta
 		Pool.run_chunks(Callable(CivilizationAI, "_ai_scan_chunk"), active.size())
 		if Prof.enabled: Prof.add("ai.workers", _tworkers)
 		_w_settlements = []
 		_w_packs = []
 		_w_results = []
-		_w_cost_cache = {}
-		_w_bids = []
 		_w_scan_meta = []
 		var _tbest: int = Time.get_ticks_usec() if Prof.enabled else 0
 		for idx: int in range(active.size()):
@@ -369,7 +361,6 @@ static func _settlement_context(s: SettlementState, civ: CivilizationState = nul
 	for res_id: String in inv:
 		total_units += maxf(0.0, float(inv[res_id]))
 	var serv: Dictionary = s.services
-	var tier: String = s.tier
 	var ctx: Dictionary = {
 		"produced": produced, "users": users,
 		"water": float(serv.get("water", 0.7)),
@@ -377,21 +368,16 @@ static func _settlement_context(s: SettlementState, civ: CivilizationState = nul
 		"health": float(serv.get("health", 0.5)),
 		"total_units": total_units,
 		"has_school": s.has_building("school"),
-		"tier_town": tier == "Town" or tier == "City" or tier == "Metropolis",
 	}
 	if civ != null:
 		if not biases.is_empty():
 			ctx["bias_research"] = float(biases["research"])
 			ctx["bias_welfare"] = float(biases["welfare"])
 			ctx["bias_wealth"] = float(biases["wealth"])
-			ctx["bias_defense"] = float(biases["defense"])
-			ctx["bias_military"] = float(biases["military"])
 		else:
 			ctx["bias_research"] = Effects.ai_bias(civ, "research")
 			ctx["bias_welfare"] = Effects.ai_bias(civ, "welfare")
 			ctx["bias_wealth"] = Effects.ai_bias(civ, "wealth")
-			ctx["bias_defense"] = Effects.ai_bias(civ, "defense")
-			ctx["bias_military"] = Effects.ai_bias(civ, "military")
 		ctx["industry_eff"] = float(civ.modifier("industry_efficiency"))
 		ctx["research_rate"] = float(civ.modifier("research_rate"))
 		ctx["tech_irrigation"] = civ.has_tech("irrigation")

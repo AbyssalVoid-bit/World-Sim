@@ -744,13 +744,6 @@ static func top_citizens(world: WorldState, civ: CivilizationState, limit: int =
 	return out
 
 
-static func _in_any_war(world: WorldState, cid: int) -> bool:
-	for w: WarState in world.wars:
-		if w.active and (w.attacker == cid or w.defender == cid):
-			return true
-	return false
-
-
 static func spawn_citizens(world: WorldState, s: SettlementState, count: int) -> int:
 	var civ: CivilizationState = world.civ(s.civ_id)
 	if civ == null or not civ.alive or s == null:

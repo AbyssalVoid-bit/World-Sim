@@ -54,8 +54,6 @@ var _rngs: Dictionary = {}
 var _trade_partners: Dictionary = {}
 var _trade_partners_sig: String = ""
 var _trade_partner_sets: Dictionary = {}
-var _land_distance_cache: Dictionary = {}
-var _land_distance_depth: Dictionary = {}
 var _fast_land_dist_cache: Dictionary = {}
 var _army_order_cost_cache: Dictionary = {}
 var _owned_reach_cache: Dictionary = {}
@@ -239,39 +237,12 @@ func land_distance(from_rid: int, to_rid: int, max_depth: int = 99) -> int:
 
 
 
-func land_distance_table(from_rid: int, max_depth: int) -> Dictionary:
-	# Shared breadth-first table reused by trade reach checks. Land layout is
-	# static during normal play, so cached depth maps stay valid until the
-	# terrain changes (god powers clear the cache).
-	if _land_distance_cache.has(from_rid) and int(_land_distance_depth.get(from_rid, -1)) >= max_depth:
-		return _land_distance_cache[from_rid]
-	var a: RegionState = region(from_rid)
-	var dist: Dictionary = {}
-	if a != null and a.land:
-		dist[from_rid] = 0
-		var frontier: Array[int] = [from_rid]
-		var depth: int = 0
-		while not frontier.is_empty() and depth < max_depth:
-			depth += 1
-			var nxt: Array[int] = []
-			for rid: int in frontier:
-				for nid: int in land_neighbors(rid):
-					if dist.has(nid):
-						continue
-					dist[nid] = depth
-					nxt.append(nid)
-			frontier = nxt
-	_land_distance_cache[from_rid] = dist
-	_land_distance_depth[from_rid] = max_depth
-	return dist
-
-
 func land_distances_fast(from_rid: int, max_depth: int) -> PackedInt32Array:
-	# Array-backed breadth-first distance table for hot reach checks. The full
-	# land component is cached per source region once and rebuilt only when the
-	# terrain changes, so deeper horizon requests never repeat the search.
+	# Array-backed breadth-first distance table for hot reach checks. Cached per
+	# source region and rebuilt only when a deeper horizon is requested or the
+	# terrain changes. Distances beyond max_depth stay -1.
 	var hit: Variant = _fast_land_dist_cache.get(from_rid)
-	if hit != null:
+	if hit != null and int((hit as Array)[1]) >= max_depth:
 		return (hit as Array)[0]
 	var n: int = regions.size()
 	var dist: PackedInt32Array = PackedInt32Array()
@@ -289,7 +260,10 @@ func land_distances_fast(from_rid: int, max_depth: int) -> PackedInt32Array:
 		while head < tail:
 			var rid: int = queue[head]
 			head += 1
-			var nd: int = dist[rid] + 1
+			var cd: int = dist[rid]
+			if cd >= max_depth:
+				continue
+			var nd: int = cd + 1
 			var nbs: Array[int]
 			if neighbor_cache.has(rid):
 				nbs = neighbor_cache[rid]
@@ -320,8 +294,6 @@ func invalidate_terrain(rid: int = -1) -> void:
 	_owned_regions_cache_rev = -1
 	_reach_cache.clear()
 	_land_neighbors_cache.clear()
-	_land_distance_cache.clear()
-	_land_distance_depth.clear()
 	_fast_land_dist_cache.clear()
 	_army_order_cost_cache.clear()
 	_army_path_cache.clear()

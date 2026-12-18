@@ -39,6 +39,21 @@ static func _map_equal(a: Dictionary, b: Variant) -> bool:
 	return true
 
 
+static func _ordered_map_equal(a: Dictionary, b: Variant, keys: Variant) -> bool:
+	if typeof(b) != TYPE_DICTIONARY or typeof(keys) != TYPE_ARRAY:
+		return false
+	var bd: Dictionary = b
+	var ks: Array = keys
+	if a.size() != bd.size() or ks.size() != a.size():
+		return false
+	var i: int = 0
+	for k: Variant in a:
+		if k != ks[i] or not bd.has(k) or a[k] != bd[k]:
+			return false
+		i += 1
+	return true
+
+
 static func _list_equal(a: Variant, b: Variant) -> bool:
 	if typeof(a) != TYPE_ARRAY or typeof(b) != TYPE_ARRAY:
 		return false
@@ -53,13 +68,15 @@ static func _list_equal(a: Variant, b: Variant) -> bool:
 
 
 static func _effect_cache_hit(civ: CivilizationState, e: Dictionary) -> bool:
+	if int(e["data_version"]) != GameData.data_version:
+		return false
 	if civ.government != str(e["gov"]):
 		return false
-	if not _map_equal(civ.techs, e["techs"]):
+	if not _ordered_map_equal(civ.techs, e["techs"], e["techs_keys"]):
 		return false
-	if not _map_equal(civ.laws, e["laws"]):
+	if not _ordered_map_equal(civ.laws, e["laws"], e["laws_keys"]):
 		return false
-	if not _map_equal(civ.great_works, e["great_works"]):
+	if not _ordered_map_equal(civ.great_works, e["great_works"], e["great_works_keys"]):
 		return false
 	var ruler: NotablePerson = civ.ruler
 	var rnull: bool = ruler == null
@@ -85,10 +102,14 @@ static func _effect_cache_hit(civ: CivilizationState, e: Dictionary) -> bool:
 
 
 static func _store_effect_snapshot(civ: CivilizationState, e: Dictionary) -> void:
+	e["data_version"] = GameData.data_version
 	e["gov"] = civ.government
 	e["techs"] = civ.techs.duplicate()
+	e["techs_keys"] = civ.techs.keys()
 	e["laws"] = civ.laws.duplicate()
+	e["laws_keys"] = civ.laws.keys()
 	e["great_works"] = civ.great_works.duplicate()
+	e["great_works_keys"] = civ.great_works.keys()
 	var ruler: NotablePerson = civ.ruler
 	e["ruler_null"] = ruler == null
 	if ruler != null:

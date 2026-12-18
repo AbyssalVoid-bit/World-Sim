@@ -146,8 +146,6 @@ static func create_civilization(world: WorldState, args: Dictionary = {}) -> Dic
 			world.set_region_owner(nid, civ.id)
 	world._border_cache.clear()
 	world._land_neighbors_cache.clear()
-	world._land_distance_cache.clear()
-	world._land_distance_depth.clear()
 	world._owned_reach_cache.clear()
 	world._trade_partners_sig = ""
 	world._trade_partner_sets = {}

@@ -225,20 +225,30 @@ well drawn at the world origin, and stair-stepped coastlines.
 A second profiling pass targeted large late-game worlds. Two saved 64 x 42 snapshots were
 measured with real monthly simulation on the same headless VM, single simulation thread
 (`--threads=1`), 24 months, fixed profile seed, and the full canonical world digest before
-and after the run. Year 200 has 16,870 people, year 320 has 43,914 people, 107 settlements,
-13 living realms, 85 wars and 122 armies. The baseline was the tree before this pass. Each
-month was profiled with `scripts/simulation/sim_profiler.gd` after one skipped warm-up month.
+and after each run. Year 200 has 16,870 people; year 320 has 43,914 people, 107 settlements,
+13 living realms, 85 wars and 122 armies. The baseline was commit `41a1577`, the tree before
+this pass. Each month was profiled with `scripts/simulation/sim_profiler.gd` after one
+skipped warm-up month.
 
-| Snapshot | Baseline avg | New avg (two runs) | Baseline p50 | New p50 | Baseline worst | New worst |
+To reduce load bias on the shared VM, the baseline commit and the new build were also run
+back-to-back in the same session using the same profiler script. The earlier (separate
+session) baseline measurements and multiple new-build runs are included to show the spread:
+
+| Snapshot and run | Baseline avg | New avg | Baseline p50 | New p50 | Baseline worst | New worst |
 |---|---:|---:|---:|---:|---:|---:|
-| 64 x 42, year 200 | 43.39 ms | 23.83 - 26.80 ms | 37.71 ms | 21.40 - 24.73 ms | 89.20 ms | 48.21 - 58.09 ms |
-| 64 x 42, year 320 | 58.39 ms | 31.94 - 32.69 ms | 49.89 ms | 26.98 - 29.23 ms | 108.07 ms | 55.40 - 56.95 ms |
+| Year 200, earlier session | 43.39 ms | 23.83 - 27.29 ms | 37.71 ms | 21.40 - 24.73 ms | 89.20 ms | 48.21 - 58.09 ms |
+| Year 200, interleaved | 37.60 ms | 28.71 ms | 33.32 ms | 23.54 ms | 76.31 ms | 57.51 ms |
+| Year 320, earlier session | 58.39 ms | 31.94 - 32.69 ms | 49.89 ms | 26.98 - 29.23 ms | 108.07 ms | 55.40 - 56.95 ms |
+| Year 320, interleaved | 54.37 ms | 35.18 ms | 46.12 ms | 30.89 ms | 97.65 ms | 62.09 ms |
 
-Wall times vary on the shared VM; repeated y320 runs moved by about 1-2%. The y320 average
-month dropped by about 45% (1.8x), and the worst month by about 48% (1.9x). The y200 average
-month dropped by about 38-45%. The canonical digest matched the baseline exactly on both
-snapshots after the final changes, so population, events, routes, and saved world state are
-unchanged.
+Shared-VM wall times vary substantially between runs: a later rerun of the same committed
+new build measured 42.68 ms average (36.45 ms p50, 101.86 ms worst) on year 320. The
+interleaved back-to-back pairs are the least load-confounded comparison: year 320 fell from
+54.37 to 35.18 ms average (35% lower, 1.55x; worst 97.65 to 62.09 ms, 36% lower) and year
+200 from 37.60 to 28.71 ms (24% lower, 1.31x; worst 76.31 to 57.51 ms, 25% lower). Earlier
+session runs showed larger drops, up to about 45% (1.8x). Exact results were stable in every
+run: the canonical digest matched the baseline after 24 months on both snapshots, so
+population, events, routes, and saved world state are unchanged.
 
 ### What was still slow at year 320
 
@@ -257,15 +267,13 @@ profile rows. All changes preserve arithmetic order, RNG draws, and output order
 
 ### Changes in this pass
 
-- **Trade and reach:** full land-component breadth-first tables are cached once per source
-  region until terrain changes, instead of being rebuilt for deeper horizons; trade partner
-  reach uses cached owned-region floods and cached partner sets; route indexing, trade
-  signature floors, and transport/desire calculations were made cheaper without changing
-  thresholds.
+- **Trade and reach:** queue-based array breadth-first tables with cached neighbor lookups
+  and source/depth caching until terrain changes; cached owned-region floods and partner
+  sets; route indexing, trade signature floors, and transport/desire calculations were made
+  cheaper without changing thresholds.
 - **Economy and population:** cached food nutrition, per-plan scaled inputs and job mixes,
-  settlement plan reuse, inlined spoilage arithmetic, cheaper order-preserving parallel
-  production replay, and flattened class-term lists for monthly needs with the same term
-  order.
+  settlement plan reuse, inlined spoilage arithmetic, and flattened class-term lists for
+  monthly needs with the same term order.
 - **Armies and AI:** reusable A* workspace and integer path-cache keys, precomputed move-cost
   lookups, cached settlement/AI context and building metadata, quiet law checks, cached
   government-fit and claim-frontier inputs, and cheaper expansion scans.
@@ -273,12 +281,17 @@ profile rows. All changes preserve arithmetic order, RNG draws, and output order
   annual/quarterly timers for society life, government AI, culture, religion, environment
   and diplomacy, and lighter annual history trimming and civil-war capital searches.
 - **Effects refresh:** a validated per-realm cache now keeps the static government, tech,
-  law, great-work, ruler and notable modifier base; culture, society, faith and crisis
-  adjustments are still applied in the exact original order every month.
+  law, great-work, ruler and notable modifier base; key order and `GameData.data_version`
+  are checked, and culture, society, faith and crisis adjustments are still applied in the
+  exact original order every month.
+- **Audit hardening:** bounds guards for civil-war capital distance rows, cache
+  invalidation on game-data reloads, restored depth-limited distance-table semantics, and
+  removal of unused caches and helpers.
 
 ### Checks for this pass
 
-- `tests/run_tests.gd -- --no-soak`: 914 passed, 0 failed (8.0 s).
-- `tests/run_tests.gd` (full, with 400-year soak): 952 passed, 0 failed (57.6 s).
+- `tests/run_tests.gd -- --no-soak`: 914 passed, 0 failed (8.2 s after the audit fixes).
+- `tests/run_tests.gd` (full, with 400-year soak): 952 passed, 0 failed (68.0 s after the
+  audit fixes).
 - Saved-world digests after 24 simulated months matched the pre-pass baseline exactly for
-  both the year-200 and year-320 snapshots.
+  both the year-200 and year-320 snapshots, including the interleaved runs.

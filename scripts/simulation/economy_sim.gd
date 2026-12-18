@@ -854,22 +854,6 @@ static func _compute_trade_partners(world: WorldState, active_sales: Array[Settl
 	return partners
 
 
-static func _cached_land_distance(world: WorldState, from_rid: int, to_rid: int, max_depth: int) -> int:
-	if from_rid == to_rid:
-		return 0
-	return world.land_distance(from_rid, to_rid, maxi(max_depth, 8))
-
-
-static func _fast_owned_connected(world: WorldState, civ_id: int, from_rid: int, to_rid: int) -> bool:
-	if from_rid == to_rid:
-		return true
-	var rf: RegionState = world.region(from_rid)
-	var rt: RegionState = world.region(to_rid)
-	if rf == null or rt == null or rf.owner != civ_id or rt.owner != civ_id:
-		return _owned_connected(world, civ_id, from_rid, to_rid)
-	return world.owned_reach_from(civ_id, from_rid).has(to_rid)
-
-
 static func _ensure_same_civ_routes(world: WorldState, active_sales: Array[SettlementState], flow_agg: Dictionary, civ_flow: Dictionary, partners: Dictionary = {}, partner_sets: Dictionary = {}, desires_by_sid: Dictionary = {}, targets_by_sid: Dictionary = {}) -> void:
 	# Nearby settlements of one realm always exchange a little of whatever they
 	# hold in relative surplus, even when both markets sit near their target
