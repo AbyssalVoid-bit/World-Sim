@@ -104,6 +104,8 @@ var _settle_dirty: Array[int] = []
 var _settle_sigs: Dictionary = {}
 var _char_sig: String = ""
 var _chars: Array[Dictionary] = []
+var _char_day_phase: float = 0.0
+var _char_period_idx: int = -1
 ## One MultiMesh per (body shape, head preset) bucket; states keep the bucket
 ## index in "mm_bucket". _char_variant_counts always counts the 8 body shapes.
 var _char_mms: Array[MultiMesh] = []
@@ -1482,7 +1484,29 @@ func _compute_char_sig() -> String:
 		return ""
 	var parts: PackedStringArray = []
 	for s: SettlementState in world.settlements:
-		parts.append("%d:%d:%d:%s" % [s.id, s.citizens.size() if s.citizens is Array else 0, s.civ_id, s.tier])
+		var roster: PackedStringArray = []
+		var living_n: int = 0
+		var roster_all: Array = []
+		if s.citizens is Array:
+			roster_all.append_array(s.citizens)
+		if s.household_members is Array:
+			roster_all.append_array(s.household_members)
+		for cv: Variant in roster_all:
+			if typeof(cv) != TYPE_DICTIONARY:
+				continue
+			var cd: Dictionary = cv
+			if not bool(cd.get("alive", true)):
+				continue
+			living_n += 1
+			var age: int = int(cd.get("age", 30))
+			var age_bucket: int = 0 if age < 16 else (1 if age < 60 else 2)
+			var rt: Dictionary = cd.get("routine", {}) if typeof(cd.get("routine")) == TYPE_DICTIONARY else {}
+			var rplaces: PackedStringArray = []
+			for per: String in CitizenLife.PERIODS:
+				var pe: Dictionary = rt.get(per, {}) if typeof(rt.get(per)) == TYPE_DICTIONARY else {}
+				rplaces.append("%s/%s" % [str(pe.get("place", "")), str(pe.get("activity", ""))])
+			roster.append("%d:%d:%d:%s:%s:%s:%s" % [int(cd.get("id", -1)), int(cd.get("look", 0)), age_bucket, str(cd.get("occupation", "")), str(cd.get("class_id", "")), str(cd.get("workplace", "")), "|".join(rplaces)])
+		parts.append("%d:%d:%d:%s:%s" % [s.id, living_n, s.civ_id, s.tier, ";".join(roster)])
 	return ",".join(parts)
 
 
@@ -1867,37 +1891,49 @@ func _build_characters() -> void:
 		var plaza: Vector2 = anchors.get("plaza", center)
 		# Real, selectable citizens.
 		var real_count: int = 0
+		var people_all: Array = []
 		if s.citizens is Array:
-			for c_v: Variant in s.citizens:
-				if typeof(c_v) != TYPE_DICTIONARY:
-					continue
-				var cit: Dictionary = c_v
-				real_count += 1
-				var look: int = int(cit.get("look", 1))
-				var app: Dictionary = CharacterKit3D.appearance(cit, civ, r_s)
-				var vname: String = str(app["variant"])
-				var vi: int = CharacterKit3D.variant_index(vname)
-				var head_i: int = int(app.get("head", 0)) % CharacterKit3D.head_count(vname)
-				var palette_index: int = mini(palettes.size(), 511)
-				palettes.append(app["colors"])
-				var rngc: RandomNumberGenerator = RandomNumberGenerator.new()
-				rngc.seed = look * 31 + s.id * 7
-				var pos: Vector2 = _spot_near(center, sr, rngc, homes, look)
-				var scale_y: float = rngc.randf_range(0.94, 1.04)
-				if str(app["variant"]) == "child":
-					scale_y = rngc.randf_range(0.95, 1.05)
-				elif str(app["variant"]) == "elder":
-					scale_y = rngc.randf_range(0.9, 0.97)
-				var scale_x: float = rngc.randf_range(0.92, 1.06)
-				var state: Dictionary = _make_char_state(s.id, int(cit.get("id", -1)), vi, palette_index, bucket_order, pos, center, sr, homes, works, fields, plaza, Vector3(scale_x, scale_y, scale_x), rngc, str(cit.get("occupation", "")).to_lower())
-				state["variant_name"] = vname
-				state["head"] = head_i
-				var bkey: String = "%s|%d" % [vname, head_i]
-				if not buckets.has(bkey):
-					buckets[bkey] = []
-					bucket_order.append(bkey)
-				_char_variant_counts[vi] += 1
-				(buckets[bkey] as Array).append(state)
+			people_all.append_array(s.citizens)
+		if s.household_members is Array:
+			people_all.append_array(s.household_members)
+		for c_v: Variant in people_all:
+			if typeof(c_v) != TYPE_DICTIONARY:
+				continue
+			var cit: Dictionary = c_v
+			if not bool(cit.get("alive", true)):
+				continue
+			real_count += 1
+			var look: int = int(cit.get("look", 1))
+			var app: Dictionary = CharacterKit3D.appearance(cit, civ, r_s)
+			var vname: String = str(app["variant"])
+			var vi: int = CharacterKit3D.variant_index(vname)
+			var head_i: int = int(app.get("head", 0)) % CharacterKit3D.head_count(vname)
+			var palette_index: int = mini(palettes.size(), 511)
+			palettes.append(app["colors"])
+			var rngc: RandomNumberGenerator = RandomNumberGenerator.new()
+			rngc.seed = look * 31 + s.id * 7
+			var pos: Vector2 = _spot_near(center, sr, rngc, homes, look)
+			var scale_y: float = rngc.randf_range(0.94, 1.04)
+			if str(app["variant"]) == "child":
+				scale_y = rngc.randf_range(0.95, 1.05)
+			elif str(app["variant"]) == "elder":
+				scale_y = rngc.randf_range(0.9, 0.97)
+			var scale_x: float = rngc.randf_range(0.92, 1.06)
+			var state: Dictionary = _make_char_state(s.id, int(cit.get("id", -1)), vi, palette_index, bucket_order, pos, center, sr, homes, works, fields, plaza, Vector3(scale_x, scale_y, scale_x), rngc, str(cit.get("occupation", "")).to_lower())
+			state["variant_name"] = vname
+			state["head"] = head_i
+			state["routine"] = cit.get("routine", {}) if typeof(cit.get("routine")) == TYPE_DICTIONARY else {}
+			state["life_stage"] = str(cit.get("life_stage", "Adult"))
+			var cid_i: int = int(cit.get("id", 0))
+			state["home_spot"] = (homes[absi(cid_i) % homes.size()] + Vector2(rngc.randf_range(-0.5, 0.5), rngc.randf_range(1.0, 1.8))) if not homes.is_empty() else center + Vector2(0.4, 0.4)
+			state["work_spot"] = (works[absi(cid_i * 3 + 1) % works.size()] + Vector2(rngc.randf_range(1.4, 2.6), rngc.randf_range(1.0, 2.0))) if not works.is_empty() else center + Vector2(-0.6, 0.6)
+			state["field_spot"] = (fields[absi(cid_i * 5 + 2) % fields.size()] + Vector2(rngc.randf_range(-1.2, 1.2), rngc.randf_range(-1.2, 1.2))) if not fields.is_empty() else state["work_spot"]
+			var bkey: String = "%s|%d" % [vname, head_i]
+			if not buckets.has(bkey):
+				buckets[bkey] = []
+				bucket_order.append(bkey)
+			_char_variant_counts[vi] += 1
+			(buckets[bkey] as Array).append(state)
 		# Extra townsfolk make the streets feel alive (not selectable).
 		if not low_q and show_citizens:
 			var rank: int = BuildingKit3D._tier_rank(s.tier)
@@ -1998,7 +2034,8 @@ func _make_char_state(sid: int, cid: int, vi: int, palette_index: int, _buckets:
 		"pos": pos, "target": pos, "yaw": rng.randf_range(0.0, TAU), "speed": speed, "phase": rng.randf_range(0.0, TAU),
 		"walk": 0.0, "work": 0.0, "mode": "idle", "timer": rng.randf_range(0.3, 5.0), "next_work": false,
 		"scale": scale_v, "rng": rng, "center": center, "sr": sr, "homes": homes, "works": works, "fields": fields,
-		"plaza": plaza, "occupation": occupation, "last_step_work": 0.0
+		"plaza": plaza, "occupation": occupation, "last_step_work": 0.0,
+		"routine": {}, "life_stage": "", "home_spot": pos, "work_spot": pos, "field_spot": pos,
 	}
 
 
@@ -2010,6 +2047,14 @@ func _update_characters(delta: float, force_place: bool = false) -> void:
 	var o: Vector3 = _map_origin()
 	var anim: float = 0.0 if reduced_motion else 1.0
 	var delta_anim: float = delta * anim
+	if not force_place and delta_anim > 0.0:
+		_char_day_phase = fmod(_char_day_phase + delta_anim / 32.0, 1.0)
+		var new_period: int = int(_char_day_phase * 6.0) % 6
+		if new_period != _char_period_idx:
+			_char_period_idx = new_period
+			for st_p: Dictionary in _chars:
+				if int(st_p.get("cid", -1)) >= 0:
+					st_p["timer"] = 0.0
 	# Advance behaviour only when animating; force_place writes the first pose.
 	for st: Dictionary in _chars:
 		if not force_place and delta_anim > 0.0:
@@ -2062,6 +2107,41 @@ func _pick_char_target(st: Dictionary, rng: RandomNumberGenerator) -> void:
 	var homes: Array = st["homes"]
 	var works: Array = st["works"]
 	var fields: Array = st["fields"]
+	# Real citizens follow their own daily routine and season of life.
+	var routine: Dictionary = st.get("routine", {}) if typeof(st.get("routine")) == TYPE_DICTIONARY else {}
+	if int(st.get("cid", -1)) >= 0 and not routine.is_empty():
+		var period_key: String = CitizenLife.PERIODS[clampi(_char_period_idx, 0, 5)]
+		var entry: Dictionary = routine.get(period_key, {}) if typeof(routine.get(period_key)) == TYPE_DICTIONARY else {}
+		var place: String = str(entry.get("place", "home"))
+		var target_r: Vector2 = st.get("home_spot", center)
+		var is_work_r: bool = bool(entry.get("work", false))
+		match place:
+			"field":
+				target_r = st.get("field_spot", center)
+				if not fields.is_empty() and int(st.get("cid", 0)) % 2 == 0:
+					target_r = fields[absi(int(st.get("cid", 0))) % fields.size()] + Vector2(rng.randf_range(-1.0, 1.0), rng.randf_range(-1.0, 1.0))
+			"work", "quarry":
+				target_r = st.get("work_spot", center)
+				if not works.is_empty() and int(st.get("cid", 0)) % 3 == 0:
+					target_r = works[absi(int(st.get("cid", 0)) * 3 + 1) % works.size()] + Vector2(rng.randf_range(1.2, 2.4), rng.randf_range(0.8, 1.8))
+			"market", "plaza":
+				target_r = Vector2(st.get("plaza", center)) + Vector2(rng.randf_range(-1.4, 1.4), rng.randf_range(-1.4, 1.4))
+			"school", "library", "hospital", "council":
+				target_r = st.get("work_spot", center) if not works.is_empty() else Vector2(st.get("plaza", center)) + Vector2(rng.randf_range(-1.0, 1.0), rng.randf_range(-1.0, 1.0))
+			_:
+				target_r = st.get("home_spot", center) + Vector2(rng.randf_range(-0.5, 0.5), rng.randf_range(-0.3, 0.5))
+		var from_c2: Vector2 = target_r - center
+		if from_c2.length() > sr * 0.95:
+			target_r = center + from_c2.normalized() * sr * 0.95
+		if target_r.distance_to(pos) < 0.6:
+			target_r += Vector2(rng.randf_range(-0.9, 0.9), rng.randf_range(-0.9, 0.9))
+		st["target"] = target_r
+		st["mode"] = "walk"
+		st["next_work"] = is_work_r
+		st["walk"] = 0.0
+		st["work"] = 0.0
+		st["timer"] = 30.0
+		return
 	var roll: float = rng.randf()
 	var home_pos: Vector2 = center + Vector2(cos(1.1), sin(1.1)) * sr * 0.2
 	if not homes.is_empty():
@@ -2107,9 +2187,9 @@ func _pick_char_target(st: Dictionary, rng: RandomNumberGenerator) -> void:
 	st["timer"] = 30.0
 
 
-func citizen_map_pos(sid: int, cid: int) -> Vector2:
+func citizen_map_pos(_sid: int, cid: int) -> Vector2:
 	for st: Dictionary in _chars:
-		if int(st["cid"]) == cid and int(st["sid"]) == sid:
+		if int(st["cid"]) == cid:
 			return st["pos"]
 	return Vector2(-1.0, -1.0)
 

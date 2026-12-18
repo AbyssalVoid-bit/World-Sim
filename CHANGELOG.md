@@ -8,6 +8,25 @@ All notable changes to WORLDSEED are recorded here. The format follows
 
 ### Added
 
+- **Deep living citizens:** every settlement now layers deep individual lives over its 2–6 core
+  representative citizens, adding up to 8 household members (spouses, children, relatives and
+  newcomers), an archive of up to 40 former residents and seven neighborhoods. People have life
+  stages (child, youth, adult, elder), ten temperament axes, eight skills, education and literacy,
+  a career and income, eight needs, mood, seven opinion axes, preferences, homes, possessions,
+  six-part daily routines, bonds with family, friends, rivals and neighbors, and up to 16 recorded
+  yearly choices with reasons. They court, marry, raise up to three children, study, work, change
+  craft, seek local office, improve homes, join neighborhood projects, migrate between towns of
+  their realm, inherit estates and die into the town archive. The citizen inspector is rebuilt
+  with Life, Needs, Aspiration and decisions, Personality, Skills and career, Wealth and
+  possessions, Routine, clickable Family and Bonds, Opinions, Life history and Place sections;
+  the settlement inspector lists neighborhoods and all living people. 3D citizens and map
+  tooltips follow real routines and life data, follow works for household members, and dead
+  citizens release camera follow. Saves keep the new state and upgrade legacy saves. Local
+  deterministic RNG streams keep the core roster and the 400-year soak baseline exactly
+  unchanged. Tests: new 27-check citizen-life group (full suite 1048 checks: 1010 fast + 38
+  soak; deep 233; UI smokes 0 errors). Docs: `docs/REALISM.md` section 12,
+  `docs/PLAYTESTING.md` section 14, README, GAME_DESIGN, TECHNICAL_DESIGN, ROADMAP, USER_GUIDE,
+  VISUALS_3D and MASTER_DIRECTIVE.
 - **Climate moisture and spreading wildfire:** every land district stores a 0–1 ground-moisture
   index updated each quarter toward an equilibrium set by seasonal rain, temperature, rivers,
   and forest cover, and kept in saves. Drought, flood, and wildfire chances now scale with
@@ -17,7 +36,8 @@ All notable changes to WORLDSEED are recorded here. The format follows
   moisture and a bounded fire-danger index. Burning districts raise 3D flame and smoke columns, and the God
   Mode **Wildfire** tool now starts a real fire that can spread. `docs/REALISM.md` gains a
   47th checked number, four new formula samples (67 total) and generated prose guards (98
-  checks); the full suite passes 1021 checks (983 fast plus 38 soak checks).
+  checks); the suite passed 1021 checks at that point (now 1048 checks: 1010 fast plus 38 soak
+  checks).
 
 - **Real 3D world renderer (`scripts/world3d/`):** the flat map is replaced by a lit 3D scene
   drawn in a `SubViewport` behind the existing map overlay, so clicks, zoom anchoring, focus,

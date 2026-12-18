@@ -481,8 +481,10 @@ stay green when these counts are unchanged.
 
 ## 10. What comes later
 
-- **People, not only cohorts.** Ages, sexes, households, natural fertility, lactational
-  spacing, and child mortality falling with sanitation and medicine.
+- **Full per-person demography.** The deep citizen layer covers representative core citizens and
+  their household members; the rest of the population stays in cohorts. Later work can extend
+  individual lives to every inhabitant, with full sex and household demography, while keeping
+  performance.
 - **Evidence-fitted rates.** Replace calibrated death, birth, spoilage, and disaster constants
   with estimates from historical and ethnographic sources once the systems can support them.
 - **A living economy.** Wages, rents, credit, household budgets, and price transmission.
@@ -527,3 +529,76 @@ stay green when these counts are unchanged.
 - Walras, L. (1874). *Éléments d'économie politique pure*. L. Corbaz.
 - Wrigley, E. A., & Schofield, R. S. (1981). *The Population History of England 1541–1871: A
   Reconstruction*. Edward Arnold.
+
+
+## 12. Deep living citizens
+
+**What the code models now.** `["scripts/simulation/citizen_life.gd"](scripts/simulation/citizen_life.gd)`
+adds a deep personal layer over the 2–6 representative core citizens of each settlement, without
+changing the cohort model that feeds the 400-year soak. The core roster keeps its original
+fields, random draws, replacement rules and macro effects. Beside it, `SettlementState` stores up
+to 8 `household_members` (spouses, children, relatives and newcomers), up to 40 archived former
+residents in `citizen_archive`, and 7 neighborhood records in `neighborhoods`. All three
+serialize and legacy saves backfill them on load through `CitizenLife.link_roster`.
+
+Every living core citizen and household member has a life stage (Child under 13, Youth under 18,
+Adult under 60, Elder from 60), birth year, ten temperament axes, eight skills, education and
+literacy, a career, rank and work history, income, wealth, home quality, living standard,
+possessions, eight needs, mood, seven opinion axes, preferences, a six-part routine, a
+neighborhood, bonds and up to 16 yearly decisions with reasons.
+
+**Life cycle and choices.** Ages 13, 18 and 60 trigger coming-of-age, schooling or apprenticeship,
+adult work and retirement transitions. Needs and opinions settle toward targets set by settlement
+food coverage, housing, security, community, satisfaction, class satisfaction, realm stability,
+legitimacy, tax rate, war exhaustion, neighborhood quality and temperament. Each year a citizen
+picks from eligible actions by utility: work, study, socialize, leisure, pray, community project,
+courtship, start a family, seek local office, change craft, improve home or migrate. Adults may
+marry and have up to three children; the household cap is 8 living members. Household members age
+each year; from age 55 the local mortality chance rises by 1.2% per year of age over 52 (capped at
+55%), plus 5% during an epidemic and 2% in hardship. On death, estates pass to a spouse or
+children when present; with no living heirs no transfer is made. Migration is available only to household
+members, only to another town of the same realm with a satisfaction or food gain of at least
+0.06, and never to a town already at the household cap.
+
+**Routines, neighborhoods and UI.** Each person has six daily periods (dawn, morning, midday,
+afternoon, evening, night) tied to their home, workplace or seasonal field, market, temple,
+square and social places; `WorldView3D` moves living characters by period and `WorldMap` uses the
+same data in hover text. Seven named neighborhoods track residents, quality (local infrastructure,
+services, satisfaction, residents' living standards and completed community projects), level and
+up to 10 history lines. Only household members can migrate, so moving people do not alter any
+realm's macro population. The inspector shows the main deep fields with clickable family,
+household and bond links; the settlement panel lists neighborhoods, all living people and the archive
+count. Decisions, bonds, decisions history and the archive are bounded so state stays small.
+
+**Determinism and measured effect.** All deep rolls use `CitizenLife.rng_for`: a local
+`RandomNumberGenerator` seeded from a hash of the world seed, purpose, citizen id, year and `look`
+seed. Deep code never draws from `WorldSim`'s shared RNG streams and never writes the core
+fields `goal_progress`, `aspiration`, `class_id`, `age`, `alive`, core roster membership or the
+legacy `family` array. The 400-year soak results after this pass are identical to the pre-citizen
+baseline: 41,974 / 27,078 / 29,189 people, 5 / 2 / 3 cities, 20 / 26 / 25 Great Works completions,
+23 / 90 / 70 treaties and identical war counts on the three profiles. No soak threshold, formula
+constant, table row or assertion was changed.
+
+**Observed probe.** A headless 80-year run of the small observer world with seed 4242 ended with
+96 core citizens, 185 household members, 227 archived former residents and 3,527 stored decision
+entries across its settlements; 5 living household members had migrated to another town. A sample
+household member, Joran Thalara (age 46, Adult Quarry hand), had a spouse, two children, two
+friends, four neighbors, skills averaging about 0.32 per skill, a six-part work routine, a
+recorded home improvement and needs including Purpose 61% and Belonging 73%. These are measured
+probe values, not target thresholds.
+
+**Where the model departs from reality.** It is a representative-person layer, not full
+per-person demography: the remaining tens of thousands of inhabitants stay in age cohorts, and
+household members do not feed back into macro birth, death, consumption or production totals.
+Sex is not modeled separately from occupation and household role. Marriage and childbearing are
+simplified to partner choice and caps, without fertility timing, divorce, remarriage or
+multi-generational household structure beyond the 8-member cap. Needs and opinions update
+quarterly rather than continuously. Neighborhood quality is a normalized composite index, not a
+rent or land-market model, and community projects are abstract local works without building
+footprints. Estates are split by a simple formula without courts, debts or primogeniture rules.
+The deep layer is calibrated for play and narrative clarity, not fitted to historical
+household-level data.
+
+**Limits.** Deep lives cover at most 14 living people per settlement (6 core + 8 household
+members) plus 40 archived residents; migration is limited to household members within one realm;
+there is no player action that directly steers an individual's choices yet.

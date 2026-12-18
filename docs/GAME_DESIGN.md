@@ -227,11 +227,33 @@ goods, workers, terrain requirements where relevant, optional technology require
 - **Society and individuals (`SocietySim`):** twelve society types (tribal, feudal, clan, merchant
   republic, agricultural, nomadic, industrial, centralized empire, federation, theocratic,
   democratic, aristocratic) shape class wealth, mobility and stability. Each settlement keeps
-  2–6 representative citizens with age, family, occupation, class, wealth, aspiration,
+  2–6 representative core citizens with age, family, occupation, class, wealth, aspiration,
   personality, values, fear, loyalties, beliefs, culture, faith, relationships and personal
   history; rulers, governors and notables carry persona fields too. Aspirations cover wealth,
   leadership, family, scholarship, faith, exploration, land, military distinction, community and
   political influence.
+- **Deep living citizens (`CitizenLife`):** next to the core roster, each settlement holds up to
+  8 household members (`household_members`) and a bounded archive of former residents
+  (`citizen_archive`, 40 entries) plus seven neighborhood records (`neighborhoods`). Every core
+  citizen and household member has a life stage (Child under 13, Youth under 18, Adult under 60,
+  Elder from 60), birth year, ten temperament axes (ambition, compassion, caution, curiosity,
+  sociability, industry, piety, loyalty, thrift, boldness), eight skills (farming, craft, trade,
+  learning, leadership, combat, care, faith), education and literacy, a job and career rank with
+  history, income, wealth, home quality and living standard, possessions, eight needs (food,
+  shelter, safety, belonging, esteem, purpose, leisure, faith), mood, seven opinion axes
+  (government, ruler, taxes, faith, community, war effort, laws), preferences, a six-part daily
+  routine (dawn, morning, midday, afternoon, evening, night), a home neighborhood, bonds with
+  family, friends, rivals and neighbors, and up to 16 recorded yearly decisions with reasons.
+  Ages 13, 18 and 60 bring coming-of-age, work, schooling, apprenticeship and retirement
+  transitions; adults may court and marry, have up to three children, change craft, seek local
+  office, join neighborhood projects, improve their home, or migrate within their realm.
+  Household members age and face mortality from local rolls, inherit estates from parents or
+  spouses, and move to the town archive on death. The deep layer uses local deterministic RNG
+  streams, never draws from the macro society RNG, and never changes the macro fields of core
+  citizens (`goal_progress`, `aspiration`, `class_id`, `age`, `alive`, core roster membership or
+  the legacy `family` array). Therefore the 400-year cohort history stays exactly at its baseline.
+  Needs and opinions settle quarterly; neighborhoods update quality from local infrastructure,
+  services, satisfaction, residents' living standards and completed community projects.
 - **Crown ambitions (`AmbitionSim`):** each ruler adopts a defining aim for the realm from
   their persona and the realm's needs — a land of plenty, a full treasury, a wider realm, a lamp
   of learning, a monument for the ages, or a name for the age. The aim is shown in the realm and
@@ -432,6 +454,11 @@ and Manage worlds.
 - **Inspector:** world, citizen, building, religion, district, settlement, realm, notable, war,
   army, battle, revolt/breakaway realm, and route panels, with charts, lists, deep
   culture/faith/society/citizen sections, Follow controls, and role-appropriate action controls.
+  The citizen panel shows life overview, needs and preferences, aspiration and current activity,
+  choices and decisions with reasons, personality and beliefs, skills, education and career,
+  wealth, home and possessions, daily routine, clickable family/household/bonds, opinion bars,
+  life history and place/community links. The settlement panel adds neighborhood bars and a
+  people list of core and household members with the town archive count.
 - **Ticker:** latest important event and a Timeline shortcut.
 - **Overlays:** title screen over a live generated showcase world; New World dialog with a real
   preview and four roles; Save/Load; Settings; How to Play; Powers; God Tools (including army,
@@ -456,6 +483,11 @@ and Manage worlds.
 | Cultures | 8 data families plus per-realm living identities |
 | Society types | 12 |
 | Citizen aspirations | 10 (plus personalities, values, fears, loyalties, beliefs) |
+| Citizen temperament axes | 10 |
+| Citizen skills | 8 |
+| Citizen needs, opinion axes | 8 needs, 7 opinions |
+| Household members per settlement | up to 8 (beside 2–6 core citizens) |
+| Neighborhoods per settlement | 7 |
 | Leader traits | 12 (with 47 given names, 20 epithets, 8 backgrounds, plus personas) |
 | Disasters | 5 plus configurable epidemics |
 | Map layers | 12 |
@@ -513,8 +545,10 @@ Balance is checked with `tests/balance_probe.gd` and the headless test suite; se
 ## 8. Out of scope for 0.11.0
 
 - Full per-person simulation of every inhabitant: population is simulated by cohorts and classes,
-  while 2–6 named representative citizens per settlement carry visible individual lives,
-  aspirations and histories; rulers, governors, generals and notables are individually simulated.
+  while 2–6 named representative core citizens plus up to 8 household members per settlement
+  carry deep individual lives, aspirations and histories; rulers, governors, generals and
+  notables are individually simulated. Neighborhood migration is limited to household members
+  and to towns of the same realm.
 - Navies and naval warfare (sea lanes affect trade, migration and visible boats only).
 - Tactical battle control: armies are simulated units with operational orders (march, besiege,
   hold, retreat), not a real-time tactical battlefield; battles resolve automatically each month.

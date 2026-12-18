@@ -1665,3 +1665,121 @@ Moisture is one index per district, not a water table or groundwater model.
 Wildfire spread resolves at ignition time only (no multi-quarter fire fronts). 3D fire particles
 and map tints were verified for node creation headlessly and in the browser preview; no hardware
 GPU FPS measurement was made on this shared VM.
+
+## 14. 0.12 deep living citizens verification
+
+**Feature.** Each settlement now layers deep individual lives over its 2–6 representative core
+citizens. `SettlementState` keeps up to 8 `household_members` (spouses, children, relatives and
+newcomers), a bounded `citizen_archive` of 40 former residents and 7 `neighborhoods`. Every core
+citizen and household member has a life stage (Child under 13, Youth under 18, Adult under 60,
+Elder from 60), birth year, ten temperament axes, eight skills, education and literacy, a career
+with rank and history, income, wealth, home quality and living standard, possessions, eight
+needs, mood, seven opinion axes, preferences, a six-part daily routine, a home neighborhood,
+bonds with family, friends, rivals, neighbors, mentors and apprentices, and up to 16 yearly
+decisions with reasons. Ages 13, 18 and 60 bring coming-of-age, schooling or apprenticeship,
+adult work and retirement transitions. Adults court and marry, raise up to three children,
+study, work, change craft, seek local office, improve their home, join neighborhood projects and
+migrate to another town of the same realm when life there is better. Household members age and
+face local mortality rolls; dead residents pass estates to a spouse or children, enter the town
+archive and leave the living roster. Needs and opinions settle quarterly; neighborhood quality
+and level follow local infrastructure, services, satisfaction, residents' living standards and
+completed community projects.
+
+The deep layer uses local deterministic random streams (`CitizenLife.rng_for`: world seed,
+purpose, citizen id, year and `look` seed). It never draws from the macro `society` RNG and never
+writes the core macro fields (`goal_progress`, `aspiration`, `class_id`, `age`, `alive`, core
+roster membership or the legacy `family` array). The core roster stays at 2–6 citizens and the
+400-year soak history is unchanged.
+
+**Files.** `scripts/simulation/citizen_life.gd` (new deep life model), `scripts/simulation/society_sim.gd`
+(core roster integration, archive and estate inheritance, annual settlement pass, migrations),
+`scripts/world/settlement_state.gd` (`household_members`, `citizen_archive`, `neighborhoods`
+serialization and legacy defaults), `scripts/ui/inspector.gd` (rich citizen panel, clickable
+family and bond links, settlement neighborhoods and people list, wrapped long choice rows),
+`scripts/ui/main.gd` (selection normalization, citizen follow and dead-follow release),
+`scripts/map/world_map.gd` (combined roster picking, hover, selection, follow zoom and life
+tooltips), `scripts/world3d/world_view_3d.gd` (combined roster crowd, routine day phases and
+character signature), `tests/run_tests.gd` (27-check citizen-life group, legacy upgrade and
+README count guards), `docs/REALISM.md` section 12, README, `docs/GAME_DESIGN.md`,
+`docs/TECHNICAL_DESIGN.md`, `docs/ROADMAP.md`, `docs/USER_GUIDE.md`, `docs/VISUALS_3D.md`,
+`docs/MASTER_DIRECTIVE.md`, CHANGELOG.
+
+**Automated checks.** `tests/run_tests.gd -- --no-soak`: **1010 passed, 0 failed** in 11.5 s
+(citizen life and society group 27 checks; realism-doc group 98 checks). Full
+`tests/run_tests.gd`:
+
+```text
+     [small_harsh] seed=4242 years=400 time=122.2s pop=41974 cities=5 techY100=21/37 wars=21/21(maxpair=11) works=20/14 treaties=23 events=6312
+     [small_gentle] seed=777 years=400 time=123.5s pop=27078 cities=2 techY100=21/37 wars=42/42(maxpair=8) works=26/26 treaties=90 events=5400
+     [large_harsh] seed=2027 years=400 time=125.3s pop=29189 cities=3 techY100=23/37 wars=32/32(maxpair=7) works=25/23 treaties=70 events=6448
+TOTAL: 1048 passed, 0 failed in 139.4s
+```
+
+The three 400-year profiles match the pre-citizen baseline exactly: populations 41,974 / 27,078 /
+29,189, cities 5 / 2 / 3, Great Works 20/14, 26/26 and 25/23, treaties 23 / 90 / 70, and the same
+war counts and events. No soak threshold, target or assertion was changed. The first full run
+after the deep layer passed 1048 checks in 140.2 s; staggering quarterly needs updates and
+computing neighborhood quality in one pass cut the full run to about 101 s without changing any
+simulation result. After the audit fixes, the final full run passed 1048 checks in 139.4 s on a
+busier shared VM (soak profiles 122.2 / 123.5 / 125.3 s, wall 127.7 s); the 400-year results
+stayed identical. `tests/deep_sim_tests.gd` passes **233 checks, 0 failed**.
+`tests/ui_smoke.gd` exits 0 (`UI SMOKE DONE errors=0`), `tests/ui_god_smoke.gd` exits 0
+(`UI GOD SMOKE DONE errors=0 year=3 civs=6`), and `tests/world3d_smoke.gd` returns
+`world3d_smoke: PASS`.
+
+**Measured probe.** A headless 80-year run of the small observer world with seed 4242 ended with
+96 core citizens, 185 household members, 227 archived former residents and 3,527 stored decision
+entries across its settlements; 5 living household members had migrated to another town. A
+sample household member, Joran Thalara (age 46, Adult Quarry hand, Riverside Quarter), had a
+spouse, two children, two friends, four neighbors, a six-part quarry routine, a recorded home
+improvement and needs including Purpose 61% and Belonging 73%. The probe is a working copy
+measurement, not a committed test threshold.
+
+**Browser verification (final export).** The rebuilt Web export was served on port 3000 and
+opened in the cloud browser at 992x659 with software WebGL 2. After the title backdrop finished
+building terrain (about 15 s under the software rasterizer), the Solsia world was continued and
+inspected. The settlement inspector for Loton showed all seven neighborhoods with quality, level,
+residents, project counts and improvement history (for example Fieldside Quarter level 2, 93%,
+2 residents, Year 11 improvement; Artisan Row level 2, 96%, 0 residents, Year 15 clean sick-house
+project), plus a People of Loton list with core and household members (Saphi, 26, dock hand;
+Wren, 51, shopkeeper) and 2 former residents in the archive. Selecting Wren opened the rich
+citizen panel with Life, Needs and preferences, Choices and decisions with reasons, Personality
+and beliefs, Skills, education and career, Wealth, home and possessions, Daily routine, Family,
+household and bonds, Opinions, Life history and Place and community. In the browser pass after the bond-link fix,
+clicking a parent link opened Aula Mathas, and clicking a neighbor bond link opened Safiya Bold.
+**Follow Citizen** changed to **Stop Following**, showed the toast `Following Wren.` and zoomed
+the camera to the 3D town of Loton with modeled buildings, fields, trees, river and people (also
+rechecked on the final build). **+ Year** advanced Wren from age 39 to 40, raised the settlement
+population from 1,714 to 1,735 and Wren's wealth from 12 to 15 gold. **+ 10 Years** advanced
+Wren to age 50, changed occupation from Orchard keeper to Shopkeeper, class from Farmers to
+Merchants, neighborhood from Fieldside Quarter to Market Quarter, living standard from Modest
+(37%) to Prosperous (66%), wealth to 112 gold and income to 14.2 gold a year, with new decision
+log entries and career history. The final citizen panel fits inside the inspector with wrapped
+long choice rows and no clipped Overview button; the final build was checked with Wren at age 53,
+Shopkeeper, 160 gold, 15.4 gold a year, with the Follow toast and 3D town view. The browser
+console showed no app errors (only software WebGL `GPU stall due to ReadPixels` warnings in the
+earlier tab). Final screenshots: `out/preview_people_final.png`, `out/preview_wren_fixed.png`,
+`out/preview_wren_choices.png` and `out/preview_final_follow_verified.png` (working copies, not
+committed). No hardware GPU FPS was measured.
+
+**Audit follow-ups.** During browser verification, social bond rows were plain text; they now
+use the same clickable citizen links as kin rows with bond strength, and kin rows show their
+bond strength. Long latest-choice and archived-status rows now wrap instead of widening the
+inspector. After the independent audit, the deep layer was also fixed so local office
+(`Council member`, `Quarter elder`) survives the annual community role refresh; widowed citizens
+can court again and are not offered `start_family` without a living spouse; dead spouse links
+are cleared on remarriage; courtship utility and reasons check for an actual partner; newborns
+and children under 13 have zero income and no possessions; surnames strip ` the ...` epithets;
+the whole estate passes to living heirs (no transfer without heirs); the 3D character signature
+includes workplace and routine places; the static `_world_ref` was removed; dead helpers were
+removed; and the inspector adds clickable household-member links. A dead followed citizen now
+shows a toast when follow stops. Three regression checks cover office persistence, widowed
+remarriage and newborn children (27 checks in the group). The final Web export and Windows ZIP
+were rebuilt after these fixes.
+
+**Limits.** The deep layer is a representative-person model, not full per-person demography:
+cohorts still drive macro population, food, production and migration totals. Each settlement
+shows at most 14 living deep citizens (6 core + 8 household members) plus 40 archived residents.
+Migration is limited to household members and to towns of the same realm. Needs and opinions
+update quarterly. There is no direct player control over an individual's choices yet. No
+hardware GPU FPS measurement was made on this shared VM.

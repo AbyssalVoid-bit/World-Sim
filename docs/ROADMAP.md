@@ -72,7 +72,7 @@ Delivered in the 0.12 passes:
 - **Realism dossier and verified persistence (part of making the simulation trustworthy):**
   `docs/REALISM.md` follows the Common Ground `REALISM.md` pattern: named sources, the exact
   numbers the code uses now, honest deviations, measured 400-year soak targets, and a "what
-  comes later" list. A 46-row machine-checked table, README content counts and version claims
+  comes later" list. A 47-row machine-checked table (67 stored samples), README content counts and version claims
   across the project, title screen, user guide and changelog are checked by the test suite.
   `WorldState.validate_dict` and `SaveManager` now refuse structurally damaged worlds instead
   of half-loading them, and determinism, save/resume-chain and corrupt-save tests were
@@ -100,6 +100,20 @@ Delivered in the 0.12 passes:
   linked chronicle entry, notes it in the realm's decisions and clears the goal; a new ruler
   brings a new aim. Ambitions are narrative arcs and leave realm stats and AI choices
   unchanged.
+- **Deep living citizens (part of people with full lives):** each settlement now layers deep
+  individual lives over its 2–6 representative core citizens, with up to 8 household members
+  (spouses, children, relatives and newcomers) and an archive of up to 40 former residents.
+  People have life stages, ten temperament axes, eight skills, education and literacy, careers
+  and income, eight needs, mood, seven opinion axes, preferences, homes, possessions, six-part
+  daily routines, seven neighborhoods, bonds, yearly choices and decision logs. They court,
+  marry, raise children, work and study, change craft, seek local office, improve homes, join
+  community projects, migrate between towns of their realm, inherit estates and enter town
+  archives. Saves keep the new state and upgrade legacy saves. A rich citizen inspector links
+  relatives, households and bonds; 3D crowds and map tooltips use real routines and life data.
+  Local deterministic random streams preserve the core roster and the 400-year soak baseline.
+  Verified by a 27-check citizen-life test group, the full 1048-check suite, deep tests, UI
+  smokes and browser preview; see `docs/PLAYTESTING.md` section 14 and `docs/REALISM.md`
+  section 12.
 - **Climate moisture and spreading wildfire (part of Dynamic ecology and Climate-driven
   hazards):** every land district stores a 0–1 ground-moisture index fed each quarter by
   seasonal rain, heat, rivers, and tree cover; it survives saves and old saves derive it from

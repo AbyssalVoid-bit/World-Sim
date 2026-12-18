@@ -178,8 +178,10 @@ bridges, trade routes, caravans, boats, birds, smoke, fields, ports and settleme
 grow with population, tier and culture. Completed Great Works stand above their capital as
 monuments: marble-and-gold structures shaped by the work's kind at close zoom, or coloured diamond
 markers at wide view; hover one for its name and click it to open the settlement. Citizens move
-around their settlements at close zoom;
-zoom in further or select Follow to track one. Zooming the map while following an army or
+around their settlements at close zoom: core citizens and household members follow their daily
+routine between home, work, market, fields, temple and square, and other townsfolk add life to
+large settlements. Hover a person to see their life summary, current activity, mood and needs.
+Zoom in further or select Follow to track one; zooming the map while following an army or
 citizen cancels follow mode and shows a short notice.
 
 ### Inspector (right side)
@@ -190,9 +192,18 @@ to the selection:
 
 - **World overview** — totals, recent events with clickable entries, charts (people, grain price),
   and role hints.
-- **Citizen** — name, age, family, occupation and class, wealth, aspiration, personality, values,
-  fear, loyalties, beliefs, culture, faith, relationships, personal history, and **Follow** to track
-  them on the map.
+- **Citizen** — life overview (age, life stage, household role, occupation, employment, home,
+  income, wealth and living standard), eight need bars and preferences, aspiration, current
+  seasonal activity, recent choices and reasons, personality and beliefs, eight skill bars,
+  education, literacy, mentor and career history, possessions, six-part daily routine, clickable
+  family, household and bond links (spouses, parents, children, siblings, household members,
+  friends, rivals, neighbors, mentors and apprentices; dependents are listed by name), seven
+  opinion bars, life history, and place/community links to the
+  settlement, neighborhood and realm. Use **Follow** to track the person on the map and in the 3D
+  town. Followed people walk and work on their real daily schedule; if they die, follow stops with
+  a notice. The deep life layer covers representative citizens and their household members, not
+  every inhabitant; the rest of the population stays in cohorts. Former residents are remembered
+  in the settlement archive.
 - **Building** — name, level, category, jobs, upkeep, effects, next-level cost, and buttons to open
   its settlement or realm.
 - **Religion** — deity, founder and prophet, origin, doctrines, sacred text, clergy, rituals,
@@ -201,7 +212,8 @@ to the selection:
 - **Settlement** — population, housing, satisfaction, food coverage and months stored, clothing,
   infrastructure, workforce and unemployment, trade, treasury/wealth, income and taxes, governor,
   public services, buildings, **Great Works** monuments, stores, class satisfaction, local culture and faith mix,
-  representative citizens, and local events. In Manage mode, your own settlements also show the
+  neighborhoods with quality, level, residents and projects, people (core citizens and household
+  members) with the archive count, and local events. In Manage mode, your own settlements also show the
   action list (build, upgrade, roads, founding sites). In God Mode the God Tools modal can act on
   the selected settlement or district.
 - **Realm** — population, settlements and districts, stability, average satisfaction, food

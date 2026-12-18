@@ -55,6 +55,9 @@ var log: Array[String] = []
 var event_ids: Array[int] = []
 # Living community fields: representative citizens, local faith and cultural mix.
 var citizens: Array = []
+var household_members: Array = []
+var citizen_archive: Array = []
+var neighborhoods: Dictionary = {}
 var faith_mix: Dictionary = {}
 var culture_mix: Dictionary = {}
 # Completed Great Works whose monuments stand in this settlement. Monuments
@@ -127,7 +130,10 @@ func to_dict() -> Dictionary:
 		"last_food_crisis_event": last_food_crisis_event,
 		"last_migration_event_year": last_migration_event_year,
 		"history": history.duplicate(true), "log": log.duplicate(), "event_ids": event_ids.duplicate(),
-		"citizens": citizens.duplicate(true), "faith_mix": faith_mix.duplicate(true),
+		"citizens": citizens.duplicate(true), "household_members": household_members.duplicate(true),
+		"citizen_archive": citizen_archive.duplicate(true),
+		"neighborhoods": neighborhoods.duplicate(true),
+		"faith_mix": faith_mix.duplicate(true),
 		"culture_mix": culture_mix.duplicate(true), "monuments": monuments.duplicate()
 	}
 
@@ -201,6 +207,24 @@ static func from_dict(d: Dictionary) -> SettlementState:
 		for ce: Variant in raw_cit:
 			if typeof(ce) == TYPE_DICTIONARY:
 				s.citizens.append((ce as Dictionary).duplicate(true))
+	s.household_members = []
+	var raw_hm: Variant = d.get("household_members", [])
+	if typeof(raw_hm) == TYPE_ARRAY:
+		for he: Variant in raw_hm:
+			if typeof(he) == TYPE_DICTIONARY:
+				s.household_members.append((he as Dictionary).duplicate(true))
+	s.citizen_archive = []
+	var raw_arch: Variant = d.get("citizen_archive", [])
+	if typeof(raw_arch) == TYPE_ARRAY:
+		for ae: Variant in raw_arch:
+			if typeof(ae) == TYPE_DICTIONARY:
+				s.citizen_archive.append((ae as Dictionary).duplicate(true))
+	s.neighborhoods = {}
+	var raw_nb: Variant = d.get("neighborhoods", {})
+	if typeof(raw_nb) == TYPE_DICTIONARY:
+		for nk: Variant in raw_nb:
+			if typeof(raw_nb[nk]) == TYPE_DICTIONARY:
+				s.neighborhoods[str(nk)] = (raw_nb[nk] as Dictionary).duplicate(true)
 	s.faith_mix = _float_dict(d.get("faith_mix", {}))
 	s.culture_mix = _float_dict(d.get("culture_mix", {}))
 	s.monuments.clear()

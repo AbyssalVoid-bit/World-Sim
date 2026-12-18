@@ -588,8 +588,16 @@ func _on_building_clicked(sid: int, bid: String) -> void:
 	set_selection({"type": "building", "sid": sid, "id": bid})
 
 
+func _normalize_selection(sel: Dictionary) -> Dictionary:
+	if world != null and str(sel.get("type", "")) == "citizen":
+		var s: SettlementState = SocietySim.citizen_settlement(world, int(sel.get("id", -1)))
+		if s != null:
+			sel["sid"] = s.id
+	return sel
+
+
 func set_selection(sel: Dictionary) -> void:
-	selection = sel.duplicate(true)
+	selection = _normalize_selection(sel.duplicate(true))
 	if not _selection_valid(selection):
 		selection = {"type": "world", "id": -1}
 	if world_map != null:
@@ -609,11 +617,16 @@ func jump_to_selection(sel: Dictionary) -> void:
 		follow_target = {}
 		if world_map != null:
 			world_map.set_follow_target({})
+	sel = _normalize_selection(sel.duplicate(true))
 	set_selection(sel)
 	if world_map == null:
 		return
 	var sid: int = -1
 	var t: String = str(sel.get("type", ""))
+	if t == "citizen":
+		world_map.focus_on_citizen(int(sel.get("sid", -1)), int(sel.get("id", -1)))
+		world_map.queue_redraw()
+		return
 	if t == "settlement":
 		sid = int(sel.get("id", -1))
 		if world.settlement(sid) == null:
@@ -635,12 +648,24 @@ func jump_to_selection(sel: Dictionary) -> void:
 
 
 func _validate_selection() -> void:
+	if not selection.is_empty():
+		_normalize_selection(selection)
 	if not _selection_valid(selection):
 		selection = {"type": "world", "id": -1}
+	if not follow_target.is_empty():
+		_normalize_selection(follow_target)
 	if not follow_target.is_empty() and not _selection_valid(follow_target):
 		follow_target = {}
 		if world_map != null:
 			world_map.set_follow_target({})
+	if not follow_target.is_empty() and str(follow_target.get("type", "")) == "citizen":
+		var fc: Dictionary = find_citizen(follow_target)
+		if fc.is_empty() or not bool(fc.get("alive", true)):
+			var dead_name: String = str(fc.get("name", "The followed citizen"))
+			follow_target = {}
+			if world_map != null:
+				world_map.set_follow_target({})
+			toast("%s has died. Follow stopped." % dead_name, "warn")
 
 
 func _selection_valid(sel: Dictionary) -> bool:
@@ -757,13 +782,24 @@ func toggle_follow(sel: Dictionary) -> void:
 	var t: String = str(sel.get("type", ""))
 	if not t in ["settlement", "citizen", "civ", "notable", "army", "battle", "revolt"]:
 		return
+	sel = _normalize_selection(sel.duplicate(true))
+	if t == "citizen":
+		var fc: Dictionary = SocietySim.find_citizen(world, int(sel.get("id", -1)))
+		if fc.is_empty() or not bool(fc.get("alive", true)):
+			toast("This citizen is no longer living.")
+			return
 	var same: bool = str(follow_target.get("type", "")) == t and int(follow_target.get("id", -2)) == int(sel.get("id", -1)) and int(follow_target.get("sid", -2)) == int(sel.get("sid", -2))
 	if same:
 		follow_target = {}
 		toast("Stopped following.")
 	else:
 		follow_target = sel.duplicate(true)
-		toast("Following %s." % str(sel.get("type", "target")))
+		if t == "citizen" and world_map != null:
+			world_map.focus_on_citizen(int(sel.get("sid", -1)), int(sel.get("id", -1)))
+		var who: String = str(sel.get("type", "target"))
+		if t == "citizen":
+			who = str(SocietySim.find_citizen(world, int(sel.get("id", -1))).get("name", "citizen"))
+		toast("Following %s." % who)
 	if world_map != null:
 		world_map.set_follow_target(follow_target)
 	if hud != null and hud.inspector != null:

@@ -194,11 +194,15 @@ specialisation). Contents follow the real settlement data:
   each step. Near people walk and work at full rate; `Reduced motion` freezes them; distant
   views skip the crowd entirely. A large, grown world shows about 206 modeled people in 24
   draw calls; per-frame crowd update on the CPU is under 1 ms.
-- **Living streets**: real, selectable citizens (up to six per settlement) keep their
-  citizen id and persona, and extra townsfolk fill larger towns. All of them walk between
-  houses, the plaza, workshops and farm fields, face the direction they walk, pause to work
-  with tools in fields or at workshops, then walk on. Their positions snap to terrain height.
-  Clicking a person still selects the real citizen; double-clicking follows them.
+- **Living streets**: real, selectable citizens (the 2–6 core citizens plus up to 8 household
+  members per settlement, 14 at most) keep their citizen id and deep life data, and extra
+  townsfolk fill larger towns. Real citizens follow their simulated six-part daily routine:
+  dawn at home, morning and afternoon at work, midday rest at home, evening at the square or a
+  social place, and night at home, with seasonal work places such as fields. All people walk
+  between houses, the plaza, workshops and farm fields, face the direction they walk, pause to
+  work with tools in fields or at workshops, then walk on. Their positions snap to terrain
+  height. Clicking a person still selects the real citizen; double-clicking follows them, and
+  dead citizens are removed from the living crowd.
 
 ## Lighting, atmosphere and materials
 
@@ -323,6 +327,15 @@ fixed and re-checked in the browser:
 - **Grid-shaped coastlines**: the heightfield clamped land to a flat shelf, so shorelines
   followed grid cells in right-angle steps. Coast weights are now warped with noise near the
   shore, giving curved beaches.
+
+## 2026-12-18 deep citizen pass
+
+Household members now join core citizens in the 3D crowd and in map picking, hover, selection
+and follow. Real citizens use their scheduled routine places and six day phases instead of only
+random wandering; character signatures include both rosters, occupation, class and age bucket.
+`tests/world3d_smoke.gd` returns `world3d_smoke: PASS`, `tests/ui_smoke.gd` and
+`tests/ui_god_smoke.gd` exit with 0 errors, and the preview browser pass is recorded in
+`docs/PLAYTESTING.md` section 14. No hardware GPU FPS was measured.
 
 ## Known limitations
 

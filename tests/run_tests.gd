@@ -54,6 +54,7 @@ func _init() -> void:
 		["construction and founding", Callable(self, "_test_construction")],
 		["save, load, recovery, rejection", Callable(self, "_test_save_load")],
 		["bookkeeping cache regressions", Callable(self, "_test_bookkeeping_caches")],
+		["citizen life and society", Callable(self, "_test_citizen_life")],
 		["realism doc and version claims", Callable(self, "_test_realism_docs")],
 	]
 	# The 400-year historical soak is part of the normal suite; developers can
@@ -3100,6 +3101,284 @@ func _realism_soil_years(recovery_mod: float) -> float:
 	return float(quarters) / 4.0
 
 
+func _test_citizen_life() -> void:
+	var w: WorldState = WorldGen.generate(31415, {"size": "small"})
+	SocietySim.ensure_world(w)
+	var required: Array[String] = ["id", "name", "age", "life_stage", "personality", "temperament", "skills", "occupation", "workplace", "workplace_name", "employment_status", "needs", "preferences", "opinions", "education", "career_rank", "career_history", "income", "wealth", "possessions", "home", "home_quality", "living_standard", "living_score", "routine", "current_activity", "community", "household_id", "household_role", "spouse_id", "parents", "children", "siblings", "dependents", "bonds", "mood", "culture", "heritage", "religion_name", "aspiration", "fear", "loyalty", "beliefs", "goal_progress", "history", "decision_log", "last_decision", "neighborhood", "schema_version", "links_version"]
+	var missing: Array[String] = []
+	var bad_sub: Array[String] = []
+	var bad_links: Array[String] = []
+	var bad_routines: Array[String] = []
+	var bad_neighborhoods: Array[String] = []
+	var spouse_links: int = 0
+	var parent_child_links: int = 0
+	var bond_kinds: Dictionary = {}
+	var sample_c: Dictionary = {}
+	var sample_s: SettlementState = null
+	var total_citizens: int = 0
+	var distinct_actions: Dictionary = {}
+	for sv: Variant in w.settlements:
+		var s: SettlementState = sv
+		if s.citizens.is_empty():
+			continue
+		if not s.neighborhoods.has("Old Town"):
+			bad_neighborhoods.append("%s neighborhoods missing" % s.name)
+		else:
+			var nst: Dictionary = s.neighborhoods["Old Town"]
+			if float(nst.get("quality", -1.0)) < 0.0 or float(nst.get("quality", -1.0)) > 1.0 or not nst.has("level") or not nst.has("projects"):
+				bad_neighborhoods.append("%s quality fields" % s.name)
+		var civ: CivilizationState = w.civ(s.civ_id)
+		for cv: Variant in s.citizens:
+			if typeof(cv) != TYPE_DICTIONARY:
+				continue
+			var c: Dictionary = cv
+			total_citizens += 1
+			if sample_c.is_empty():
+				sample_c = c
+				sample_s = s
+			for key: String in required:
+				if not c.has(key):
+					missing.append("%s.%s" % [str(c.get("name", "?")), key])
+			if typeof(c.get("temperament")) == TYPE_DICTIONARY and (c["temperament"] as Dictionary).size() < 10:
+				bad_sub.append("temperament size")
+			if typeof(c.get("skills")) == TYPE_DICTIONARY and (c["skills"] as Dictionary).size() < 8:
+				bad_sub.append("skills size")
+			if typeof(c.get("needs")) == TYPE_DICTIONARY and (c["needs"] as Dictionary).size() < 8:
+				bad_sub.append("needs size")
+			if typeof(c.get("opinions")) == TYPE_DICTIONARY and (c["opinions"] as Dictionary).size() < 7:
+				bad_sub.append("opinions size")
+			var routine: Dictionary = c.get("routine", {}) if typeof(c.get("routine")) == TYPE_DICTIONARY else {}
+			for period: String in CitizenLife.PERIODS:
+				if not routine.has(period) or typeof(routine[period]) != TYPE_DICTIONARY or str((routine[period] as Dictionary).get("activity", "")) == "" or str((routine[period] as Dictionary).get("place", "")) == "":
+					bad_routines.append("%s.%s" % [str(c.get("name", "?")), period])
+			var sid: int = int(c.get("spouse_id", -1))
+			if sid >= 0:
+				spouse_links += 1
+				var sp: Dictionary = SocietySim.find_citizen(w, sid)
+				if sp.is_empty() or int(sp.get("spouse_id", -2)) != int(c.get("id", -1)):
+					bad_links.append("spouse %s" % str(c.get("name", "?")))
+			for child_id: Variant in c.get("children", []):
+				var kid: Dictionary = SocietySim.find_citizen(w, int(child_id))
+				if kid.is_empty() or not (kid.get("parents", []) as Array).has(int(c.get("id", -1))):
+					bad_links.append("child %s" % str(c.get("name", "?")))
+				else:
+					parent_child_links += 1
+			for parent_id: Variant in c.get("parents", []):
+				var par: Dictionary = SocietySim.find_citizen(w, int(parent_id))
+				if par.is_empty() or not (par.get("children", []) as Array).has(int(c.get("id", -1))):
+					bad_links.append("parent %s" % str(c.get("name", "?")))
+			for bv: Variant in c.get("bonds", []):
+				if typeof(bv) == TYPE_DICTIONARY:
+					bond_kinds[str((bv as Dictionary).get("kind", "?"))] = true
+			if not c.is_empty():
+				var act: Dictionary = CitizenLife.choose_action(w, civ, s, c, CitizenLife.rng_for(w, c, "test_decide"))
+				if str(act.get("action", "")) == "" or str(act.get("reason", "")) == "":
+					bad_sub.append("decision empty")
+				distinct_actions[str(act.get("action", ""))] = true
+	_ok(total_citizens >= 2, "world has living representative citizens (%d)" % total_citizens)
+	_ok(missing.is_empty(), "every citizen has the full life schema (%d missing: %s)" % [missing.size(), ", ".join(missing.slice(0, 4))])
+	_ok(bad_sub.is_empty(), "skills, needs, opinions and choices are populated (%d issues: %s)" % [bad_sub.size(), ", ".join(bad_sub.slice(0, 4))])
+	_ok(bad_routines.is_empty(), "every citizen has a six-part daily routine (%d issues)" % bad_routines.size())
+	_ok(bad_neighborhoods.is_empty(), "settlement neighborhoods are registered (%d issues)" % bad_neighborhoods.size())
+	_ok(spouse_links > 0, "marriages exist and link both partners (%d spouse links)" % spouse_links)
+	_ok(parent_child_links > 0, "parent and child links are reciprocal (%d links)" % parent_child_links)
+	_ok(bad_links.is_empty(), "family links stay consistent (%d issues: %s)" % [bad_links.size(), ", ".join(bad_links.slice(0, 4))])
+	_ok(bond_kinds.size() >= 3, "citizens hold varied social bonds (%s)" % ", ".join(bond_kinds.keys()))
+	_ok(distinct_actions.size() >= 2, "different citizens choose different priorities (%s)" % ", ".join(distinct_actions.keys()))
+	# Needs and personality change decision utility.
+	if not sample_c.is_empty() and sample_s != null:
+		var civ_s: CivilizationState = w.civ(sample_s.civ_id)
+		var c_test: Dictionary = sample_c.duplicate(true)
+		c_test["temperament"]["industry"] = 0.2
+		c_test["needs"]["food"] = 0.9
+		c_test["needs"]["esteem"] = 0.9
+		var low_u: float = CitizenLife._action_utility("work", w, civ_s, sample_s, c_test, c_test["needs"], null)
+		c_test["temperament"]["industry"] = 0.9
+		c_test["needs"]["food"] = 0.1
+		c_test["needs"]["esteem"] = 0.2
+		var high_u: float = CitizenLife._action_utility("work", w, civ_s, sample_s, c_test, c_test["needs"], null)
+		_ok(high_u > low_u + 0.15, "needs and temperament change how attractive work is (%.2f -> %.2f)" % [low_u, high_u])
+		var schedule_b: Dictionary = CitizenLife.build_schedule(sample_c, sample_s)
+		_ok(schedule_b.size() == 6 and schedule_b.has("morning") and str(schedule_b["morning"].get("activity", "")) != "", "routines rebuild deterministically from occupation, age and town")
+	# Twin worlds stay deterministic after 22 years of deep life simulation.
+	var twin: WorldState = WorldGen.generate(31415, {"size": "small"})
+	Simulation.simulate_years(w, 22)
+	Simulation.simulate_years(twin, 22)
+	_ok(_world_hash(w) == _world_hash(twin), "deep citizen life stays deterministic across twin worlds")
+	var decisions: int = 0
+	var career_moves: int = 0
+	var growing_skills: int = 0
+	var living_ids: Dictionary = {}
+	var bad_after: Array[String] = []
+	var archives: int = 0
+	for sv2: Variant in w.settlements:
+		var s2: SettlementState = sv2
+		archives += s2.citizen_archive.size()
+		if s2.citizens.size() > 6:
+			bad_after.append("%s roster > 6" % s2.name)
+		if s2.household_members.size() > CitizenLife.MAX_HOUSEHOLD_MEMBERS:
+			bad_after.append("%s household > cap" % s2.name)
+		for hm2: Variant in s2.household_members:
+			if typeof(hm2) == TYPE_DICTIONARY:
+				var hmd: Dictionary = hm2
+				if not bool(hmd.get("alive", true)) or not hmd.has("temperament") or not hmd.has("routine") or not hmd.has("needs") or str(hmd.get("roster_tier", "")) != "household":
+					bad_after.append("%s incomplete household member" % s2.name)
+		for cv2: Variant in s2.citizens:
+			if typeof(cv2) != TYPE_DICTIONARY:
+				continue
+			var c2: Dictionary = cv2
+			if not bool(c2.get("alive", true)) or not c2.has("temperament") or not c2.has("routine") or not c2.has("needs"):
+				bad_after.append("%s incomplete citizen" % s2.name)
+			living_ids[int(c2.get("id", -1))] = true
+			if int(c2.get("spouse_id", -1)) >= 0:
+				var sp2: Dictionary = SocietySim.find_citizen(w, int(c2.get("spouse_id", -1)))
+				if sp2.is_empty():
+					bad_after.append("missing spouse for %s" % str(c2.get("name", "?")))
+			if int(c2.get("last_life_year", -1)) != w.year:
+				bad_after.append("annual life update missed year")
+			for dv: Variant in c2.get("decision_log", []):
+				if typeof(dv) == TYPE_DICTIONARY:
+					decisions += 1
+					break
+			if not (c2.get("career_history", []) as Array).is_empty():
+				career_moves += 1
+			if float((c2.get("skills", {}) as Dictionary).get(CitizenLife.skill_for_occupation(str(c2.get("occupation", "")), str(c2.get("class_id", ""))), 0.0)) > 0.2:
+				growing_skills += 1
+	_ok(bad_after.is_empty(), "citizen life stays valid after 22 years (%d issues: %s)" % [bad_after.size(), ", ".join(bad_after.slice(0, 4))])
+	_ok(decisions >= 4, "citizens record lived decisions over time (%d citizens with decisions)" % decisions)
+	_ok(career_moves >= 2, "citizens build career histories and skills (%d career histories)" % career_moves)
+	_ok(growing_skills >= 4, "skills grow through practice and teaching (%d skilled citizens)" % growing_skills)
+	_ok(archives >= 1, "dead citizens move into the settlement archive (%d archived)" % archives)
+	# Save roundtrip preserves every new field and neighborhood record.
+	SocietySim.ensure_world(w)
+	var loaded: WorldState = WorldState.from_dict(w.to_dict())
+	SocietySim.ensure_world(loaded)
+	_ok(_world_hash(loaded) == _world_hash(w), "deep citizen fields, archive and neighborhoods roundtrip in saves")
+	var loaded_s: SettlementState = null
+	for ls: SettlementState in loaded.settlements:
+		if not ls.neighborhoods.is_empty() and ls.id == (sample_s.id if sample_s != null else -1):
+			loaded_s = ls
+			break
+	_ok(loaded_s != null and loaded_s.neighborhoods.has("Old Town"), "neighborhood records survive load")
+	# Legacy citizens without new fields upgrade in place.
+	var legacy_dict: Dictionary = w.to_dict()
+	var legacy_sid: int = -1
+	for sd: Variant in legacy_dict.get("settlements", []):
+		if typeof(sd) == TYPE_DICTIONARY:
+			var sdd: Dictionary = sd
+			sdd.erase("neighborhoods")
+			sdd.erase("citizen_archive")
+			sdd.erase("household_members")
+			var cits: Array = sdd.get("citizens", [])
+			if not cits.is_empty() and typeof(cits[0]) == TYPE_DICTIONARY:
+				var old_c: Dictionary = cits[0]
+				legacy_sid = int(sdd.get("id", -1))
+				for nk: String in ["life_stage", "temperament", "skills", "needs", "preferences", "opinions", "education", "career_rank", "career_history", "income", "possessions", "possessions_value", "home", "home_quality", "living_standard", "living_score", "workplace", "workplace_name", "employment_status", "routine", "current_activity", "community", "household_id", "household_role", "spouse_id", "parents", "children", "siblings", "dependents", "bonds", "mood", "culture_identity", "heritage", "decision_log", "last_decision", "neighborhood", "schema_version", "links_version", "migrated_year", "last_life_year"]:
+					old_c.erase(nk)
+	var legacy_world: WorldState = WorldState.from_dict(legacy_dict)
+	SocietySim.ensure_world(legacy_world)
+	var leg_s: SettlementState = legacy_world.settlement(legacy_sid)
+	var leg_ok: bool = leg_s != null and not leg_s.citizens.is_empty()
+	if leg_ok:
+		var lc: Dictionary = leg_s.citizens[0]
+		leg_ok = lc.has("temperament") and lc.has("skills") and lc.has("needs") and lc.has("routine") and lc.has("bonds") and lc.has("possessions") and lc.has("opinions") and lc.has("decision_log")
+	_ok(leg_ok, "legacy citizens gain full life fields on load")
+	# Archive lookup and migration integrate a citizen into another town.
+	if sample_s != null and not sample_s.citizens.is_empty():
+		var arch_c: Dictionary = sample_s.citizens[0]
+		var before_arch: int = sample_s.citizen_archive.size()
+		var arch_name: String = str(arch_c.get("name", "Citizen"))
+		CitizenLife.archive_citizen(w, sample_s, arch_c, "Test departure.", w.year)
+		var found_arch: Dictionary = SocietySim.find_citizen(w, int(arch_c.get("id", -1)))
+		_ok(not found_arch.is_empty() and not bool(found_arch.get("alive", true)) and SocietySim.citizen_settlement(w, int(arch_c.get("id", -1))) == sample_s, "archived citizens stay findable in their town (%s)" % arch_name)
+		_ok(sample_s.citizen_archive.size() >= before_arch and sample_s.citizen_archive.size() <= CitizenLife.MAX_ARCHIVE, "citizen archive stays bounded")
+	var mig_ok: bool = false
+	var mig_a: SettlementState = null
+	var mig_b: SettlementState = null
+	for sa: Variant in w.settlements:
+		var s_a: SettlementState = sa
+		if s_a.citizens.is_empty():
+			continue
+		for sb: Variant in w.settlements:
+			var s_b: SettlementState = sb
+			if s_a == s_b or s_a.civ_id != s_b.civ_id or s_b.citizens.size() >= 6:
+				continue
+			mig_a = s_a
+			mig_b = s_b
+			break
+		if mig_a != null:
+			break
+	if mig_a != null and mig_b != null:
+		var mig_civ: CivilizationState = w.civ(mig_a.civ_id)
+		var mrng: RandomNumberGenerator = CitizenLife.rng_for(w, {"id": 999991, "look": 7}, "test_migrant")
+		var moving: Dictionary = CitizenLife.make_newcomer(w, mig_civ, mig_a, 23, 29, "artisans", mrng)
+		moving["roster_tier"] = "household"
+		moving["links_version"] = 0
+		mig_a.household_members.append(moving)
+		CitizenLife.link_roster(w, mig_civ, mig_a)
+		var mid: int = int(moving.get("id", -1))
+		var moves: Array = []
+		moving["pending_move_to"] = mig_b.id
+		var kept: Array = CitizenLife.collect_moves(w, mig_a, mig_a.household_members, moves)
+		mig_a.household_members = kept
+		CitizenLife.apply_migrations(w, moves)
+		var moved_c: Dictionary = SocietySim.find_citizen(w, mid)
+		var moved_s: SettlementState = SocietySim.citizen_settlement(w, mid)
+		mig_ok = not moved_c.is_empty() and moved_s == mig_b and int(moved_c.get("settlement_id", -1)) == mig_b.id and bool(moved_c.get("alive", true)) and (moved_c.get("history", []) as Array).size() > 1
+	_ok(mig_ok, "household members can migrate to another town of the same realm")
+	# Focused regressions for office, remarriage and newborn children.
+	var tw: WorldState = WorldGen.generate(27182, {"size": "small"})
+	SocietySim.ensure_world(tw)
+	var ts: SettlementState = null
+	var tc: Dictionary = {}
+	for sv3: Variant in tw.settlements:
+		var s0: SettlementState = sv3
+		for cv3: Variant in s0.citizens:
+			if typeof(cv3) == TYPE_DICTIONARY and bool((cv3 as Dictionary).get("alive", true)) and int((cv3 as Dictionary).get("age", 0)) >= 18 and int((cv3 as Dictionary).get("age", 0)) < 60:
+				ts = s0
+				tc = cv3
+				break
+		if ts != null:
+			break
+	var tcv: CivilizationState = tw.civ(ts.civ_id) if ts != null else null
+	var office_ok: bool = false
+	if ts != null and not tc.is_empty() and tcv != null:
+		tc["skills"]["leadership"] = 0.45
+		tc["community"]["standing"] = 0.4
+		tc["community"]["role"] = "Resident"
+		var taken: String = CitizenLife._seek_office(tw, tcv, ts, tc)
+		CitizenLife._refresh_community_role(tc)
+		office_ok = taken in ["Council member", "Quarter elder"] and str((tc.get("community", {}) as Dictionary).get("role", "")) == taken
+	_ok(office_ok, "local office survives the annual community role refresh")
+	var widow_ok: bool = false
+	if ts != null and not tc.is_empty() and tcv != null:
+		var late_id: int = 999991
+		ts.citizen_archive.append({"id": late_id, "name": "Late Spouse", "alive": false})
+		tc["spouse_id"] = late_id
+		tc["age"] = 32
+		tc["children"] = []
+		tc["dependents"] = []
+		var acts: Array = CitizenLife._eligible_actions(tw, tcv, ts, tc)
+		var offered_court: bool = acts.has("courtship")
+		var offered_family: bool = acts.has("start_family")
+		var remarried: bool = false
+		var pending: Array = []
+		for attempt: int in range(24):
+			var rr: RandomNumberGenerator = CitizenLife.rng_for(tw, tc, "test_remarry", attempt)
+			var partner: Dictionary = CitizenLife._try_courtship(tw, tcv, ts, tc, pending, rr)
+			if not partner.is_empty():
+				remarried = int(tc.get("spouse_id", -1)) != late_id and bool(partner.get("alive", true))
+				break
+		widow_ok = offered_court and not offered_family and remarried
+	_ok(widow_ok, "widowed citizens can court again and do not plan children without a living spouse")
+	var child_ok: bool = false
+	if ts != null and not tc.is_empty() and tcv != null:
+		var crng: RandomNumberGenerator = CitizenLife.rng_for(tw, {"id": 999992, "look": 5}, "test_child")
+		var kid: Dictionary = CitizenLife.make_newcomer(tw, tcv, ts, 0, 0, "farmers", crng)
+		child_ok = int(kid.get("age", -1)) == 0 and float(kid.get("income", -1.0)) == 0.0 and (kid.get("possessions", []) as Array).is_empty() and float(kid.get("possessions_value", -1.0)) == 0.0
+	_ok(child_ok, "newborn children have no income or possessions")
+
+
 func _test_realism_docs() -> void:
 	# docs/REALISM.md carries a machine-checked table; every row must match the
 	# live data packs and constants, and version claims must agree everywhere.
@@ -3310,9 +3589,9 @@ func _test_realism_docs() -> void:
 		"%d-row number table" % actual.size(),
 		"%d stored formula samples" % samples_parsed.size(),
 		"98-check realism-doc group",
-		"# 1021 data",
-		"**1021 passed, 0 failed**",
-		"983 fast checks plus 38",
+		"# 1048 data",
+		"**1048 passed, 0 failed**",
+		"1010 fast checks plus 38",
 		"**233 checks**",
 	]
 	var readme_missing: Array[String] = []

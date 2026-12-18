@@ -187,9 +187,10 @@ static func make_citizen(world: WorldState, civ: CivilizationState, s: Settlemen
 		"culture": str(ident.get("name", civ.culture_name)), "wealth": wealth, "family": family,
 		"settlement_id": s.id, "civ_id": civ.id, "alive": true, "goal_progress": rng.randf_range(0.05, 0.3),
 		"history": ["Born in %s in Year %d." % [s.name, maxi(1, world.year - age)]],
-		"look": seed_val
+		"look": seed_val, "roster_tier": "core"
 	}
 	citizen["relationships"] = _relationships_for(world, civ, s, class_id, rng)
+	CitizenLife.ensure_citizen_fields(world, civ, s, citizen)
 	return citizen
 
 
@@ -235,10 +236,12 @@ static func initialize_world(world: WorldState) -> void:
 			if civ.class_wealth.is_empty():
 				civ.class_wealth = _base_class_wealth()
 	for s: SettlementState in world.settlements:
-		if s.population >= 1.0 and s.citizens.is_empty():
-			var civ2: CivilizationState = world.civ(s.civ_id)
-			if civ2 != null and civ2.alive:
-				_populate_citizens(world, civ2, s, rng)
+		var civ2: CivilizationState = world.civ(s.civ_id)
+		if s.population >= 1.0 and s.citizens.is_empty() and civ2 != null and civ2.alive:
+			_populate_citizens(world, civ2, s, rng)
+		CitizenLife.ensure_neighborhoods(s)
+		if civ2 != null and civ2.alive and not s.citizens.is_empty():
+			CitizenLife.link_roster(world, civ2, s)
 
 
 static func ensure_world(world: WorldState) -> void:
@@ -255,12 +258,14 @@ static func ensure_world(world: WorldState) -> void:
 		if civ.class_wealth.is_empty():
 			civ.class_wealth = _base_class_wealth()
 	for s: SettlementState in world.settlements:
-		if s.population >= 1.0 and s.citizens.is_empty():
-			var c: CivilizationState = world.civ(s.civ_id)
-			if c != null and c.alive:
-				_populate_citizens(world, c, s, rng)
-		# Refresh names of dead/abandoned citizens lazily.
+		var c: CivilizationState = world.civ(s.civ_id)
+		if s.population >= 1.0 and s.citizens.is_empty() and c != null and c.alive:
+			_populate_citizens(world, c, s, rng)
+		# Keep the representative roster bounded.
 		_trim_citizens(s)
+		CitizenLife.ensure_neighborhoods(s)
+		if c != null and c.alive and not s.citizens.is_empty():
+			CitizenLife.link_roster(world, c, s)
 
 
 static func _base_class_wealth() -> Dictionary:
@@ -289,6 +294,7 @@ static func _populate_citizens(world: WorldState, civ: CivilizationState, s: Set
 	s.citizens = kept
 	while s.citizens.size() < want:
 		s.citizens.append(make_citizen(world, civ, s, rng))
+	CitizenLife.link_roster(world, civ, s)
 
 
 static func _trim_citizens(s: SettlementState) -> void:
@@ -304,6 +310,13 @@ static func find_citizen(world: WorldState, citizen_id: int) -> Dictionary:
 		for c: Variant in s.citizens:
 			if typeof(c) == TYPE_DICTIONARY and int((c as Dictionary).get("id", -1)) == citizen_id:
 				return c
+		for hm: Variant in s.household_members:
+			if typeof(hm) == TYPE_DICTIONARY and int((hm as Dictionary).get("id", -1)) == citizen_id:
+				return hm
+	for s2: SettlementState in world.settlements:
+		for a: Variant in s2.citizen_archive:
+			if typeof(a) == TYPE_DICTIONARY and int((a as Dictionary).get("id", -1)) == citizen_id:
+				return a
 	return {}
 
 
@@ -314,6 +327,13 @@ static func citizen_settlement(world: WorldState, citizen_id: int) -> Settlement
 		for c: Variant in s.citizens:
 			if typeof(c) == TYPE_DICTIONARY and int((c as Dictionary).get("id", -1)) == citizen_id:
 				return s
+		for hm: Variant in s.household_members:
+			if typeof(hm) == TYPE_DICTIONARY and int((hm as Dictionary).get("id", -1)) == citizen_id:
+				return s
+	for s2: SettlementState in world.settlements:
+		for a: Variant in s2.citizen_archive:
+			if typeof(a) == TYPE_DICTIONARY and int((a as Dictionary).get("id", -1)) == citizen_id:
+				return s2
 	return null
 
 
@@ -446,6 +466,7 @@ static func monthly_step(world: WorldState) -> void:
 				var share_power: float = float(powers[cid2]) / total_power
 				existing["power"] = clampf(float(existing.get("power", share_power)) * 0.85 + share_power * 0.15, 0.0, 1.0)
 				civ.factions[cid2] = existing
+	CitizenLife.monthly_step(world)
 
 
 static func annual_step(world: WorldState) -> void:
@@ -463,13 +484,15 @@ static func annual_step(world: WorldState) -> void:
 			war_civs[w.attacker] = true
 			war_civs[w.defender] = true
 	var faith_cache: Dictionary = {}
+	var moves: Array = []
 	for s: SettlementState in world.settlements:
 		if s.population < 1.0:
 			continue
 		var civ2: CivilizationState = world.civ(s.civ_id)
 		if civ2 == null or not civ2.alive:
 			continue
-		_life_step(world, civ2, s, rng, war_civs.has(civ2.id), faith_cache)
+		_life_step(world, civ2, s, rng, war_civs.has(civ2.id), faith_cache, moves)
+	CitizenLife.apply_migrations(world, moves)
 	if Prof.enabled: Prof.add("society.life", _tlife)
 
 
@@ -545,7 +568,7 @@ static func _life_bonuses(s: SettlementState, civ: CivilizationState, at_war: bo
 	}
 
 
-static func _life_step(world: WorldState, civ: CivilizationState, s: SettlementState, rng: RandomNumberGenerator, at_war: bool, faith_cache: Dictionary = {}) -> void:
+static func _life_step(world: WorldState, civ: CivilizationState, s: SettlementState, rng: RandomNumberGenerator, at_war: bool, faith_cache: Dictionary = {}, moves: Array = []) -> void:
 	if s.citizens.is_empty():
 		_populate_citizens(world, civ, s, rng)
 	var has_school_or_library: bool = s.has_building("school") or s.has_building("library")
@@ -586,11 +609,7 @@ static func _life_step(world: WorldState, civ: CivilizationState, s: SettlementS
 		if hardship_food_war:
 			death_chance += 0.02
 		if rng.randf() < death_chance:
-			c["alive"] = false
-			var hist_v: Variant = c.get("history", [])
-			var hist: Array = hist_v if typeof(hist_v) == TYPE_ARRAY else []
-			hist.append("Year %d — Died at age %d in %s." % [year_now, age, s_name])
-			c["history"] = hist
+			CitizenLife.archive_citizen(world, s, c, "Died at age %d in %s." % [age, s_name], year_now, false)
 			# A younger relative or neighbour takes their place in the roster.
 			var newcomer: Dictionary = make_citizen(world, civ, s, rng, Vector2i(18, 62), faith_cache)
 			newcomer["family"] = (c.get("family", []) as Array).duplicate() if typeof(c.get("family")) == TYPE_ARRAY else []
@@ -642,6 +661,8 @@ static func _life_step(world: WorldState, civ: CivilizationState, s: SettlementS
 				c["class_id"] = to_cls
 				var occ: Array = OCCUPATIONS_BY_CLASS.get(to_cls, ["Villager"]) as Array
 				c["occupation"] = str(occ[rng.randi_range(0, occ.size() - 1)])
+				c["neighborhood"] = CitizenLife.neighborhood_for_class(to_cls)
+				c["routine"] = CitizenLife.build_schedule(c, s)
 				_append_citizen_history(c, "Year %d — Rose from %s to %s through %s." % [year_now, GameData.class_display(from_cls).to_lower(), GameData.class_display(to_cls).to_lower(), aspiration_name(asp).to_lower()])
 				civ.add_history({"year": year_now, "mobility": 1.0, "mobility_rate": civ.social_mobility})
 		keep.append(c)
@@ -649,13 +670,16 @@ static func _life_step(world: WorldState, civ: CivilizationState, s: SettlementS
 	if keep.size() > 6:
 		keep.resize(6)
 	s.citizens = keep
+	# Deep citizen life runs on core citizens and household members with local
+	# deterministic rolls, leaving macro society streams untouched.
+	CitizenLife.annual_settlement_pass(world, civ, s, moves)
 
 
 static func _append_citizen_history(c: Dictionary, text: String) -> void:
 	var hist_v: Variant = c.get("history", [])
 	var hist: Array = hist_v if typeof(hist_v) == TYPE_ARRAY else []
 	hist.append(text)
-	while hist.size() > 8:
+	while hist.size() > 24:
 		hist.pop_front()
 	c["history"] = hist
 
@@ -671,6 +695,7 @@ static func _citizen_fulfilled(world: WorldState, civ: CivilizationState, s: Set
 			if str(c.get("class_id", "")) == "farmers" or str(c.get("class_id", "")) == "laborers":
 				c["class_id"] = "merchants"
 				c["occupation"] = "Shopkeeper"
+				c["neighborhood"] = CitizenLife.neighborhood_for_class("merchants")
 			s.wealth += 12.0
 		"leader", "influence":
 			civ.legitimacy = clampf(civ.legitimacy + 0.012, 0.0, 1.0)
@@ -794,6 +819,8 @@ static func spawn_citizens(world: WorldState, s: SettlementState, count: int) ->
 			break
 		s.citizens.append(make_citizen(world, civ, s, rng))
 		added += 1
+	if added > 0:
+		CitizenLife.link_roster(world, civ, s)
 	return added
 
 

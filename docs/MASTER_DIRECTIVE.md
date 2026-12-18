@@ -53,7 +53,15 @@ Workflow the user asked for:
 - `docs/VISUALS_3D.md` - what the 3D world contains, how characters, clothing, buildings,
   environment, camera, presets and the adaptive governor work, what was verified and what was
   not (no hardware GPU exists in the cloud VM).
-- `docs/PERF_REPORT.md` - simulation and 3D CPU measurements, including the 2026-12-18 late-game and bookkeeping-spike passes (year-200 and year-320 snapshots, exact result digests, 998/998 tests then). The later 2026-12-18 climate-moisture and wildfire-spread pass changes simulation results and passes 1021/1021 checks; see `docs/PLAYTESTING.md` section 13.
+- `docs/PERF_REPORT.md` - simulation and 3D CPU measurements, including the 2026-12-18 late-game and bookkeeping-spike passes (year-200 and year-320 snapshots, exact result digests, 998/998 tests then). The later 2026-12-18 climate-moisture and wildfire-spread pass changes simulation results and passed 1021/1021 checks; see `docs/PLAYTESTING.md` section 13. The deep living-citizen pass keeps those 400-year results unchanged and passes 1048/1048 checks; see section 14.
+- `docs/REALISM.md` (section 12) and `docs/PLAYTESTING.md` section 14 - deep living citizens:
+  identities, life stages, temperament, skills, education, careers, needs, mood, opinions, homes,
+  possessions, routines, neighborhoods, bonds, marriages, children, inheritance, archives and
+  household migration. `scripts/simulation/citizen_life.gd` holds the deep layer; each settlement
+  keeps its 2–6 core citizens in `citizens` and adds up to 8 `household_members`. The deep layer
+  uses local deterministic RNG streams and never changes core macro fields or the core roster, so
+  the 400-year soak history and its numbers stay exactly on the baseline. Final counts:
+  **1048/1048** full tests (1010 fast + 38 soak), 233 deep checks, UI smokes 0 errors.
 - `docs/REALISM.md` and `docs/PLAYTESTING.md` section 13 - stored ground moisture, moisture-driven drought/flood/wildfire chances, cross-district wildfire spread, 3D fire effects and God Mode Wildfire tool; final 400-year soak numbers and preview evidence.
 - `scripts/world3d/` - renderer (`world_view_3d.gd`), kits (`terrain_kit.gd`,
   `nature_kit.gd`, `building_kit.gd`, `character_kit.gd`, `mesh_kit.gd`) and shaders.

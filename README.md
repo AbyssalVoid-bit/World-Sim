@@ -34,8 +34,12 @@ an internet connection. Keep the files together in one folder.
   prices; trade routes with cargo; taxes, treasuries, upkeep, and settlement wealth.
 - **People with lives.** Population by age cohort, class structure, needs, satisfaction,
   migration, epidemics, named rulers, governors, and notables with traits, skills, and histories.
-  Representative citizens carry names, families, occupations, class, wealth, aspirations,
-  personalities, values, fears, loyalties, beliefs and personal histories.
+  Representative citizens and their household members carry names, ages and life stages,
+  families, jobs and careers, education, skills, needs, mood, opinions, personalities, values,
+  fears, loyalties, beliefs, homes, possessions, routines, neighborhoods and personal histories.
+  They court, marry, raise children, work, learn, change craft, take community roles, migrate
+  between towns of their realm, inherit estates, die and enter a town archive. Follow one person
+  through years of choices and watch their routine in the 3D street life and map tooltips.
 - **Living cultures.** Every realm develops its own language, traditions, customs, architecture,
   clothing, cuisine, norms, family structure, education, art, music, values and historical
   identity. Cultures evolve over generations and spread through trade, diplomacy, migration,
@@ -127,6 +131,18 @@ an internet connection. Keep the files together in one folder.
   dynasties ending, rebellions, government changes, golden ages, plagues, migrations, revivals,
   discoveries and new realms from ruins all arise from simulation state and appear in the causal
   chronicle.
+- **Deep living citizens.** Each settlement keeps its 2–6 representative core citizens and up to
+  8 household members (spouses, children, relatives and newcomers). Every person has a life stage
+  (child, youth, adult, elder), ten temperament axes, eight skills, education and literacy, a
+  career and income, eight needs, mood, seven opinion axes, preferences, a home and possessions,
+  a six-part daily routine, a neighborhood, bonds with family and friends, and a bounded decision
+  log. Yearly choices cover work, study, social life, prayer, courtship, starting a family,
+  community projects, public office, craft changes, home improvements and migration. Households
+  inherit estates, remember the dead in a town archive and appear on the map, in the 3D crowd, in
+  hover tooltips and in a rich inspector with clickable family, household and bond links.
+  Household members can move to another town of the same realm when life there is better. The
+  deep layer uses its own deterministic random streams and leaves the core roster and the
+  400-year macro history unchanged.
 - **Reliable saves:** six slots plus autosave, atomic writes, automatic backup recovery,
   exact-precision binary world copy, version rejection, deterministic continuation, and
   backward-compatible loading of older saves (new deep systems are populated on load).
@@ -260,10 +276,10 @@ window.
 The repository ships five headless Godot test entry points:
 
 ```bash
-# 1021 data, simulation, causality, economy, diplomacy, war, armies, civil wars, Great Works,
-# monuments, crown ambitions, determinism, save integrity, realism-doc, save/load and 400-year
-# soak checks (the soak runs three seeded 400-year worlds in parallel and took about 7–8 minutes
-# on the shared VM)
+# 1048 data, simulation, causality, economy, diplomacy, war, armies, civil wars, Great Works,
+# monuments, crown ambitions, citizen life, determinism, save integrity, realism-doc, save/load
+# and 400-year soak checks (the soak runs three seeded 400-year worlds in parallel and took about
+# 1.5–2 minutes on the shared VM)
 godot --headless --path . --script res://tests/run_tests.gd
 
 # Quick run without the soak during development (about 10 seconds)
@@ -289,8 +305,8 @@ godot --headless --path . --script res://tests/perf_bench.gd
 
 See `docs/PERF_REPORT.md` for measured before/after results and the profiling method.
 
-Current result on Godot 4.8 Stable (Linux): **1021 passed, 0 failed** (983 fast checks plus 38
-soak checks, about 7–8 minutes on the shared VM), deep-system tests pass (**233 checks**), UI smoke
+Current result on Godot 4.8 Stable (Linux): **1048 passed, 0 failed** (1010 fast checks plus 38
+soak checks, about 1.5–2 minutes on the shared VM), deep-system tests pass (**233 checks**), UI smoke
 and God UI smoke exit with **0 errors**. The suite covers:
 
 - data pack integrity and cross-references;
@@ -347,6 +363,10 @@ and God UI smoke exit with **0 errors**. The suite covers:
   syncretism, schisms and long-run religious evolution; society types, class wealth, citizens'
   aspirations and personas; government changes; every God Mode action and role guard; population
   limit behavior; deep save round-trips and legacy-save backfill; God Mode UI flows and panels;
+- citizen life and society (27 checks): household schema and links, six-part routines, seven
+  neighborhoods, bounded decisions, deterministic 22-year life runs, estate inheritance and
+  archives, save round-trips, legacy-save upgrade, archive lookup, household migration, local
+  office persistence, widowed remarriage and newborn children with no income or possessions;
 - a deterministic historical soak: three seeded 400-year worlds (small harsh, small gentle, and
   large harsh; four realms each) checked for finite and non-negative stocks, prices, treasuries,
   populations and needs; price bands around base values; population growth from founding bands to
@@ -386,7 +406,7 @@ scripts/
   simulation/          Simulation orchestrator + development, economy, population,
                        environment, technology, politics, diplomacy, conflict,
                        construction, civilization AI, effects, culture, religion,
-                       society, government, God Mode
+                       society, citizen_life, government, God Mode
   saving/              SaveManager (atomic JSON + exact binary blob, slots, settings)
   map/                 WorldMap custom-drawn organic painted map with twelve layers,
                        animated features, settlements, citizens and camera focus/follow

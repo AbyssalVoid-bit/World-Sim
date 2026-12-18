@@ -359,7 +359,9 @@ func _focus_world_point_with_zoom(world_pt: Vector2, want_z: float) -> void:
 
 
 func focus_on_citizen(sid: int, cid: int) -> void:
-	var s: SettlementState = world.settlement(sid) if world != null else null
+	var s: SettlementState = SocietySim.citizen_settlement(world, cid) if world != null else null
+	if s == null and world != null:
+		s = world.settlement(sid)
 	if s == null:
 		return
 	var r: RegionState = world.region(s.region_id)
@@ -373,9 +375,10 @@ func focus_on_citizen(sid: int, cid: int) -> void:
 		return
 	var rad: float = R * maxf(zoom, fit_zoom * 2.4)
 	var off: Vector2 = Vector2.ZERO
-	for i: int in range(s.citizens.size()):
-		if typeof(s.citizens[i]) == TYPE_DICTIONARY and int((s.citizens[i] as Dictionary).get("id", -1)) == cid:
-			off = _citizen_offset(i, s.citizens[i] as Dictionary, rad) / maxf(zoom, 0.001)
+	var foc_roster: Array = _citizen_list(s)
+	for i: int in range(foc_roster.size()):
+		if typeof(foc_roster[i]) == TYPE_DICTIONARY and int((foc_roster[i] as Dictionary).get("id", -1)) == cid:
+			off = _citizen_offset(i, foc_roster[i] as Dictionary, rad) / maxf(zoom, 0.001)
 			break
 	_focus_world_point(_base_center(r) + off)
 
@@ -710,7 +713,7 @@ func _update_hover(pos: Vector2) -> void:
 	if cs >= 0:
 		cid = cs
 		for s: SettlementState in world.settlements:
-			for c: Variant in s.citizens:
+			for c: Variant in _citizen_list(s):
 				if typeof(c) == TYPE_DICTIONARY and int((c as Dictionary).get("id", -1)) == cid:
 					csid = s.id
 					break
@@ -799,7 +802,7 @@ func _focus_at(pos: Vector2) -> void:
 	var cid: int = _citizen_at(pos)
 	if cid >= 0:
 		for s: SettlementState in world.settlements:
-			for c: Variant in s.citizens:
+			for c: Variant in _citizen_list(s):
 				if typeof(c) == TYPE_DICTIONARY and int((c as Dictionary).get("id", -1)) == cid:
 					focus_on_citizen(s.id, cid)
 					return
@@ -853,7 +856,7 @@ func _handle_click(pos: Vector2) -> void:
 	var cid: int = _citizen_at(pos)
 	if cid >= 0:
 		for s: SettlementState in world.settlements:
-			for c: Variant in s.citizens:
+			for c: Variant in _citizen_list(s):
 				if typeof(c) == TYPE_DICTIONARY and int((c as Dictionary).get("id", -1)) == cid:
 					citizen_clicked.emit(s.id, cid)
 					return
@@ -1525,10 +1528,13 @@ func _citizen_at(pos: Vector2) -> int:
 		if c_screen.distance_to(pos) > R * zoom * 1.6:
 			continue
 		var rad: float = R * zoom
-		for i: int in range(s.citizens.size()):
-			if typeof(s.citizens[i]) != TYPE_DICTIONARY:
+		var pick_roster: Array = _citizen_list(s)
+		for i: int in range(pick_roster.size()):
+			if typeof(pick_roster[i]) != TYPE_DICTIONARY:
 				continue
-			var c: Dictionary = s.citizens[i]
+			var c: Dictionary = pick_roster[i]
+			if not bool(c.get("alive", true)):
+				continue
 			var cp: Vector2 = _citizen_screen_pos(s, c, i, c_screen, rad)
 			var d: float = cp.distance_to(pos)
 			if d < best_d:
@@ -1633,6 +1639,12 @@ func _process(delta: float) -> void:
 	if not _follow_target.is_empty():
 		var wp: Vector2 = _follow_world_point()
 		if _follow_target.has("type"):
+			# Following a citizen zooms in to street level so their routine is visible.
+			if str(_follow_target.get("type", "")) == "citizen":
+				var close_z: float = fit_zoom * (12.0 if _use_3d_active() else 3.0)
+				if zoom < close_z - 0.001:
+					var zstep: float = 1.0 if reduced_motion else clampf(delta * 3.2, 0.0, 1.0)
+					zoom = lerpf(zoom, close_z, zstep)
 			var desired: Vector2 = _view_center() - wp * zoom
 			if reduced_motion:
 				pan = desired
@@ -1803,7 +1815,9 @@ func _follow_world_point() -> Vector2:
 			var cp3: Vector2 = view3d.citizen_map_pos(int(_follow_target.get("sid", -1)), id)
 			if cp3.x > -0.5:
 				return cp3
-		var s2: SettlementState = world.settlement(int(_follow_target.get("sid", -1)))
+		var s2: SettlementState = SocietySim.citizen_settlement(world, id)
+		if s2 == null:
+			s2 = world.settlement(int(_follow_target.get("sid", -1)))
 		if s2 != null:
 			var r2: RegionState = world.region(s2.region_id)
 			if r2 != null:
@@ -2956,10 +2970,11 @@ func _draw_selection(rad: float) -> void:
 			var rcit: RegionState = world.region(cs2.region_id)
 			if rcit != null:
 				var c_screen: Vector2 = _screen_center(rcit)
-				for i: int in range(cs2.citizens.size()):
-					if typeof(cs2.citizens[i]) != TYPE_DICTIONARY:
+				var sel_roster: Array = _citizen_list(cs2)
+				for i: int in range(sel_roster.size()):
+					if typeof(sel_roster[i]) != TYPE_DICTIONARY:
 						continue
-					var cd: Dictionary = cs2.citizens[i]
+					var cd: Dictionary = sel_roster[i]
 					if int(cd.get("id", -1)) == int(selected.get("id", -2)):
 						if not _use_3d_active():
 							var cp: Vector2 = _citizen_screen_pos(cs2, cd, i, c_screen, rad)
@@ -3718,14 +3733,22 @@ func _draw_structure(p: Vector2, sz: float, kind: String, level: int, roof: Colo
 			_draw_house(p, sz * 0.8, roof, wall, tone, level >= 2, accent)
 
 
+func _citizen_list(s: SettlementState) -> Array:
+	if s.household_members.is_empty():
+		return s.citizens
+	return s.citizens + s.household_members
+
+
 func _draw_citizens(s: SettlementState, c: Vector2, rad: float, sr: float, civ: CivilizationState) -> void:
-	var roster: Array = s.citizens
+	var roster: Array = _citizen_list(s)
 	var col_base: Color = UITheme.civ_color(civ)
 	var sel_cit: int = int(selected.get("id", -1)) if str(selected.get("type", "")) == "citizen" else -1
 	for i: int in range(roster.size()):
 		if typeof(roster[i]) != TYPE_DICTIONARY:
 			continue
 		var cd: Dictionary = roster[i]
+		if not bool(cd.get("alive", true)):
+			continue
 		var p: Vector2 = _citizen_screen_pos(s, cd, i, c, rad)
 		var cid: int = int(cd.get("id", -1))
 		_draw_person(p, clampf(sr * 0.10, 1.4, 3.4), col_base, str(cd.get("class_id", "farmers")), cid == sel_cit or cid == _hover_citizen_id)
@@ -3860,7 +3883,7 @@ func _draw_tooltip() -> void:
 	elif _hover_citizen_id >= 0:
 		var cz: Dictionary = {}
 		for s_c: SettlementState in world.settlements:
-			for cv: Variant in s_c.citizens:
+			for cv: Variant in _citizen_list(s_c):
 				if typeof(cv) == TYPE_DICTIONARY and int((cv as Dictionary).get("id", -1)) == _hover_citizen_id:
 					cz = cv
 					break
@@ -3869,6 +3892,10 @@ func _draw_tooltip() -> void:
 		if not cz.is_empty():
 			lines.append({"text": str(cz.get("name", "Citizen")), "size": 15, "display": true, "color": UITheme.text()})
 			lines.append({"text": SocietySim.describe_citizen(world, cz), "size": 11, "display": false, "color": UITheme.dim()})
+			if typeof(cz.get("routine")) == TYPE_DICTIONARY:
+				lines.append({"text": CitizenLife.describe_life(cz), "size": 11, "display": false, "color": UITheme.dim()})
+				lines.append({"text": "This season: %s · Mood %d%%" % [str(cz.get("current_activity", "At daily work")), int(round(float(cz.get("mood", 0.5)) * 100.0))], "size": 11, "display": false, "color": UITheme.dim()})
+				lines.append({"text": "Needs: %s" % CitizenLife.needs_summary(cz), "size": 11, "display": false, "color": UITheme.dim()})
 			lines.append({"text": "Aims to %s · click to inspect" % SocietySim.aspiration_name(str(cz.get("aspiration", "community"))).to_lower(), "size": 11, "display": false, "color": UITheme.accent()})
 	elif _hover_building_sid >= 0:
 		lines.append({"text": GameData.building_name(_hover_building_id), "size": 15, "display": true, "color": UITheme.text()})

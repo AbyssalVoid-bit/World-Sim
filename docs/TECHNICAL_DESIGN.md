@@ -17,7 +17,8 @@ scripts/
   world/
     world_state.gd        Root state, indexes, RNG streams, events, serialization
     region_state.gd       Hex district data, terrain, deposits, anomalies
-    settlement_state.gd   Population, cohorts, classes, buildings, inventory, services, history
+    settlement_state.gd   Population, cohorts, classes, buildings, inventory, services, history,
+                          household_members, citizen_archive, neighborhoods
     civilization_state.gd Realm state, ruler, notables, laws, techs, treaties, factions
     notable_person.gd     Named individuals with traits, skills and persona fields
     trade_route_state.gd  Visible trade flows
@@ -49,7 +50,10 @@ scripts/
     development_sim.gd    Services, housing, workforce, jobs, admin, building costs
     culture_sim.gd        Living culture identities, drift, spread, contact, transformation
     religion_sim.gd       Faiths, doctrines, clergy, spread, reform, syncretism, schisms, laws
-    society_sim.gd        Society types, class wealth/mobility, representative citizens
+    society_sim.gd        Society types, class wealth/mobility, representative core citizens
+    citizen_life.gd       Deep lives: household members, lifecycle, temperament, skills, needs,
+                          opinions, homes, possessions, careers, routines, neighborhoods, bonds,
+                          decisions, inheritance, archive, household migration
     government_sim.gd     Successions, elections, coups, revolutions, reforms, force_change
     god_mode.gd           Guarded God Mode actions: create/destroy, edit, terraform, events
   saving/
@@ -93,10 +97,16 @@ data/
   `next_religion_id`, `next_citizen_id`; `CivilizationState.culture_identity`, `religion_mix`,
   `religion_id`, `state_religion_id`, `denomination_id`, `society_type`, `class_wealth`,
   `social_mobility`, `religious_tension`, `religious_tolerance`, `secularism`, `clergy_power`;
-  `SettlementState.culture_mix`, `faith_mix`, `citizens`; `NotablePerson` persona fields
+  `SettlementState.culture_mix`, `faith_mix`, `citizens`, `household_members`,
+  `citizen_archive`, `neighborhoods`; `NotablePerson` persona fields
   (aspiration, personality, values, fears, loyalties, faith, culture, family). `WorldState.from_dict`
   tolerates absent fields; `CultureSim.ensure_world`, `ReligionSim.ensure_world` and
-  `SocietySim.ensure_world` backfill old saves on load. Crown-ambition fields on
+  `SocietySim.ensure_world` backfill old saves on load. `CitizenLife.link_roster` and
+  `ensure_citizen_fields` upgrade legacy citizen dictionaries in place (schema version 2,
+  links version 1) and build neighborhoods through `CitizenLife.ensure_neighborhoods`. Core
+  citizens (`roster_tier = "core"`) stay in `SettlementState.citizens` with a 2–6 cap;
+  household members (`roster_tier = "household"`) live in `household_members` with an 8 cap;
+  dead residents move to `citizen_archive` (40 cap). Crown-ambition fields on
   `CivilizationState` (`ambition_id`, `ambition_ruler_id`, `ambition_start_year`,
   `ambition_start_value`, `ambition_target_value`, `ambition_progress`, `ambition_done`,
   `ambition_done_year`, `ambition_event_id`, `ambition_done_event_id`) round-trip through
@@ -129,6 +139,11 @@ data/
   each other's random sequences.
 - `world.capture_rng_states()` stores each stream's state as a string; `to_dict()` includes these
   states and `from_dict()` restores them. Saves therefore resume the same random streams.
+- Deep citizen rolls do not use `world.rng(...)`. `CitizenLife.rng_for(world, c, purpose, year)`
+  hashes the world seed, purpose, citizen id, year and `look` seed into a local
+  `RandomNumberGenerator`; monthly need targets, annual decisions, births, marriages and
+  household mortality use only these local rolls. The macro `society` stream draws exactly as
+  before, so the 400-year soak baseline is unchanged.
 - Generation is a pure function of seed and options. `WorldGen.generate(seed, overrides)` begins
   from `WorldState.DEFAULT_SETTINGS`, applies the size preset for width/height/civ_count unless
   the caller overrides those keys explicitly, clamps options, and runs the generation pipeline.
@@ -242,6 +257,20 @@ and steps manually via `step_months(n)`, which pauses automatic time.
   quarterly AI sends gifts, signs treaties, adjusts embargoes, and proposes unions.
 - **Environment:** season progression, climate cycles, soil/forest/pollution updates, anomaly
   duration and expiry, disasters, and epidemics.
+- **Citizen life (`CitizenLife`):** `SocietySim.monthly_step` calls `CitizenLife.monthly_step`,
+  which updates neighborhood quality every third month and staggers each living citizen's needs,
+  mood and opinions on a quarterly beat (one third of citizens per month, keyed by citizen id
+  and month index). In `SocietySim.annual_step`, each settlement's `_life_step` keeps the
+  original core roster loop, then calls `CitizenLife.annual_settlement_pass`: household members
+  age and face local mortality rolls, core citizens and household members take their annual
+  deep update (skills, education, work, income, possessions, career, courtship, children,
+  neighborhood projects, public office, craft changes, home improvements, migration choices),
+  pending spouses and children are appended up to the 8 cap, and household members with a
+  migration target are collected. After all settlements, `CitizenLife.apply_migrations` moves
+  those members to destination settlements of the same realm, appends arrival history, updates
+  bonds, routine and neighborhood, and refreshes both towns. The core roster loop keeps its
+  original random draws, fields and replacement path; core deaths are archived and their estate
+  is inherited without touching macro fields.
 
 ### World powers
 
@@ -481,7 +510,8 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
   polygons; dynamic layers reuse cached settlement features. Level of detail uses quality presets
   (low/medium/high), zoom thresholds, citizen/weather toggles and reduced motion; Low simplifies
   terrain and skips animated details, High adds full shading, animated citizens and weather.
-- Settlement rendering uses representative citizen dictionaries (2–6 per settlement) rather
+- Settlement rendering uses representative citizen dictionaries (2–6 core citizens plus up to 8
+  household members per settlement) rather
   than every simulated person, keeping map cost independent of total population. Culture,
   religion and society update in staggered intervals (society monthly, spread quarterly, drift
   and institutions annually) so deep simulation adds little per-tick work. Simulation population
@@ -491,8 +521,8 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
   Settlement lookup indexes are built lazily, neighbour/border/reach queries are cached, simulation
   context objects are reused, AI construction is staggered across the year, and stock quantities
   are capped. Historical full-run timings are recorded in `docs/PLAYTESTING.md` sections 8, 10
-  and 11; the latest 0.12 run took about 7 minutes on this shared VM, so expect roughly 5–8
-  minutes depending on machine load. The parallel worker timeout is 600 seconds.
+  and 11; the latest 0.12 run took about 100 s (1.5–2 minutes) on this shared VM, so expect
+  roughly 1.5–3 minutes depending on machine load. The parallel worker timeout is 600 seconds.
 - Balance-only probes: a development build simulated 12 months at 32 settlements in ~0.9 s
   (quarterly AI and diplomacy dominated; caching reachability reduced diplomacy cost). In the
   automated suite, a 12-year Small (32×20, 4 realms) campaign runs in roughly 1.2–1.7 s including
@@ -503,9 +533,11 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
 
 ## 9. Testing and CI
 
-- `tests/run_tests.gd` (SceneTree script, Godot headless): 983 fast checks plus 38 soak checks
-  (1021 total), including a 121-check `_test_military_and_revolts` group for on-map warfare and
-  civil wars, a 75-check `_test_crown_ambitions` group for ruler ambitions, a 46-check
+- `tests/run_tests.gd` (SceneTree script, Godot headless): 1010 fast checks plus 38 soak checks
+  (1048 total), including a 27-check `_test_citizen_life` group for households, schema, links,
+  routines, neighborhoods, decisions, determinism, archives, save round-trips, legacy upgrade,
+  archive lookup and migration, a 121-check `_test_military_and_revolts` group for on-map warfare
+  and civil wars, a 75-check `_test_crown_ambitions` group for ruler ambitions, a 46-check
   `_test_monuments` group for Great Work monuments and God raising, a 77-check `_test_save_load`
   group (round-trip, continuation chain, recovery and damaged-save refusal), a 13-check
   `_test_determinism` group and a 98-check `_test_realism_docs` group.
@@ -513,7 +545,7 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
   up files before and after. World-state hashing canonicalises ints/floats and sorts keys so exact
   JSON comparisons ignore numeric type representation.
 - `tests/deep_sim_tests.gd`: 233 checks covering initialized culture/religion/society/citizen
-  state and determinism, 20–30 year evolution invariants and deep events, culture and religion
+  state (including the 2–6 core roster guard) and determinism, 20–30 year evolution invariants and deep events, culture and religion
   actions (creation, state faith, reform, conversion, long spread runs), all government ids and
   elections/revolutions, every GodMode action and role guard, population-limit behavior, exact
   deep save round-trips, and legacy-save backfill.

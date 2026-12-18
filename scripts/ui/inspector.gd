@@ -138,6 +138,10 @@ func _kv(parent: Control, name_text: String, value_text: String, col: Variant = 
 	return UIKit.stat_row(parent, name_text, value_text, col)
 
 
+func _kv_wrap(parent: Control, name_text: String, value_text: String, col: Variant = null) -> void:
+	parent.add_child(UIKit.wrapped("%s: %s" % [name_text, value_text], 12, col if col != null else UITheme.text()))
+
+
 func _bar_stat(parent: Control, label_text: String, ratio: float, value_text: String, color: Color) -> void:
 	var top: HBoxContainer = UIKit.hbox(6)
 	var l: Label = UIKit.label(label_text, 12, UITheme.dim())
@@ -574,16 +578,34 @@ func _build_settlement(world: WorldState, sid: int) -> void:
 	if civ != null:
 		var cid_l: int = civ.id
 		_list_button(cf_card, civ.name + " — culture & society", "%s · %s" % [SocietySim.society_name(civ.society_type), civ.culture_name], func() -> void: app.set_selection({"type": "civ", "id": cid_l}), "Realm")
-	if not s.citizens.is_empty():
+	if typeof(s.neighborhoods) == TYPE_DICTIONARY and not s.neighborhoods.is_empty():
+		_section("Neighborhoods of " + s.name)
+		var nb_card: VBoxContainer = _card_vbox()
+		for nb_name: String in CitizenLife.NEIGHBORHOODS:
+			if not s.neighborhoods.has(nb_name):
+				continue
+			var nst: Dictionary = s.neighborhoods[nb_name] if typeof(s.neighborhoods[nb_name]) == TYPE_DICTIONARY else {}
+			var nq: float = clampf(float(nst.get("quality", 0.4)), 0.0, 1.0)
+			_bar_stat(nb_card, "%s · level %d" % [nb_name, int(nst.get("level", 1))], nq, "%d%% · %d residents" % [int(round(nq * 100.0)), int(nst.get("residents", 0))], UITheme.value_color(nq))
+			var nbh: Array = nst.get("history", []) if typeof(nst.get("history")) == TYPE_ARRAY else []
+			var nb_line: String = "%d community project(s)" % int(nst.get("projects", 0))
+			if not nbh.is_empty():
+				nb_line += " · " + str(nbh[nbh.size() - 1])
+			nb_card.add_child(UIKit.wrapped(nb_line, 11, UITheme.dim()))
+	var people_here: Array = s.citizens + s.household_members
+	if not people_here.is_empty():
 		_section("People of " + s.name)
 		var pc_card: VBoxContainer = _card_vbox(10, 8)
-		for cv2: Variant in s.citizens:
-			if typeof(cv2) != TYPE_DICTIONARY:
+		for cv2: Variant in people_here:
+			if typeof(cv2) != TYPE_DICTIONARY or not bool((cv2 as Dictionary).get("alive", true)):
 				continue
 			var cd2: Dictionary = cv2
 			var ccid: int = int(cd2.get("id", -1))
 			var sid_local: int = s.id
-			_list_button(pc_card, SocietySim.describe_citizen(world, cd2), "%s · %s" % [SocietySim.aspiration_name(str(cd2.get("aspiration", "community"))), str(cd2.get("religion_name", "local faith"))], func() -> void: app.set_selection({"type": "citizen", "sid": sid_local, "id": ccid}), "Inspect")
+			var life_txt: String = CitizenLife.describe_life(cd2) if typeof(cd2.get("temperament")) == TYPE_DICTIONARY else str(cd2.get("life_stage", "Citizen"))
+			_list_button(pc_card, SocietySim.describe_citizen(world, cd2), "%s · aims to %s" % [life_txt, SocietySim.aspiration_name(str(cd2.get("aspiration", "community"))).to_lower()], func() -> void: app.set_selection({"type": "citizen", "sid": sid_local, "id": ccid}), "Inspect")
+		if not s.citizen_archive.is_empty():
+			pc_card.add_child(UIKit.wrapped("%d former resident(s) remembered in the town's archive." % s.citizen_archive.size(), 11, UITheme.faint()))
 	# Food and stores.
 	_section("Granaries and stores")
 	var inv: VBoxContainer = _card_vbox(12, 8)
@@ -891,13 +913,14 @@ func _build_civ(world: WorldState, cid: int) -> void:
 	var cit_card: VBoxContainer = _card_vbox(10, 8)
 	var shown_citizens: int = 0
 	for s_cit: SettlementState in world.civ_settlements(civ.id):
-		for cv: Variant in s_cit.citizens:
-			if shown_citizens >= 6 or typeof(cv) != TYPE_DICTIONARY:
-				break
+		for cv: Variant in (s_cit.citizens + s_cit.household_members):
+			if shown_citizens >= 6 or typeof(cv) != TYPE_DICTIONARY or not bool((cv as Dictionary).get("alive", true)):
+				continue
 			var cd: Dictionary = cv
 			var cid_c: int = int(cd.get("id", -1))
 			var sid_c: int = s_cit.id
-			_list_button(cit_card, SocietySim.describe_citizen(world, cd), "%s · %s" % [s_cit.name, SocietySim.aspiration_name(str(cd.get("aspiration", "community")))], func() -> void: app.set_selection({"type": "citizen", "sid": sid_c, "id": cid_c}), "Citizen")
+			var stage_c: String = str(cd.get("life_stage", CitizenLife.life_stage_for(int(cd.get("age", 0)))))
+			_list_button(cit_card, SocietySim.describe_citizen(world, cd), "%s · %s · aims to %s" % [s_cit.name, stage_c, SocietySim.aspiration_name(str(cd.get("aspiration", "community"))).to_lower()], func() -> void: app.set_selection({"type": "citizen", "sid": sid_c, "id": cid_c}), "Citizen")
 			shown_citizens += 1
 	if shown_citizens == 0:
 		cit_card.add_child(UIKit.dim_label("No representative citizens are recorded yet."))
@@ -1246,35 +1269,99 @@ func _build_notable(world: WorldState, sel: Dictionary) -> void:
 
 # ------------------------------ CITIZEN PANEL ------------------------------
 
+func _citizen_bond_pct(c: Dictionary, tid: int) -> String:
+	for bv: Variant in c.get("bonds", []):
+		if typeof(bv) == TYPE_DICTIONARY and int((bv as Dictionary).get("id", -1)) == tid:
+			return " (%d%%)" % int(round(float((bv as Dictionary).get("strength", 0.3)) * 100.0))
+	return ""
+
+
+func _citizen_link(parent: Control, world: WorldState, tid: int, label: String, suffix: String = "") -> void:
+	if tid < 0:
+		return
+	var target: Dictionary = SocietySim.find_citizen(world, tid)
+	var ts: SettlementState = SocietySim.citizen_settlement(world, tid)
+	if target.is_empty() or ts == null:
+		parent.add_child(UIKit.wrapped("• %s: unknown" % label, 11, UITheme.faint()))
+		return
+	var tcid: int = tid
+	var tsid: int = ts.id
+	var status: String = "Alive" if bool(target.get("alive", true)) else "In memory"
+	var sub: String = "%s · %s · %s" % [status, SocietySim.describe_citizen(world, target), ts.name]
+	_list_button(parent, "%s: %s%s" % [label, str(target.get("name", "Citizen")), suffix], sub, func() -> void: app.set_selection({"type": "citizen", "sid": tsid, "id": tcid}), "View")
+
+
 func _build_citizen(world: WorldState, sel: Dictionary) -> void:
 	var c: Dictionary = app.find_citizen(sel)
 	if c.is_empty():
 		_set_header("Citizen", "Citizen not found", "This person is no longer recorded in the settlement.")
 		return
-	var s: SettlementState = world.settlement(int(sel.get("sid", -1)))
+	var cid: int = int(c.get("id", -1))
+	var s: SettlementState = SocietySim.citizen_settlement(world, cid)
 	if s == null:
-		s = SocietySim.citizen_settlement(world, int(c.get("id", -1)))
+		s = world.settlement(int(sel.get("sid", -1)))
 	var civ: CivilizationState = world.civ(int(c.get("civ_id", s.civ_id if s != null else -1)))
 	var place: String = s.name if s != null else "Unknown place"
-	_set_header("Citizen", str(c.get("name", "Citizen")), "%s · %s · %s" % [str(c.get("occupation", "Villager")), place, civ.name if civ != null else "unknown realm"])
-	if s != null:
-		var fsel: Dictionary = {"type": "citizen", "sid": s.id, "id": int(c.get("id", -1))}
+	var alive: bool = bool(c.get("alive", true))
+	var stage: String = str(c.get("life_stage", CitizenLife.life_stage_for(int(c.get("age", 0)))))
+	_set_header("Citizen" if alive else "Citizen · In memory", str(c.get("name", "Citizen")), "%s, %d · %s · %s" % [str(c.get("occupation", "Villager")), int(c.get("age", 0)), place, civ.name if civ != null else "unknown realm"])
+	if s != null and alive:
+		var fsel: Dictionary = {"type": "citizen", "sid": s.id, "id": cid}
 		_action_button(_content, "Stop Following" if app.is_following(fsel) else "Follow Citizen", func() -> void: app.toggle_follow(fsel), "secondary")
+		_content.add_child(UIKit.wrapped("Follow this person to zoom in and watch their daily routine, home, work and choices as the realm changes around them.", 11, UITheme.faint()))
+	# Life overview.
+	_section("Life")
 	var card: VBoxContainer = _card_vbox()
-	_kv(card, "Age", str(int(c.get("age", 0))))
+	_kv(card, "Age and stage", "%d · %s" % [int(c.get("age", 0)), stage])
 	_kv(card, "Class", GameData.class_display(str(c.get("class_id", "farmers"))))
 	_kv(card, "Occupation", str(c.get("occupation", "Villager")))
+	_kv(card, "Work", "%s · %s" % [str(c.get("employment_status", "Working")), str(c.get("workplace_name", CitizenLife.workplace_label(str(c.get("workplace", "work")), s)))])
+	_kv(card, "Neighborhood", str(c.get("neighborhood", "Old Town")))
+	var comm: Dictionary = c.get("community", {}) if typeof(c.get("community")) == TYPE_DICTIONARY else {}
+	_kv(card, "Community role", "%s · standing %d%%" % [str(comm.get("role", "Resident")), int(round(float(comm.get("standing", 0.3)) * 100.0))])
 	_kv(card, "Culture", str(c.get("culture", civ.culture_name if civ != null else "Unknown")))
 	_kv(card, "Faith", str(c.get("religion_name", "Unknown")))
+	_kv(card, "Living standard", "%s (%d%%)" % [str(c.get("living_standard", "Modest")), int(round(float(c.get("living_score", 0.4)) * 100.0))])
 	_kv(card, "Personal wealth", "%d gold" % int(round(float(c.get("wealth", 0.0)))), UITheme.accent())
-	_kv(card, "Alive", "Yes" if bool(c.get("alive", true)) else "No", UITheme.good() if bool(c.get("alive", true)) else UITheme.bad())
+	_kv(card, "Income", "%.1f gold a year" % float(c.get("income", 0.0)))
+	if alive:
+		_kv(card, "Status", "Alive", UITheme.good())
+	else:
+		_kv_wrap(card, "Status", "%s in Year %d" % [str(c.get("archive_reason", "Died")), int(c.get("death_year", world.year))], UITheme.bad())
+	if float(c.get("migrated_year", -999)) > -900:
+		_kv(card, "Moved here", "Year %d" % int(c.get("migrated_year", 0)))
+	# Needs and preferences.
+	_section("Needs and preferences")
+	var ncard: VBoxContainer = _card_vbox()
+	var needs: Dictionary = c.get("needs", {}) if typeof(c.get("needs")) == TYPE_DICTIONARY else {}
+	for nk: String in CitizenLife.NEED_NAMES.keys():
+		var nv: float = clampf(float(needs.get(nk, 0.5)), 0.0, 1.0)
+		_bar_stat(ncard, str(CitizenLife.NEED_NAMES[nk]), nv, "%d%%" % int(round(nv * 100.0)), UITheme.value_color(nv))
+	var mood_v: float = clampf(float(c.get("mood", 0.5)), 0.0, 1.0)
+	_bar_stat(ncard, "Mood", mood_v, "%d%%" % int(round(mood_v * 100.0)), UITheme.value_color(mood_v))
+	var prefs: Dictionary = c.get("preferences", {}) if typeof(c.get("preferences")) == TYPE_DICTIONARY else {}
+	if not prefs.is_empty():
+		_chip_flow(ncard, ["Likes %s" % str(prefs.get("favorite_food", "bread")), "Pastime: %s" % str(prefs.get("pastime", "rest")), "Values %s" % str(prefs.get("ideal", "family"))])
+	# Aspiration, decisions and agency.
 	var asp: String = str(c.get("aspiration", "community"))
 	var adef: Dictionary = SocietySim.ASPIRATIONS.get(asp, {})
 	_section("Aspiration")
 	var acard: VBoxContainer = _card_vbox()
 	_bar_stat(acard, str(adef.get("name", SocietySim.aspiration_name(asp))), clampf(float(c.get("goal_progress", 0.0)), 0.0, 1.0), "%d%%" % int(round(float(c.get("goal_progress", 0.0)) * 100.0)), UITheme.accent())
 	acard.add_child(UIKit.wrapped(str(adef.get("desc", "")), 11, UITheme.dim()))
-	acard.add_child(UIKit.wrapped("Loyal to %s. Fears %s." % [str(c.get("loyalty", "family")), str(c.get("fear", "hard times"))], 11, UITheme.dim()))
+	acard.add_child(UIKit.wrapped("This season: %s" % str(c.get("current_activity", "At daily work")), 11, UITheme.text()))
+	if alive:
+		var last_d: Dictionary = c.get("last_decision", {}) if typeof(c.get("last_decision")) == TYPE_DICTIONARY else {}
+		if not last_d.is_empty():
+			_section("Choices and decisions")
+			var dcard: VBoxContainer = _card_vbox()
+			_kv_wrap(dcard, "Latest choice", "%s (Year %d, age %d)" % [str(last_d.get("label", "A personal choice")), int(last_d.get("year", 0)), int(last_d.get("age", 0))], UITheme.teal())
+			dcard.add_child(UIKit.wrapped("Why: " + str(last_d.get("reason", "")), 11, UITheme.dim()))
+			var dlog: Array = c.get("decision_log", []) if typeof(c.get("decision_log")) == TYPE_ARRAY else []
+			for di: int in range(dlog.size() - 1, maxi(-1, dlog.size() - 7), -1):
+				var de: Dictionary = dlog[di] if typeof(dlog[di]) == TYPE_DICTIONARY else {}
+				dcard.add_child(UIKit.wrapped("• Year %d — %s: %s" % [int(de.get("year", 0)), str(CitizenLife.ACTION_LABELS.get(str(de.get("action", "")), str(de.get("action", "")))), str(de.get("reason", ""))], 11, UITheme.dim()))
+	# Personality and beliefs.
 	_section("Personality and beliefs")
 	var pcard: VBoxContainer = _card_vbox()
 	var traits: Array = c.get("personality", []) if typeof(c.get("personality")) == TYPE_ARRAY else []
@@ -1283,31 +1370,139 @@ func _build_citizen(world: WorldState, sel: Dictionary) -> void:
 		for t: Variant in traits:
 			tchips.append(str(t).capitalize())
 		_chip_flow(pcard, tchips)
+	var temp: Dictionary = c.get("temperament", {}) if typeof(c.get("temperament")) == TYPE_DICTIONARY else {}
+	if not temp.is_empty():
+		var tkeys: Array = temp.keys()
+		tkeys.sort_custom(func(a: Variant, b: Variant) -> bool: return float(temp[a]) > float(temp[b]))
+		var descr: Array = []
+		for i: int in range(mini(4, tkeys.size())):
+			descr.append("%s %d%%" % [str(CitizenLife.TEMPERAMENT_NAMES.get(str(tkeys[i]), str(tkeys[i]).capitalize())), int(round(float(temp[tkeys[i]]) * 100.0))])
+		_chip_flow(pcard, descr)
+		for i2: int in range(mini(3, tkeys.size())):
+			var tv: float = clampf(float(temp[tkeys[i2]]), 0.0, 1.0)
+			_bar_stat(pcard, str(CitizenLife.TEMPERAMENT_NAMES.get(str(tkeys[i2]), str(tkeys[i2]).capitalize())), tv, "%d%%" % int(round(tv * 100.0)), UITheme.info())
 	var beliefs: Array = c.get("beliefs", []) if typeof(c.get("beliefs")) == TYPE_ARRAY else []
 	for b: Variant in beliefs:
 		pcard.add_child(UIKit.wrapped("• " + str(b), 11, UITheme.dim()))
-	_section("Family and relationships")
-	var fcard: VBoxContainer = _card_vbox()
+	pcard.add_child(UIKit.wrapped("Loyal to %s. Fears %s." % [str(c.get("loyalty", "family")), str(c.get("fear", "hard times"))], 11, UITheme.dim()))
+	# Skills, education and career.
+	_section("Skills, education and career")
+	var scard: VBoxContainer = _card_vbox()
+	_kv(scard, "Career rank", str(c.get("career_rank", "Novice")), UITheme.accent())
+	var skills: Dictionary = c.get("skills", {}) if typeof(c.get("skills")) == TYPE_DICTIONARY else {}
+	for sk: String in CitizenLife.SKILL_NAMES.keys():
+		var sv: float = clampf(float(skills.get(sk, 0.0)), 0.0, 1.0)
+		_bar_stat(scard, str(CitizenLife.SKILL_NAMES[sk]), sv, "%d%%" % int(round(sv * 100.0)), UITheme.value_color(sv))
+	var edu: Dictionary = c.get("education", {}) if typeof(c.get("education")) == TYPE_DICTIONARY else {}
+	_kv(scard, "Education", "%s · literacy %d%% · %d years" % [str(edu.get("level", "None")), int(round(float(edu.get("literacy", 0.0)) * 100.0)), int(edu.get("years", 0))])
+	if str(edu.get("apprenticeship", "")) != "":
+		_kv(scard, "Apprenticeship", str(edu.get("apprenticeship", "")))
+	if str(edu.get("mentor_name", "")) != "":
+		_kv(scard, "Mentor", str(edu.get("mentor_name", "")))
+	_kv(scard, "Experience", "%d years of work" % int(c.get("work_years", 0)))
+	var chist: Array = c.get("career_history", []) if typeof(c.get("career_history")) == TYPE_ARRAY else []
+	for ci: int in range(chist.size() - 1, maxi(-1, chist.size() - 5), -1):
+		var ce: Dictionary = chist[ci] if typeof(chist[ci]) == TYPE_DICTIONARY else {}
+		scard.add_child(UIKit.wrapped("• Year %d — %s as a %s (%s)" % [int(ce.get("year", 0)), str(ce.get("note", "Role change")).to_lower(), str(ce.get("occupation", "worker")).to_lower(), str(ce.get("rank", ""))], 11, UITheme.dim()))
+	# Wealth, home and possessions.
+	_section("Wealth, home and possessions")
+	var wcard: VBoxContainer = _card_vbox()
+	_kv(wcard, "Personal wealth", "%d gold" % int(round(float(c.get("wealth", 0.0)))), UITheme.accent())
+	_kv(wcard, "Home", "%s · quality %d%%" % [str(c.get("home", "House")), int(round(float(c.get("home_quality", 0.4)) * 100.0))])
+	_bar_stat(wcard, "Living standard", clampf(float(c.get("living_score", 0.4)), 0.0, 1.0), str(c.get("living_standard", "Modest")), UITheme.value_color(float(c.get("living_score", 0.4))))
+	var poss: Array = c.get("possessions", []) if typeof(c.get("possessions")) == TYPE_ARRAY else []
+	if not poss.is_empty():
+		var pchips: Array = []
+		for pv: Variant in poss:
+			if typeof(pv) == TYPE_DICTIONARY:
+				var pd: Dictionary = pv
+				pchips.append("%s (%d gold)" % [str(pd.get("name", "Item")), int(round(float(pd.get("value", 0.0))))])
+		_chip_flow(wcard, pchips)
+	wcard.add_child(UIKit.wrapped("Total possessions value: %d gold." % int(round(float(c.get("possessions_value", 0.0)))), 11, UITheme.dim()))
+	# Daily routine.
+	_section("Daily routine")
+	var rcard: VBoxContainer = _card_vbox()
+	for line: String in CitizenLife.routine_lines(c, s):
+		rcard.add_child(UIKit.wrapped(line, 11, UITheme.text()))
+	rcard.add_child(UIKit.wrapped("Season and circumstances shift these hours; temperament, needs and opportunities decide what a citizen does with each year.", 11, UITheme.faint()))
+	# Family, household and social bonds.
+	_section("Family, household and bonds")
+	var fcard: VBoxContainer = _card_vbox(10, 8)
+	_kv(fcard, "Household", "%s · %s" % [str(c.get("household_id", "Household")), str(c.get("household_role", "Member"))])
+	var spouse_tid: int = int(c.get("spouse_id", -1))
+	_citizen_link(fcard, world, spouse_tid, "Spouse", _citizen_bond_pct(c, spouse_tid))
+	for pv2: Variant in c.get("parents", []):
+		_citizen_link(fcard, world, int(pv2), "Parent", _citizen_bond_pct(c, int(pv2)))
+	for cv2: Variant in c.get("children", []):
+		_citizen_link(fcard, world, int(cv2), "Child", _citizen_bond_pct(c, int(cv2)))
+	for sv2: Variant in c.get("siblings", []):
+		_citizen_link(fcard, world, int(sv2), "Sibling", _citizen_bond_pct(c, int(sv2)))
+	var kin_ids: Array = [int(c.get("id", -1)), spouse_tid]
+	for pv3: Variant in c.get("parents", []):
+		kin_ids.append(int(pv3))
+	for cv3: Variant in c.get("children", []):
+		kin_ids.append(int(cv3))
+	for sv3: Variant in c.get("siblings", []):
+		kin_ids.append(int(sv3))
+	if s != null and str(c.get("household_id", "")) != "":
+		for hv: Variant in (s.citizens + s.household_members):
+			if typeof(hv) != TYPE_DICTIONARY:
+				continue
+			var hd: Dictionary = hv
+			var hid: int = int(hd.get("id", -1))
+			if kin_ids.has(hid) or not bool(hd.get("alive", true)):
+				continue
+			if str(hd.get("household_id", "")) == str(c.get("household_id", "")):
+				_citizen_link(fcard, world, hid, "Household member", _citizen_bond_pct(c, hid))
+	var deps: Array = c.get("dependents", []) if typeof(c.get("dependents")) == TYPE_ARRAY else []
+	for dv: Variant in deps:
+		if typeof(dv) == TYPE_DICTIONARY:
+			var dd: Dictionary = dv
+			fcard.add_child(UIKit.wrapped("• %s: %s (born Year %d, %s)" % [str(dd.get("relation", "Child")), str(dd.get("name", "Child")), int(dd.get("born_year", 0)), str(dd.get("note", "at home"))], 11, UITheme.text()))
 	var fam: Array = c.get("family", []) if typeof(c.get("family")) == TYPE_ARRAY else []
-	if fam.is_empty():
-		fcard.add_child(UIKit.dim_label("No family recorded."))
-	for f: Variant in fam:
-		fcard.add_child(UIKit.label("• " + str(f), 12, UITheme.text()))
-	var rels: Array = c.get("relationships", []) if typeof(c.get("relationships")) == TYPE_ARRAY else []
-	for r: Variant in rels:
-		fcard.add_child(UIKit.wrapped("— " + str(r), 11, UITheme.dim()))
+	if fam.is_empty() and deps.is_empty() and int(c.get("spouse_id", -1)) < 0 and (c.get("parents", []) as Array).is_empty() and (c.get("children", []) as Array).is_empty():
+		fcard.add_child(UIKit.dim_label("No close kin recorded."))
+	var bonds: Array = c.get("bonds", []) if typeof(c.get("bonds")) == TYPE_ARRAY else []
+	if not bonds.is_empty():
+		var other_bonds: Array = []
+		for bv: Variant in bonds:
+			if typeof(bv) != TYPE_DICTIONARY:
+				continue
+			var bd: Dictionary = bv
+			if str(bd.get("kind", "Friend")) in ["Spouse", "Parent", "Child", "Sibling"]:
+				continue
+			other_bonds.append(bd)
+		if not other_bonds.is_empty():
+			fcard.add_child(UIKit.label("Friends, rivals and other bonds", 12, UITheme.accent()))
+			for bd2: Dictionary in other_bonds:
+				_citizen_link(fcard, world, int(bd2.get("id", -1)), str(bd2.get("kind", "Friend")), " · %d%%" % int(round(float(bd2.get("strength", 0.3)) * 100.0)))
+	if not bonds.is_empty():
+		_bar_stat(fcard, "Community standing", clampf(float(comm.get("standing", 0.3)), 0.0, 1.0), "%d%%" % int(round(float(comm.get("standing", 0.3)) * 100.0)), UITheme.value_color(float(comm.get("standing", 0.3))))
+		fcard.add_child(UIKit.wrapped("%s · %s" % [str(comm.get("name", "Local community")), str(comm.get("role", "Resident"))], 11, UITheme.dim()))
+	# Opinions.
+	_section("Opinions on society and rule")
+	var ocard: VBoxContainer = _card_vbox()
+	var op: Dictionary = c.get("opinions", {}) if typeof(c.get("opinions")) == TYPE_DICTIONARY else {}
+	for ok: String in CitizenLife.OPINION_NAMES.keys():
+		var ov: float = clampf(float(op.get(ok, 0.5)), 0.0, 1.0)
+		_bar_stat(ocard, str(CitizenLife.OPINION_NAMES[ok]), ov, "%d%%" % int(round(ov * 100.0)), UITheme.value_color(ov))
+	# Life history.
 	_section("Life history")
 	var hcard: VBoxContainer = _card_vbox()
 	var hist: Array = c.get("history", []) if typeof(c.get("history")) == TYPE_ARRAY else []
 	if hist.is_empty():
 		hcard.add_child(UIKit.dim_label("No life events recorded yet."))
-	for i: int in range(hist.size() - 1, -1, -1):
-		hcard.add_child(UIKit.wrapped("• " + str(hist[i]), 11, UITheme.dim()))
+	for i3: int in range(hist.size() - 1, maxi(-1, hist.size() - 22), -1):
+		hcard.add_child(UIKit.wrapped("• " + str(hist[i3]), 11, UITheme.dim()))
 	if s != null:
-		_section("Place")
+		_section("Place and community")
 		var pcard2: VBoxContainer = _card_vbox(10, 8)
 		var sid: int = s.id
 		_list_button(pcard2, s.name, "%s people · %s" % [UIKit.fmt_int(s.population), s.tier], func() -> void: app.set_selection({"type": "settlement", "id": sid}), "Settlement")
+		var nb_st: Dictionary = s.neighborhoods.get(str(c.get("neighborhood", "")), {}) if typeof(s.neighborhoods) == TYPE_DICTIONARY else {}
+		if not nb_st.is_empty():
+			var nbq: float = clampf(float(nb_st.get("quality", 0.4)), 0.0, 1.0)
+			_bar_stat(pcard2, "%s (level %d, %d residents)" % [str(c.get("neighborhood", "Old Town")), int(nb_st.get("level", 1)), int(nb_st.get("residents", 0))], nbq, "%d%%" % int(round(nbq * 100.0)), UITheme.value_color(nbq))
 		if civ != null:
 			var cid2: int = civ.id
 			_list_button(pcard2, civ.name, "%s · %s" % [GameData.government_name(civ.government), SocietySim.society_name(civ.society_type)], func() -> void: app.set_selection({"type": "civ", "id": cid2}), "Realm")
