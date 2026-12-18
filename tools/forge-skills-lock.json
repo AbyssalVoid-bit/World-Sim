@@ -1,0 +1,61 @@
+{
+  "source": "https://github.com/sekaikx/ForgeSkills.git",
+  "commit": "cefbba0720b58b110a2e8ab36e71e46246ea1e29",
+  "license": "Apache-2.0",
+  "skills": [
+    "gamedev-animation",
+    "gamedev-art-direction",
+    "gamedev-audio-wire",
+    "gamedev-blender-headless",
+    "gamedev-boss-encounter",
+    "gamedev-camera",
+    "gamedev-concept-judge",
+    "gamedev-concept-lab",
+    "gamedev-debugging",
+    "gamedev-foliage",
+    "gamedev-game-testing",
+    "gamedev-gameplay-systems",
+    "gamedev-godot-pipeline",
+    "gamedev-godot-visual-polish",
+    "gamedev-lighting",
+    "gamedev-locomotion",
+    "gamedev-modular-kit",
+    "gamedev-orchestrator",
+    "gamedev-performance",
+    "gamedev-procedural-modeling",
+    "gamedev-reference-reconstruction",
+    "gamedev-texture-authoring",
+    "gamedev-unity-pipeline",
+    "gamedev-verification",
+    "gamedev-vfx-impact",
+    "gamedev-visual-artifacts",
+    "gamedev-visual-iteration",
+    "gamedev-world-from-data"
+  ],
+  "tools": [
+    "tools/refmatch/compare.py",
+    "tools/refmatch/measure_sheet.py",
+    "tools/refmatch/overlay.py",
+    "tools/refmatch/palette_report.py",
+    "tools/texture/tex_to_maps.py",
+    "tools/texture/tile_seam_check.py",
+    "tools/texture/uv_density.py",
+    "tools/godot/ablation_capture.gd",
+    "tools/godot/ablation_report.py",
+    "tools/blender/character_blockout.py",
+    "tools/blender/explorer_build.py",
+    "tools/blender/explorer_common.py",
+    "tools/blender/render_compare_views.py",
+    "tools/blender/validate_scene.py"
+  ],
+  "patches": [
+    {
+      "file": "tools/refmatch/compare.py",
+      "change": "Cast height_px values to plain int so JSON output and --out work with numpy integers."
+    },
+    {
+      "file": "tools/texture/tile_seam_check.py",
+      "change": "Print flat when the step ratio is undefined on a flat image instead of crashing on None."
+    }
+  ]
+}
