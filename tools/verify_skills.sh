@@ -7,7 +7,7 @@ if [ ! -f "$root/tools/requirements.txt" ]; then
   exit 1
 fi
 if ! python3 -c 'import PIL, numpy' 2>/dev/null; then
-  echo "FAIL: Pillow and numpy are missing for the ForgeSkills tools. Run: python3 -m pip install --user --break-system-packages -r tools/requirements.txt" >&2
+  echo "FAIL: Pillow and numpy are missing for the ForgeSkills tools. Run: python3 -m pip install -r tools/requirements.txt (see docs/SKILLS.md if pip is externally managed)" >&2
   exit 1
 fi
 python3 -c 'import PIL, numpy; print(f"Python tools: Pillow {PIL.__version__} / numpy {numpy.__version__}")'

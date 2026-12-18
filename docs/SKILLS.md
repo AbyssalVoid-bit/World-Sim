@@ -60,10 +60,11 @@ cp -r ForgeSkills/skills/gamedev-* .agents/skills/
   `tools/FORGESKILLS-LICENSE`. The rest of the temporary clone was not kept in
   the project.
 - Python packages: `tools/requirements.txt` asks for `pillow>=10` and
-  `numpy>=1.24`, as ForgeSkills does. Pillow 13.0.0 and numpy 2.5.5 are
-  installed for the default `python3` in this VM under the user site
-  (`~/.local/lib/python3.12/site-packages`). System pip is externally managed,
-  so the install command here is
+  `numpy>=1.24`, as ForgeSkills does. Pillow and numpy are installed for the
+  default `python3` in this VM under the user site
+  (`~/.local/lib/python3.12/site-packages`). The versions at setup were
+  Pillow 13.0.0 and numpy 2.5.5; `tools/verify_skills.sh` prints the current
+  ones. System pip is externally managed, so the install command here is
   `python3 -m pip install --user --break-system-packages -r tools/requirements.txt`.
   User-site packages do not move with the project; run that command again in a
   new environment. The Blender scripts need Blender's `bpy` module, which is
