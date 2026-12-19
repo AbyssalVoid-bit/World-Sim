@@ -75,6 +75,7 @@ static func _fort_bonus(world: WorldState, r: RegionState) -> float:
 			bonus += float(walls) * 0.07
 			bonus += clampf(s.population / 900.0, 0.0, 0.22)
 			bonus += 0.06 if s.civ_id >= 0 else 0.0
+			bonus += StatecraftSim.garrison_bonus(world, r)
 	if bonus > 0.55:
 		bonus = 0.55
 	return bonus
@@ -315,13 +316,14 @@ static func recruit(world: WorldState, civ: CivilizationState, army: ArmyState, 
 			total_recruited += got
 			remaining -= got
 	if total_recruited > 0.0:
-		var cost: float = total_recruited * 0.05
+		var cost: float = total_recruited * 0.05 * StatecraftSim.recruit_cost_mult(civ)
 		var paid: float = minf(civ.treasury, cost)
 		civ.treasury = maxf(0.0, civ.treasury - paid)
 		if paid < cost * 0.6:
 			# Unpaid levies arrive with lower spirits.
 			army.morale = clampf(army.morale - 0.04, 0.15, 1.0)
 		army.strength += total_recruited
+		StatecraftSim.on_recruit(world, civ, army, total_recruited)
 	return int(round(total_recruited))
 
 
@@ -1121,7 +1123,8 @@ static func _army_power(world: WorldState, army: ArmyState, civ: CivilizationSta
 		elif rr.owner >= 0 and rr.owner != civ.id:
 			terrain_mult -= 0.05 if rr.biome in ["mountains", "hills", "temperate_forest", "tropical_rainforest", "wetland"] else 0.0
 	var stability: float = 0.78 + civ.stability * 0.25
-	var power: float = army.strength * cmd_mult * tech_mult * morale_mult * supply_mult * terrain_mult * stability * rng.randf_range(0.86, 1.14)
+	var quality: float = StatecraftSim.army_quality(civ)
+	var power: float = army.strength * cmd_mult * tech_mult * morale_mult * supply_mult * terrain_mult * stability * quality * rng.randf_range(0.86, 1.14)
 	return maxf(0.1, power)
 
 

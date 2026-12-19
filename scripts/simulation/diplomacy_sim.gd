@@ -293,6 +293,13 @@ static func update_relation(world: WorldState, civ: CivilizationState, other: Ci
 	if civ.embargoes.has(other.id) or other.embargoes.has(civ.id):
 		target -= 22.0
 		reasons.append("Trade embargo (−22)")
+	# Rivalries, disputes, subject bonds and cultural familiarity.
+	var st_terms: Dictionary = StatecraftSim.relation_terms(civ, other)
+	target += float(st_terms.get("score", 0.0))
+	var st_reasons: Variant = st_terms.get("reasons", [])
+	if typeof(st_reasons) == TYPE_ARRAY:
+		for st_line: Variant in (st_reasons as Array):
+			reasons.append(str(st_line))
 	var gw: float = float(civ.goodwill.get(key, 0.0))
 	if absf(gw) > 0.2:
 		target += gw
@@ -409,6 +416,8 @@ static func proposal_result(world: WorldState, from_civ: CivilizationState, to_c
 		return {"ok": false, "reason": "An embargo stands in the way."}
 	var relation: float = mutual_relation(from_civ, to_civ)
 	var threshold: float = treaty_threshold(kind)
+	# Diplomatic influence, cultural familiarity and negotiation skill can open doors.
+	threshold -= StatecraftSim.negotiation_bonus(from_civ, to_civ)
 	# Shared enemies and desperation can soften the threshold for alliances.
 	if kind == "alliance":
 		if ConflictSim.civ_at_war(world, to_civ.id):
@@ -452,6 +461,7 @@ static func propose_treaty(world: WorldState, from_civ: CivilizationState, to_ci
 	else:
 		_set_pact_term(from_civ, to_civ, kind, world)
 	_sign_event(world, from_civ, to_civ, kind, player)
+	StatecraftSim.on_treaty_signed(world, from_civ, to_civ, kind)
 	update_relation(world, from_civ, to_civ, false)
 	update_relation(world, to_civ, from_civ, false)
 	return {"ok": true, "accepted": true, "reason": "%s signed with %s." % [TREATY_NAMES.get(kind, kind), to_civ.name]}
@@ -514,6 +524,7 @@ static func cancel_treaty(world: WorldState, civ: CivilizationState, other_id: i
 			"civ_ids": [civ.id, other.id], "causes": [reason],
 			"immediate": "Trust falls and the agreement is void.", "location": "%s & %s" % [civ.name, other.name], "icon": "scroll"
 		})
+	StatecraftSim.on_treaty_ended(world, civ, other, kind)
 
 
 static func set_embargo(world: WorldState, civ: CivilizationState, other_id: int, active: bool, player: bool = false) -> Dictionary:
@@ -650,6 +661,7 @@ static func _merge_civs(world: WorldState, senior: CivilizationState, junior: Ci
 		if c.embargoes.has(junior.id):
 			c.embargoes.erase(junior.id)
 	junior.alive = false
+	StatecraftSim.on_civ_removed(world, junior, senior)
 	junior.settlement_ids.clear()
 	world.rebuild_civ_settlement_lists()
 	var senior_cap: SettlementState = world.settlement(senior.capital_id)

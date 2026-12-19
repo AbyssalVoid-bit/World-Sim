@@ -8,6 +8,22 @@ All notable changes to WORLDSEED are recorded here. The format follows
 
 ### Added
 
+- **Governments, politics, diplomacy and military systems (Prompt 4):** a new `StatecraftSim`
+  layer runs beside the existing government, diplomacy, conflict and army systems with its own
+  `statecraft` RNG stream. All 13 government types get distinct councils (weighted class seats,
+  approval, agenda, petitions), institutions, succession laws, military doctrines and
+  recruitment policies. Public opinion tracks eight issues; corruption, council approval,
+  legitimacy, reforms, elections, coups, hereditary and disputed successions feed modifiers,
+  decisions and emergent events (petitions, scandals, succession disputes, government
+  transitions, rivalries, border disputes, diplomatic crises, trade conflicts, cultural
+  movements, frontier expansion, reconstruction, subjection and independence movements).
+  Diplomacy gains rivalries, territorial disputes, cultural relations, diplomatic influence,
+  negotiation bonuses, tributary and vassal relationships, annual tribute, loyalty and
+  independence. Military organization gains training, equipment, command and defense readiness,
+  army quality, doctrine recruitment costs, garrison and fort bonuses, and post-war recovery.
+  New Military category buildings `barracks` and `walls` (33 buildings total) make defense and
+  training real construction choices. Inspector and God Mode expose the new state and allow
+  player and God subjection actions; legacy saves backfill the new fields on load.
 - **Culture, religion, traditions and civilization identity (Prompt 3):** a new identity layer
   (`scripts/simulation/identity_sim.gd`) works beside `CultureSim`, `ReligionSim` and
   `SocietySim` with local deterministic RNGs. Every realm now has a distinct language, dialect,

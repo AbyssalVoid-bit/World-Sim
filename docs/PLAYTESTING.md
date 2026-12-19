@@ -2006,3 +2006,86 @@ no cathedrals, monasteries or seminaries; God Mode transforms a whole culture or
 than editing individual traits; extrapolation is annual for society and identity generations.
 The cloud VM has no GPU or display, so browser screenshots and software WebGL checks are paint
 and load checks only, not hardware frame rates.
+
+## 17. Governments, politics, diplomacy and military verification (Prompt 4)
+
+**Scope.** `scripts/simulation/statecraft_sim.gd` adds government-specific councils,
+institutions, taxation and administration feedback, eight public-opinion issues, corruption,
+reforms, succession and disputed succession, petitions and scandals, rivalries, border disputes,
+cultural relations, diplomatic influence, negotiation, tributary and vassal subjection with
+tribute and independence movements, nine military doctrines, training/equipment/command/defense
+readiness, army quality, garrison and fort bonuses, and post-war recovery and reconstruction.
+`data/buildings/buildings.json` gains the Military category with `barracks` and `walls`
+(33 buildings across 7 categories). Inspector, God Mode, saves, world generation, AI, diplomacy,
+conflict, armies, civil wars, politics and government systems are wired to the new layer, with a
+separate `statecraft` RNG stream. See `docs/REALISM.md` section 14 and `docs/GAME_DESIGN.md`
+sections 4.5-4.7.
+
+**Files changed.** New `scripts/simulation/statecraft_sim.gd` (plus `.uid`);
+`scripts/core/rng_streams.gd`, `scripts/saving/save_manager.gd`,
+`scripts/world/civilization_state.gd`, `scripts/world/world_gen.gd`,
+`scripts/simulation/effects.gd`, `simulation.gd`, `politics_sim.gd`, `government_sim.gd`,
+`diplomacy_sim.gd`, `conflict_sim.gd`, `army_sim.gd`, `civil_war_sim.gd`,
+`civilization_ai.gd`, `progress_sim.gd`, `god_mode.gd`;
+`scripts/ui/inspector.gd`, `scripts/ui/god_panel.gd`; `data/buildings/buildings.json`;
+`tests/run_tests.gd` (new 110-check statecraft group); `README.md`, `CHANGELOG.md`,
+`docs/GAME_DESIGN.md`, `docs/REALISM.md` section 14, `docs/TECHNICAL_DESIGN.md`,
+`docs/MASTER_DIRECTIVE.md` and this section.
+
+**Checks run (2026-12-19, Godot 4.8 Stable headless on the cloud VM).**
+- Fast suite: `TOTAL: 1218 passed, 0 failed in 22.2s` (`-- --no-soak`), including the 110-check
+  statecraft group and the 98-check realism-doc group.
+- Full suite including the 38-check 400-year soak: `TOTAL: 1256 passed, 0 failed in 261.1s`
+  (1218 fast checks plus 38 soak checks; soak wall 241.0s).
+- Deep-system tests: `DEEP SIM TESTS: 233 passed, 0 failed`.
+- UI smoke: `UI SMOKE DONE errors=0`; God UI smoke: `UI GOD SMOKE DONE errors=0 year=3 civs=6`.
+- 3D smoke: `world3d_smoke: PASS` (terrain_ready=true, built=true, 55,596 terrain triangles,
+  8,150 vegetation instances, 4 settlements, 37 characters).
+- Web export: exit 0; `build/web/index.html` (5,441 B), `index.js` (282,807 B), `index.wasm`
+  (32,012,415 B), `index.pck` (2,338,224 B). Preview server on port 3000 returned HTTP 200 at
+  `https://pv-99000087ab15-agent37-d618f5aa-a0ae-4117-a818-12bdfefaa0c0.freebuff.site/`.
+- Windows ZIP: `tools/package_windows.py` exit 0; `Worldseed-Windows-x64.zip` is 37.9 MiB
+  (39,746,066 bytes) with SHA-256
+  `e7073d10fc0e549332affe22faa01f7edb66186fa47e0537dcc81f3fe76bffa8` and a matching
+  `.sha256` file. The PE header and embedded PCK were checked by the packager.
+
+**Historical soak results (400 years per profile, final tuned code).**
+
+| Profile | Population | Living realms | Cities at end (ever) | Max settlement | Wars declared / concluded | Last-century wars / treaties | Great Works ended / active | Full tree year | All checks |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| small_harsh (seed 4242) | 41,363 | 4 | 7 (7) | 7,320 | 20 / 20 | 4 / 7 | 24 / 3 | 237 | pass |
+| small_gentle (seed 777) | 18,744 | 3 | 0 (1) | 2,664 | 45 / 44 | 11 / 10 | 18 / 2 | 209 | pass |
+| large_harsh (seed 2027) | 15,913 | 5 | 0 (1) | 2,453 | 36 / 35 | 10 / 22 | 19 / 2 | 195 | pass |
+
+Worker times were 236.8 s, 215.3 s and 224.5 s on 2 VM CPUs. Every profile passes all 11 local
+checks and the soak aggregate passes all 38 checks, including cities, gradual growth, price
+bands, fed and connected markets, tech progression without first-century mastery, late Great
+Works after year 375 with active works at year 400, wars/treaties in the second half and last
+century, plus save round-trip, compaction and causal-chain checks.
+
+**Problems found and fixed during verification.**
+- The first statecraft build let AI realms bind subjects too easily and inflated growth through
+  council approval, which collapsed small_harsh into isolation and overfilled small_gentle's
+  Great Work paths. AI subjection now needs a border, a losing war, relation >= 28 and a 1.75
+  force ratio, with a low quarterly chance and at most one AI subject per overlord.
+- Effects coefficients for approval, opinion, corruption, taxes, administration and research
+  were calibrated so statecraft shapes trajectories without erasing the material baseline;
+  corruption still lowers legitimacy, tax efficiency, administration and research in focused
+  tests, and war recovery still lowers tax efficiency and military readiness.
+- Military doctrine recruitment multipliers and army-quality/garrison swings were compressed to
+  modest values so wars stay decisive through real armies rather than a doctrine snowball.
+- AI construction scores for `barracks` and `walls` were moderated so realms build them when
+  threatened or at war without starving civilian construction; AI courts take a 12-year planning
+  interval after mastery before commissioning the first Great Work, which keeps late works
+  active and late completions after year 375 across profiles.
+- Each peace agreement now records a formal "Peace pact signed between ..." diplomacy event, so
+  peace treaties count in treaty history and the last-century treaty check without changing the
+  truce mechanism.
+- Legacy save fields for council, succession, opinion, subjection and readiness are backfilled,
+  and live subjection records `tribute_paid_ratio` so save round-trips stay exact.
+
+**Limits.** The cloud VM has no GPU or display. UI smoke and God UI smoke are headless checks of
+inspector/panel wiring and button handlers; this pass did not visually inspect the Government,
+politics, Military organization, Army or diplomacy subjection UI in a browser (the preview was
+verified with an HTTP 200 load only). The rebuilt Windows ZIP was not run on Windows. Statecraft
+remains an aggregate, rule-based layer (see `docs/REALISM.md` section 14 for model limits).

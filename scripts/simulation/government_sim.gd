@@ -72,6 +72,7 @@ static func _consider_election(world: WorldState, civ: CivilizationState, rng: R
 				civ.notables.append(old)
 		winner.role = "ruler"
 		civ.ruler = winner
+		StatecraftSim.on_ruler_changed(world, civ, winner, "election")
 		civ.legitimacy = clampf(civ.legitimacy + 0.08, 0.0, 1.0)
 		civ.stability = clampf(civ.stability + 0.02, 0.0, 1.0)
 		# Policy shifts follow the new leader's class base and traits. The realm's
@@ -187,6 +188,8 @@ static func _consider_coup(world: WorldState, civ: CivilizationState, rng: Rando
 			"causes": ["Legitimacy had fallen to %d%% and stability to %d%%." % [int(round(civ.legitimacy * 100.0)), int(round(civ.stability * 100.0))],
 				"War exhaustion (%d%%) and the army's growing political weight convinced commanders to intervene." % int(round(civ.war_exhaustion * 100.0))],
 			"immediate": "The old %s is overthrown and a %s takes power; stability falls." % [GameData.government_name(old_gov).to_lower(), GameData.government_name(new_gov).to_lower()], "icon": "crown"})
+	StatecraftSim.on_ruler_changed(world, civ, plotter, "coup")
+	StatecraftSim.on_government_changed(world, civ, old_gov, true)
 
 
 static func _consider_constitutional_change(world: WorldState, civ: CivilizationState, rng: RandomNumberGenerator) -> void:
@@ -327,4 +330,7 @@ static func force_change(world: WorldState, civ: CivilizationState, new_gov: Str
 		"%s replaces its %s with a %s. %s" % [civ.name, GameData.government_name(old_gov).to_lower(), GameData.government_name(new_gov).to_lower(), cause],
 		3, {"civ_ids": [civ.id], "settlement_id": civ.capital_id, "location": civ.name,
 			"causes": [cause], "immediate": "Power, titles and succession now follow the new constitution.", "icon": "crown"})
+	if civ.ruler != null:
+		StatecraftSim.on_ruler_changed(world, civ, civ.ruler, method)
+	StatecraftSim.on_government_changed(world, civ, old_gov, true)
 	return {"ok": true, "message": "%s is now a %s." % [civ.name, GameData.government_name(new_gov)]}

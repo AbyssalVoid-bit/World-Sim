@@ -57,6 +57,7 @@ func _init() -> void:
 		["bookkeeping cache regressions", Callable(self, "_test_bookkeeping_caches")],
 		["citizen life and society", Callable(self, "_test_citizen_life")],
 		["identity, culture, religion and society", Callable(self, "_test_identity_system")],
+		["governments, councils, diplomacy and military", Callable(self, "_test_statecraft")],
 		["realism doc and version claims", Callable(self, "_test_realism_docs")],
 	]
 	# The 400-year historical soak is part of the normal suite; developers can
@@ -3746,6 +3747,574 @@ func _test_identity_system() -> void:
 	_ok(str(lrel.get("symbol", "")) != "" and (lrel.get("communities", []) as Array).size() >= 1, "a legacy save backfills faith symbols, communities and places of worship on load")
 
 
+func _event_with(world: WorldState, ev_type: String, needle: String) -> bool:
+	for e: Dictionary in world.events:
+		if str(e.get("type", "")) == ev_type and str(e.get("title", "")).contains(needle):
+			return true
+	return false
+
+
+func _test_statecraft() -> void:
+	var w1: WorldState = WorldGen.generate(20261, {"size": "small"})
+	StatecraftSim.ensure_world(w1)
+	var alive1: Array[CivilizationState] = w1.alive_civs()
+	_ok(alive1.size() >= 2, "statecraft test world has at least two realms")
+	# Government profiles distinguish all government types.
+	var profiles_ok: bool = true
+	var council_names: Dictionary = {}
+	var doctrines: Dictionary = {}
+	for gid: String in GameData.governments:
+		if not StatecraftSim.GOVERNMENT_PROFILES.has(gid):
+			profiles_ok = false
+			continue
+		var prof: Dictionary = StatecraftSim.GOVERNMENT_PROFILES[gid]
+		council_names[str(prof.get("council_name", ""))] = true
+		doctrines[str(prof.get("military_doctrine", ""))] = true
+		if (prof.get("institutions", []) as Array).size() < 3 or str(prof.get("council_name", "")) == "":
+			profiles_ok = false
+	_ok(profiles_ok, "every government type has a profile with a council and at least three institutions")
+	_ok(council_names.size() == GameData.governments.size(), "each government type has a distinct council name (%d)" % council_names.size())
+	_ok(doctrines.size() >= 8, "government types use distinct military doctrines (%d)" % doctrines.size())
+	_ok(StatecraftSim.GOVERNMENT_PROFILES.has("monarchy") and StatecraftSim.GOVERNMENT_PROFILES.has("republic") and StatecraftSim.GOVERNMENT_PROFILES.has("theocracy") and StatecraftSim.GOVERNMENT_PROFILES.has("merchant_republic"), "profiles cover monarchy, republic, theocracy and merchant republic")
+	# World state is fully populated.
+	var state_ok: bool = true
+	for c: CivilizationState in alive1:
+		if c.council.is_empty() or c.institutions.size() < 3 or c.succession.is_empty():
+			state_ok = false
+		if not c.council.has("seats"):
+			state_ok = false
+		else:
+			var seat_sum: float = 0.0
+			for sk: Variant in (c.council["seats"] as Dictionary):
+				seat_sum += float(c.council["seats"][sk])
+			if absf(seat_sum - 1.0) > 0.02:
+				state_ok = false
+		if c.military_doctrine == "" or not StatecraftSim.MILITARY_DOCTRINES.has(c.military_doctrine):
+			state_ok = false
+		if c.public_opinion < 0.0 or c.public_opinion > 1.0 or c.corruption < 0.0 or c.corruption > 1.0:
+			state_ok = false
+		if c.diplomatic_influence <= 0.0:
+			state_ok = false
+		for ikey: Variant in c.institutions:
+			var inst: Dictionary = c.institutions[ikey]
+			if str(inst.get("name", "")) == "" or str(inst.get("role", "")) == "" or float(inst.get("power", 0.0)) <= 0.0 or float(inst.get("integrity", 0.0)) > 1.0:
+				state_ok = false
+	_ok(state_ok, "every living realm starts with councils, institutions, succession, opinion, corruption, influence and a doctrine")
+	_ok(alive1[0].cultural_relations.size() == alive1.size() - 1, "living realms record cultural familiarity with every other living realm")
+	# Monarchy and republic really differ.
+	var mon: CivilizationState = _dummy_civ("monarchy")
+	mon.government = "monarchy"
+	StatecraftSim.initialize_civ(w1, mon)
+	var rep: CivilizationState = _dummy_civ("republic")
+	rep.government = "republic"
+	StatecraftSim.initialize_civ(w1, rep)
+	_ok(str(mon.council.get("name", "")) != str(rep.council.get("name", "")), "monarchy and republic use different council names")
+	_ok(float(rep.council.get("power", 0.0)) > float(mon.council.get("power", 0.0)), "republican council constrains the ruler more than a royal court")
+	_ok(not mon.institutions.keys() == rep.institutions.keys(), "monarchy and republic have different institutions")
+	_ok(mon.military_doctrine != rep.military_doctrine, "monarchy and republic field different military doctrines")
+	_ok(StatecraftSim.recruit_cost_mult(mon) != StatecraftSim.recruit_cost_mult(rep), "military doctrines carry different recruitment costs")
+	_ok(str(mon.succession.get("law", "")) == "hereditary" and str(rep.succession.get("law", "")) == "election", "succession law follows the constitution")
+	_ok(float(mon.council["seats"].get("landowners", 0.0)) > float(rep.council["seats"].get("landowners", 0.0)) and float(rep.council["seats"].get("merchants", 0.0)) > float(mon.council["seats"].get("merchants", 0.0)), "council seats weight classes differently by government")
+	# Public opinion issues respond to conditions.
+	var c0: CivilizationState = alive1[0]
+	StatecraftSim.update_opinion_issues(w1, c0)
+	var issue_keys: Array[String] = ["taxes", "war", "ruler", "order", "faith", "corruption", "economy", "reform"]
+	var issues_ok: bool = true
+	for ik: String in issue_keys:
+		if not c0.opinion_issues.has(ik) or float(c0.opinion_issues.get(ik, -1.0)) < 0.0 or float(c0.opinion_issues.get(ik, 2.0)) > 1.0:
+			issues_ok = false
+	_ok(issues_ok, "public opinion tracks taxes, war, ruler, order, faith, corruption, economy and reform")
+	var tax_issue_low: float = float(c0.opinion_issues.get("taxes", 0.5))
+	c0.tax_rate = 0.42
+	StatecraftSim.update_opinion_issues(w1, c0)
+	_ok(float(c0.opinion_issues.get("taxes", 1.0)) < tax_issue_low - 0.05, "higher taxes lower the public's view of taxation")
+	c0.tax_rate = 0.18
+	var war_issue_base: float = float(c0.opinion_issues.get("war", 0.5))
+	c0.war_exhaustion = 0.8
+	StatecraftSim.update_opinion_issues(w1, c0)
+	_ok(float(c0.opinion_issues.get("war", 1.0)) < war_issue_base - 0.05, "war exhaustion lowers public support for war")
+	c0.war_exhaustion = 0.0
+	# Council approval is weighted by seats and class satisfaction.
+	for cls: String in GameData.CLASS_IDS:
+		rep.class_satisfaction[cls] = 0.85
+	StatecraftSim._update_council_approval(w1, rep, true)
+	var rep_high: float = float(rep.council.get("approval", 0.0))
+	for cls2: String in GameData.CLASS_IDS:
+		rep.class_satisfaction[cls2] = 0.2
+	StatecraftSim._update_council_approval(w1, rep, true)
+	var rep_low: float = float(rep.council.get("approval", 0.0))
+	_ok(rep_high > rep_low + 0.35, "council approval follows class satisfaction and seat weights")
+	# Corruption responds to taxes, officials and oversight technology.
+	var corr_base: float = StatecraftSim._corruption_target(w1, rep)
+	rep.tax_rate = 0.42
+	var corr_tax: float = StatecraftSim._corruption_target(w1, rep)
+	_ok(corr_tax > corr_base + 0.05, "heavy taxation feeds corruption")
+	rep.tax_rate = 0.18
+	rep.techs["codified_law"] = true
+	rep.techs["bureaucracy"] = true
+	var corr_tech: float = StatecraftSim._corruption_target(w1, rep)
+	_ok(corr_tech < corr_base - 0.04, "codified law and bureaucracy reduce corruption")
+	rep.techs.erase("codified_law")
+	rep.techs.erase("bureaucracy")
+	rep.corruption = 0.05
+	for cls3: String in GameData.CLASS_IDS:
+		rep.class_satisfaction[cls3] = 0.6
+	rep.avg_satisfaction = 0.6
+	rep.legitimacy = 0.6
+	rep.stability = 0.65
+	rep.ruler = null
+	StatecraftSim._update_council_approval(w1, rep, true)
+	var clean_mods: Dictionary = Effects.refresh(rep)
+	rep.corruption = 0.6
+	StatecraftSim._update_council_approval(w1, rep, true)
+	var corrupt_mods: Dictionary = Effects.refresh(rep)
+	_ok(float(corrupt_mods.get("tax_efficiency", 0.0)) < float(clean_mods.get("tax_efficiency", 0.0)) - 0.04, "corruption lowers tax efficiency through Effects")
+	_ok(float(corrupt_mods.get("admin", 0.0)) < float(clean_mods.get("admin", 0.0)) - 0.03, "corruption lowers administrative capacity through Effects")
+	_ok(float(corrupt_mods.get("legitimacy", 0.0)) < float(clean_mods.get("legitimacy", 0.0)) - 0.02, "corruption lowers legitimacy through Effects")
+	_ok(float(corrupt_mods.get("research_rate", 0.0)) < float(clean_mods.get("research_rate", 0.0)), "corruption slows research through Effects")
+	var cached_mods: Dictionary = Effects.refresh(rep)
+	_ok(absf(float(cached_mods.get("tax_efficiency", 0.0)) - float(corrupt_mods.get("tax_efficiency", 0.0))) < 0.0001, "cache-hit Effects still apply live statecraft modifiers")
+	# Council petitions and corruption scandals emerge under pressure.
+	c0.council["approval"] = 0.1
+	c0.public_opinion = 0.2
+	c0.corruption = 0.4
+	c0.law_cooldowns.erase("council_petition")
+	var pet_eid: int = 0
+	var srng: RandomNumberGenerator = w1.rng("statecraft")
+	for _a: int in range(20):
+		pet_eid = StatecraftSim._check_council_petition(w1, c0, srng)
+		if pet_eid > 0:
+			break
+	_ok(pet_eid > 0 and _event_with(w1, "politics", "petitions"), "a dissatisfied council petitions the ruler and records a chronicle event")
+	_ok(int(c0.council.get("petitions", 0)) >= 1, "council petition count advances")
+	c0.corruption = 0.7
+	c0.law_cooldowns.erase("corruption_scandal")
+	var scan_eid: int = 0
+	for _b: int in range(30):
+		scan_eid = StatecraftSim._check_corruption_scandal(w1, c0, srng)
+		if scan_eid > 0:
+			break
+	_ok(scan_eid > 0 and _event_with(w1, "politics", "Corruption scandal"), "high corruption produces a corruption scandal event")
+	# Military readiness, doctrine and fortifications.
+	var mb: CivilizationState = _dummy_civ("monarchy")
+	mb.government = "monarchy"
+	StatecraftSim.initialize_civ(w1, mb)
+	mb.techs["iron_working"] = true
+	mb.techs["steelmaking"] = true
+	mb.techs["blast_furnace"] = true
+	mb.military_supply = 1.2
+	mb.treasury = 600.0
+	var equip_before: float = mb.military_equipment
+	StatecraftSim._refresh_military_targets(w1, mb, true)
+	_ok(mb.military_equipment > equip_before + 0.04, "metal technology and supply raise equipment readiness")
+	mb.military_training = 0.2
+	mb.military_equipment = 0.2
+	mb.military_command = 0.2
+	var q_low: float = StatecraftSim.army_quality(mb)
+	mb.military_training = 0.8
+	mb.military_equipment = 0.8
+	mb.military_command = 0.8
+	var q_high: float = StatecraftSim.army_quality(mb)
+	_ok(q_high > q_low + 0.05 and q_high <= 1.14, "training, equipment and command raise army quality")
+	var cap_s0: SettlementState = w1.settlement(c0.capital_id)
+	if cap_s0 != null:
+		var train_before: float = c0.military_training
+		var def_before: float = c0.military_defense
+		var fort_before: float = ArmySim._fort_bonus(w1, w1.region(cap_s0.region_id))
+		var old_barracks: int = int(cap_s0.buildings.get("barracks", 0))
+		var old_walls: int = int(cap_s0.buildings.get("walls", 0))
+		cap_s0.buildings["barracks"] = old_barracks + 2
+		cap_s0.buildings["walls"] = old_walls + 2
+		c0.military_training = 0.1
+		c0.military_defense = 0.1
+		StatecraftSim._refresh_military_targets(w1, c0, true)
+		var fort_after: float = ArmySim._fort_bonus(w1, w1.region(cap_s0.region_id))
+		_ok(c0.military_training > train_before or c0.military_training > 0.1, "barracks raise military training readiness")
+		_ok(c0.military_defense > def_before or c0.military_defense > 0.1, "walls raise military defense readiness")
+		_ok(fort_after > fort_before + 0.05, "walls increase the district fortification bonus used in sieges and battles")
+		if old_barracks > 0:
+			cap_s0.buildings["barracks"] = old_barracks
+		else:
+			cap_s0.buildings.erase("barracks")
+		if old_walls > 0:
+			cap_s0.buildings["walls"] = old_walls
+		else:
+			cap_s0.buildings.erase("walls")
+		StatecraftSim._refresh_military_targets(w1, c0, false)
+	_ok(StatecraftSim.garrison_bonus(w1, w1.region(cap_s0.region_id)) > 0.0, "owned settlements get a garrison bonus from military readiness")
+	_ok(GameData.buildings.has("walls") and GameData.buildings.has("barracks") and GameData.building_categories.has("Military"), "Military buildings and category exist in the data pack")
+	# Recruitment uses doctrine cost and real soldiers.
+	ArmySim.materialize_world(w1)
+	var rec_civ: CivilizationState = alive1[0]
+	var rec_armies: Array[ArmyState] = ArmySim._civ_armies(w1, rec_civ.id)
+	var rec_army: ArmyState = rec_armies[0] if not rec_armies.is_empty() else null
+	if rec_army != null:
+		rec_civ.treasury = 400.0
+		var rec_before: float = rec_army.strength
+		var rec_t: float = rec_civ.treasury
+		var got: int = ArmySim.recruit(w1, rec_civ, rec_army, 6.0, 0.0)
+		_ok(got > 0 and rec_army.strength > rec_before and rec_civ.treasury < rec_t, "recruitment raises soldiers and spends treasury at the doctrine rate")
+	else:
+		_ok(false, "test realm has an army for recruitment checks")
+	# --- Succession and government transition ---
+	var w2: WorldState = WorldGen.generate(20262, {"size": "small"})
+	StatecraftSim.ensure_world(w2)
+	var sc2: CivilizationState = w2.alive_civs()[0]
+	if sc2.government == "monarchy":
+		GovernmentSim.force_change(w2, sc2, "republic", "reform")
+	sc2.treasury = 300.0
+	var old_gov2: String = sc2.government
+	var old_council2: String = str(sc2.council.get("name", ""))
+	var old_inst2: Array = sc2.institutions.keys().duplicate()
+	var new_gov2: String = "monarchy" if old_gov2 != "monarchy" else "republic"
+	var force_res: Dictionary = GovernmentSim.force_change(w2, sc2, new_gov2, "reform")
+	_ok(bool(force_res.get("ok", false)), "force_change installs a new government: %s" % str(force_res.get("message", "")))
+	_ok(str(sc2.council.get("name", "")) != old_council2 or sc2.institutions.keys() != old_inst2, "government change rebuilds the council and institutions")
+	_ok(sc2.military_doctrine == str(StatecraftSim.GOVERNMENT_PROFILES[new_gov2].get("military_doctrine", "")), "government change adopts the new military doctrine")
+	_ok(_event_with(w2, "politics", "New government takes shape"), "government transition records a New government event")
+	var ng_count: int = 0
+	for e2: Dictionary in w2.events:
+		if str(e2.get("title", "")).contains("New government takes shape"):
+			ng_count += 1
+	StatecraftSim.on_government_changed(w2, sc2, old_gov2, true)
+	var ng_count_after: int = 0
+	for e3: Dictionary in w2.events:
+		if str(e3.get("title", "")).contains("New government takes shape"):
+			ng_count_after += 1
+	_ok(ng_count_after == ng_count, "government change hook does not duplicate its transition event")
+	# Hereditary succession and a disputed succession end in a recorded settlement.
+	if sc2.government != "monarchy":
+		GovernmentSim.force_change(w2, sc2, "monarchy", "reform")
+	_ok(str(sc2.succession.get("law", "")) == "hereditary" and str(sc2.succession.get("heir_name", "")) != "", "hereditary government names an heir")
+	var old_ruler2: NotablePerson = sc2.ruler
+	sc2.stability = 0.2
+	sc2.legitimacy = 0.65
+	sc2.military = 20.0
+	PoliticsSim._ruler_dies(w2, sc2, w2.rng("politics"))
+	_ok(bool(sc2.succession.get("disputed", false)) and (sc2.succession.get("claimants", []) as Array).size() == 2, "a contested ruler death opens a two-claimant succession dispute")
+	_ok(_event_with(w2, "politics", "Succession dispute"), "a disputed succession records a chronicle event")
+	_ok(sc2.ruler != null and (old_ruler2 == null or sc2.ruler.id != old_ruler2.id), "a new ruler takes power during the dispute")
+	sc2.succession["dispute_until"] = w2.year
+	sc2.legitimacy = 0.7
+	var resolved: Dictionary = StatecraftSim.resolve_succession(w2, sc2)
+	_ok(bool(resolved.get("ok", false)) and not bool(sc2.succession.get("disputed", true)), "a succession dispute resolves after its term")
+	_ok(_event_with(w2, "politics", "succession"), "settling a succession dispute records a chronicle event")
+	# Elective government succession has no inherited heir.
+	GovernmentSim.force_change(w2, sc2, "republic", "reform")
+	_ok(str(sc2.succession.get("law", "")) == "election" and str(sc2.succession.get("heir_name", "x")) == "", "elective government clears the hereditary heir")
+	# --- Rivalries, disputes, diplomacy and subjection ---
+	var w3: WorldState = WorldGen.generate(20263, {"size": "small"})
+	StatecraftSim.ensure_world(w3)
+	var a3: CivilizationState = w3.alive_civs()[0]
+	var b3: CivilizationState = w3.alive_civs()[1]
+	for ca: CivilizationState in w3.alive_civs():
+		for cb: CivilizationState in w3.alive_civs():
+			if ca.id != cb.id and not w3.at_war(ca.id, cb.id):
+				a3 = ca
+				b3 = cb
+	a3.relations[str(b3.id)] = 55.0
+	b3.relations[str(a3.id)] = 55.0
+	a3.truces.erase(str(b3.id))
+	b3.truces.erase(str(a3.id))
+	a3.military = 70.0
+	b3.military = 8.0
+	var sub_res: Dictionary = StatecraftSim.propose_subjection(w3, a3, b3, "tributary", true)
+	_ok(bool(sub_res.get("accepted", false)), "a stronger realm can make a weaker neighbour a tributary: %s" % str(sub_res.get("reason", "")))
+	_ok(b3.overlord_id == a3.id and b3.subject_type == "tributary" and a3.subjects.has(str(b3.id)), "tributary fields are stored on both realms")
+	var sub3: Dictionary = a3.subjects.get(str(b3.id), {})
+	_ok(absf(float(sub3.get("tribute_rate", 0.0)) - StatecraftSim.SUBJECT_TRIBUTE) < 0.001, "tributary rate matches the statecraft constant")
+	_ok(_event_with(w3, "diplomacy", "tributary"), "becoming a tributary records a diplomacy event")
+	_ok(not bool(ConflictSim.can_declare_war(w3, a3, b3).get("ok", true)) and not bool(ConflictSim.can_declare_war(w3, b3, a3).get("ok", true)), "overlord and subject cannot declare war on each other")
+	_ok(StatecraftSim.subject_call_reason(w3, a3, b3) != "" and StatecraftSim.subject_call_reason(w3, b3, a3) == "", "overlord owes defense to a tributary, while a tributary is not bound to join all overlord wars")
+	_ok(float(StatecraftSim.relation_terms(a3, b3).get("score", 0.0)) > 0.0 and str(StatecraftSim.relation_terms(a3, b3).get("reasons", [])).contains("Tributary"), "subject ties improve relations in diplomacy")
+	b3.treasury = 120.0
+	b3.last_tax_income = 10.0
+	var sen_t: float = a3.treasury
+	var jun_t: float = b3.treasury
+	var paid3: float = StatecraftSim.annual_tribute(w3, a3, b3, sub3)
+	a3.subjects[str(b3.id)] = sub3
+	_ok(paid3 > 0.0 and a3.treasury > sen_t and b3.treasury < jun_t and float(sub3.get("last_tribute", 0.0)) > 0.0, "annual tribute moves gold from subject to overlord")
+	# Loyalty crisis: concessions when the overlord is strong, independence when weak.
+	sub3["loyalty"] = 0.32
+	sub3["since"] = w3.year - 6
+	a3.war_exhaustion = 0.0
+	a3.military = 70.0
+	b3.military = 8.0
+	a3.law_cooldowns.erase("subject_%d_%d" % [a3.id, b3.id])
+	var loyalty_res: Dictionary = StatecraftSim.check_subject_loyalty(w3, a3, b3)
+	_ok(str(loyalty_res.get("outcome", "")) == "concessions" and float(sub3.get("tribute_rate", 1.0)) < StatecraftSim.SUBJECT_TRIBUTE and float(sub3.get("loyalty", 0.0)) > 0.32, "a weak independence movement wins lower tribute and raises loyalty")
+	_ok(_event_with(w3, "politics", "Independence movement"), "an independence movement records a politics event")
+	sub3["loyalty"] = 0.08
+	sub3["since"] = w3.year - 9
+	a3.military = 4.0
+	b3.military = 40.0
+	a3.war_exhaustion = 0.5
+	a3.law_cooldowns.erase("subject_%d_%d" % [a3.id, b3.id])
+	var indep_res: Dictionary = StatecraftSim.check_subject_loyalty(w3, a3, b3)
+	_ok(str(indep_res.get("outcome", "")) == "independence" and b3.overlord_id == -1 and not a3.subjects.has(str(b3.id)), "a subject with no confidence in its overlord breaks free")
+	_ok(_event_with(w3, "diplomacy", "breaks free"), "breaking free records a diplomacy event")
+	# Vassalage, release and the call to arms.
+	var c3: CivilizationState = null
+	for cc: CivilizationState in w3.alive_civs():
+		if cc.id != a3.id and cc.id != b3.id and cc.overlord_id < 0:
+			c3 = cc
+			break
+	if c3 != null:
+		b3.overlord_id = -1
+		b3.subjects.clear()
+		b3.relations[str(c3.id)] = 55.0
+		c3.relations[str(b3.id)] = 55.0
+		b3.military = 60.0
+		c3.military = 8.0
+		var vassal_res: Dictionary = StatecraftSim.propose_subjection(w3, b3, c3, "vassal", true)
+		_ok(bool(vassal_res.get("accepted", false)) and c3.overlord_id == b3.id and c3.subject_type == "vassal", "a weak neighbour can be bound as a vassal")
+		_ok(StatecraftSim.subject_call_reason(w3, c3, b3) != "" and StatecraftSim.subject_call_reason(w3, b3, c3) != "", "vassal oath binds both overlord and vassal to defensive calls")
+		var rel_res: Dictionary = StatecraftSim.release_subject(w3, b3, c3, "release", false)
+		_ok(bool(rel_res.get("ok", false)) and c3.overlord_id == -1 and not b3.subjects.has(str(c3.id)), "an overlord can release a subject peacefully")
+		_ok(_event_with(w3, "diplomacy", "releases"), "release records a diplomacy event")
+		# Rebind and test the defensive call to arms.
+		b3.relations[str(c3.id)] = 55.0
+		c3.relations[str(b3.id)] = 55.0
+		b3.military = 60.0
+		c3.military = 8.0
+		var rebind: Dictionary = StatecraftSim.propose_subjection(w3, b3, c3, "tributary", true)
+		_ok(bool(rebind.get("accepted", false)), "the released realm can become a tributary again")
+		var attacker3: CivilizationState = a3
+		attacker3.military = 30.0
+		attacker3.truces.clear()
+		if not w3.at_war(attacker3.id, c3.id):
+			var war_call: WarState = ConflictSim.declare_war(w3, attacker3.id, c3.id, ["Test attack on a tributary"], [], 0)
+			_ok(war_call != null and w3.at_war(b3.id, attacker3.id), "an overlord answers a call to arms when its subject is attacked")
+		else:
+			_ok(false, "test attacker was unexpectedly at war with the tributary")
+	else:
+		_ok(false, "test world has a third realm for vassal checks")
+	# --- Rivalries, disputes, crisis, movement and expansion ---
+	var w3b: WorldState = WorldGen.generate(20264, {"size": "small"})
+	StatecraftSim.ensure_world(w3b)
+	var a4: CivilizationState = w3b.alive_civs()[0]
+	var b4: CivilizationState = w3b.alive_civs()[1]
+	var dummy_other: CivilizationState = _dummy_civ("tribal")
+	dummy_other.id = 999
+	dummy_other.culture_id = a4.culture_id
+	dummy_other.language_family = a4.language_family
+	dummy_other.religion_id = a4.religion_id
+	dummy_other.culture_influence = a4.culture_influence
+	var cr_same: float = StatecraftSim._compute_cultural_relation(w3b, a4, dummy_other)
+	dummy_other.culture_id = "different_culture_id"
+	dummy_other.language_family = "different_language_family"
+	dummy_other.religion_id = -1
+	var cr_diff: float = StatecraftSim._compute_cultural_relation(w3b, a4, dummy_other)
+	_ok(cr_same > cr_diff + 10.0, "shared culture, language and faith raise cultural relations")
+	a4.diplomatic_influence = 75.0
+	b4.diplomatic_influence = 8.0
+	_ok(StatecraftSim.negotiation_bonus(a4, b4) > StatecraftSim.negotiation_bonus(b4, a4), "diplomatic influence and cultural familiarity improve negotiation")
+	var inf_before: float = 4.0
+	a4.diplomatic_influence = inf_before
+	a4.prestige = 70.0
+	a4.treaties[str(b4.id)] = {"trade": true, "non_aggression": true, "alliance": true}
+	for _i: int in range(25):
+		StatecraftSim.update_diplomatic_influence(w3b, a4)
+	_ok(a4.diplomatic_influence > inf_before and a4.diplomatic_influence <= 100.0, "diplomatic influence rises with prestige and treaties")
+	var rat_before: float = float(a4.cultural_relations.get(str(b4.id), 0.0))
+	var inf_t_before: float = a4.diplomatic_influence
+	var appr_t_before: float = float(a4.council.get("approval", 0.0))
+	StatecraftSim.on_treaty_signed(w3b, a4, b4, "alliance")
+	_ok(a4.diplomatic_influence > inf_t_before and float(a4.council.get("approval", 0.0)) > appr_t_before and float(a4.cultural_relations.get(str(b4.id), 0.0)) >= rat_before, "signing a treaty adds influence, council confidence and cultural contact")
+	StatecraftSim.on_treaty_ended(w3b, a4, b4, "alliance")
+	_ok(a4.rivalries.has(str(b4.id)), "breaking a solemn pact creates a rivalry")
+	a4.rivalries.erase(str(b4.id))
+	b4.rivalries.erase(str(a4.id))
+	a4.relations[str(b4.id)] = -60.0
+	b4.relations[str(a4.id)] = -60.0
+	a4.war_exhaustion = 0.0
+	b4.war_exhaustion = 0.0
+	var rng4: RandomNumberGenerator = w3b.rng("statecraft")
+	StatecraftSim._update_rivalries(w3b, a4, b4, rng4)
+	_ok(StatecraftSim.rivalry_level(a4, b4.id) >= 2 and StatecraftSim.rivalry_level(b4, a4.id) >= 2, "hostile relations harden into a bitter rivalry")
+	_ok(_event_with(w3b, "diplomacy", "Rivalry takes hold"), "a new rivalry records a diplomacy event")
+	_ok(float(StatecraftSim.relation_terms(a4, b4).get("score", 0.0)) < -10.0, "rivalry and hostility lower the relation target")
+	var why_riv: Array[String] = ConflictSim.war_rationale(a4, b4)
+	var riv_why: bool = false
+	for line: String in why_riv:
+		if line.contains("rival") or line.contains("Rival"):
+			riv_why = true
+	_ok(riv_why, "rivalry appears in war rationale")
+	a4.relations[str(b4.id)] = 30.0
+	b4.relations[str(a4.id)] = 30.0
+	StatecraftSim._update_rivalries(w3b, a4, b4, rng4)
+	_ok(StatecraftSim.rivalry_level(a4, b4.id) == 0, "warm relations end a rivalry")
+	# Border dispute.
+	var da: CivilizationState = w3b.alive_civs()[0]
+	var db: CivilizationState = w3b.alive_civs()[1]
+	var made_border: bool = false
+	for r4: RegionState in w3b.regions:
+		if r4.owner == da.id:
+			for nid4: int in r4.neighbors:
+				var n4: RegionState = w3b.region(nid4)
+				if n4 != null and n4.owner < 0:
+					n4.owner = db.id
+					made_border = true
+					break
+		if made_border:
+			break
+	w3b._border_counts_dirty = true
+	_ok(made_border and w3b.border_contact(da.id, db.id), "test world has two realms that share a border")
+	if da != null and db != null:
+		da.relations[str(db.id)] = 0.0
+		db.relations[str(da.id)] = 0.0
+		da.rivalries.erase(str(db.id))
+		db.rivalries.erase(str(da.id))
+		da.territorial_disputes.clear()
+		db.territorial_disputes.clear()
+		if da.treaties.has(str(db.id)):
+			(da.treaties[str(db.id)] as Dictionary)["non_aggression"] = false
+			(da.treaties[str(db.id)] as Dictionary)["alliance"] = false
+		if db.treaties.has(str(da.id)):
+			(db.treaties[str(da.id)] as Dictionary)["non_aggression"] = false
+			(db.treaties[str(da.id)] as Dictionary)["alliance"] = false
+		var disp_eid: int = StatecraftSim.form_dispute(w3b, da, db, "Test frontier quarrel.")
+		_ok(disp_eid > 0 and StatecraftSim.has_dispute(da, db.id) and StatecraftSim.has_dispute(db, da.id), "a territorial dispute is stored by both realms")
+		_ok((da.territorial_disputes[str(db.id)].get("regions", []) as Array).size() > 0, "a territorial dispute claims real border districts")
+		_ok(_event_with(w3b, "diplomacy", "Border dispute"), "a territorial dispute records a diplomacy event")
+		var disp_terms: Dictionary = StatecraftSim.relation_terms(da, db)
+		_ok(float(disp_terms.get("score", 0.0)) <= -8.0 and str(disp_terms.get("reasons", [])).contains("Territorial dispute"), "a territorial dispute lowers relations")
+		var disp_why: bool = false
+		for line2: String in ConflictSim.war_rationale(da, db):
+			if line2.to_lower().contains("territorial dispute"):
+				disp_why = true
+		_ok(disp_why, "territorial dispute becomes a war motive")
+		var clear_eid: int = StatecraftSim.clear_dispute(w3b, da, db, "Test settlement.")
+		_ok(clear_eid > 0 and not StatecraftSim.has_dispute(da, db.id) and bool((da.territorial_disputes[str(db.id)] as Dictionary).get("resolved", false)), "a border dispute can be settled by negotiation")
+	# Diplomatic crisis.
+	a4.rivalries[str(b4.id)] = {"level": 2, "since": w3b.year, "cause": "Test rivalry"}
+	b4.rivalries[str(a4.id)] = {"level": 2, "since": w3b.year, "cause": "Test rivalry"}
+	a4.relations[str(b4.id)] = -62.0
+	b4.relations[str(a4.id)] = -62.0
+	for c4: CivilizationState in w3b.alive_civs():
+		for lk: Variant in c4.law_cooldowns.keys():
+			if str(lk).begins_with("crisis_"):
+				c4.law_cooldowns.erase(lk)
+	var crisis_eid: int = StatecraftSim.check_diplomatic_crisis(w3b)
+	_ok(crisis_eid > 0 and _event_with(w3b, "diplomacy", "Diplomatic crisis"), "a bitter rivalry breeds a diplomatic crisis event")
+	# Economic conflict from embargo.
+	for c5: CivilizationState in w3b.alive_civs():
+		for lk2: Variant in c5.law_cooldowns.keys():
+			if str(lk2).begins_with("econ_"):
+				c5.law_cooldowns.erase(lk2)
+	if not a4.embargoes.has(b4.id):
+		a4.embargoes.append(b4.id)
+	var econ_before: int = w3b.events.size()
+	StatecraftSim.check_economic_conflicts(w3b)
+	var econ_ev: bool = false
+	for e4: Dictionary in w3b.events:
+		if str(e4.get("type", "")) == "economy" and (str(e4.get("title", "")).contains("Trade war") or str(e4.get("title", "")).contains("Tariff dispute") or str(e4.get("title", "")).contains("Merchants clash")):
+			econ_ev = true
+	_ok(w3b.events.size() > econ_before and econ_ev, "embargo or tariff conflict creates an economic conflict event")
+	# Cultural movement.
+	a4.culture_influence = 50.0
+	a4.law_cooldowns.erase("cultural_movement")
+	var cul_eid: int = StatecraftSim.trigger_cultural_movement(w3b, a4)
+	_ok(cul_eid > 0 and _event_with(w3b, "culture", "Cultural movement"), "a cultural movement emerges and is recorded")
+	# Peaceful territorial expansion.
+	var region_count4: int = w3b.region_count(a4.id)
+	a4.council["approval"] = 0.5
+	a4.law_cooldowns.erase("territorial_expansion")
+	var exp_eid: int = 0
+	for _e: int in range(25):
+		a4.council["last_region_count"] = maxi(0, region_count4 - 1)
+		exp_eid = StatecraftSim._check_territorial_expansion(w3b, a4, rng4)
+		if exp_eid > 0:
+			break
+		a4.law_cooldowns.erase("territorial_expansion")
+	_ok(exp_eid > 0 and _event_with(w3b, "politics", "expands its frontier"), "peaceful frontier growth records a territorial expansion event")
+	# Event records created by statecraft follow the chronicle schema.
+	_ok(_event_problems(w3b).is_empty(), "statecraft diplomacy and political events have valid chronicle fields and causes")
+	# --- War, peace and post-conflict recovery ---
+	var w4: WorldState = WorldGen.generate(20265, {"size": "small"})
+	var a5: CivilizationState = w4.alive_civs()[0]
+	var b5: CivilizationState = w4.alive_civs()[1]
+	a5.military = 40.0
+	b5.military = 10.0
+	var war4: WarState = ConflictSim.declare_war(w4, a5.id, b5.id, ["Test war for recovery"], [], 0)
+	_ok(war4 != null and w4.at_war(a5.id, b5.id), "war can be declared for recovery checks")
+	if war4 != null:
+		_ok(StatecraftSim.rivalry_level(a5, b5.id) >= 2 and StatecraftSim.rivalry_level(b5, a5.id) >= 2, "war creates and hardens rivalry on both sides")
+		war4.start_year = w4.year - 4
+		war4.casualties_att = 700
+		war4.casualties_def = 450
+		war4.exhaustion_att = 0.6
+		war4.exhaustion_def = 0.5
+		a5.war_exhaustion = 0.6
+		b5.war_exhaustion = 0.5
+		var peace_eid4: int = ConflictSim.make_peace(w4, war4, "Test peace terms", false)
+		_ok(peace_eid4 > 0 and not war4.active, "war ends through a peace agreement")
+		_ok(a5.reconstruction_months > 0 and b5.reconstruction_months > 0 and a5.war_recovery > 0.0 and b5.war_recovery > 0.0, "peace starts post-war recovery and reconstruction")
+		_ok(_event_with(w4, "politics", "Reconstruction begins"), "post-war reconstruction records a politics event")
+		a5.war_recovery = 0.6
+		StatecraftSim._refresh_military_targets(w4, a5, true)
+		var rec_mods_a: Dictionary = Effects.refresh(a5)
+		a5.war_recovery = 0.0
+		var rec_mods_b: Dictionary = Effects.refresh(a5)
+		_ok(float(rec_mods_a.get("tax_efficiency", 0.0)) < float(rec_mods_b.get("tax_efficiency", 0.0)) - 0.02, "war recovery lowers tax efficiency through Effects")
+		_ok(float(rec_mods_a.get("military", 0.0)) < float(rec_mods_b.get("military", 0.0)) - 0.01, "war recovery lowers military readiness through Effects")
+		a5.reconstruction_months = 1
+		a5.war_recovery = 0.3
+		StatecraftSim.monthly_step(w4)
+		_ok(a5.reconstruction_months == 0 and a5.war_recovery == 0.0 and _event_with(w4, "politics", "Reconstruction completes"), "reconstruction finishes and records a completion event")
+	# --- God Mode subjection, save roundtrip and legacy backfill ---
+	var w5: WorldState = WorldGen.generate(20266, {"size": "small", "mode": "god"})
+	StatecraftSim.ensure_world(w5)
+	var ga: CivilizationState = w5.alive_civs()[0]
+	var gb: CivilizationState = w5.alive_civs()[1]
+	gb.overlord_id = -1
+	gb.subjects.clear()
+	ga.subjects.clear()
+	ga.overlord_id = -1
+	var god_sub: Dictionary = GodMode.set_subjection(w5, ga.id, gb.id, "vassal", true)
+	_ok(bool(god_sub.get("ok", false)) and gb.overlord_id == ga.id and gb.subject_type == "vassal", "God Mode can create a vassal bond")
+	var god_sub_off: Dictionary = GodMode.set_subjection(w5, ga.id, gb.id, "vassal", false)
+	_ok(bool(god_sub_off.get("ok", false)) and gb.overlord_id == -1, "God Mode can release a subject")
+	GodMode.set_subjection(w5, ga.id, gb.id, "tributary", true)
+	ga.corruption = 0.33
+	ga.public_opinion = 0.47
+	ga.military_training = 0.44
+	gb.last_tax_income = 6.0
+	var save_res: Dictionary = SaveManager.save_game(w5, "1", "Statecraft test")
+	_ok(bool(save_res.get("ok", false)), "a world with statecraft state saves: %s" % str(save_res.get("message", "")))
+	var load_res: Dictionary = SaveManager.load_slot("1")
+	_ok(bool(load_res.get("ok", false)), "the statecraft save loads through SaveManager")
+	var lw: WorldState = load_res.get("world")
+	if lw != null:
+		var lga: CivilizationState = lw.civ(ga.id)
+		var lgb: CivilizationState = lw.civ(gb.id)
+		_ok(lga != null and lgb != null, "saved realms reload by id")
+		if lga != null and lgb != null:
+			_ok(absf(lga.corruption - 0.33) < 0.0001 and absf(lga.public_opinion - 0.47) < 0.0001 and absf(lga.military_training - 0.44) < 0.0001, "corruption, public opinion and military readiness survive save and load")
+			_ok(lga.institutions.size() == ga.institutions.size() and lga.council.get("seats", {}).size() == ga.council.get("seats", {}).size(), "council seats and institutions survive save and load")
+			_ok(str(lga.succession.get("law", "")) == str(ga.succession.get("law", "")) and str(lga.military_doctrine) == str(ga.military_doctrine), "succession law and military doctrine survive save and load")
+			_ok(lgb.overlord_id == ga.id and lga.subjects.has(str(gb.id)) and str(lgb.subject_type) == "tributary", "subject bonds survive save and load")
+		_ok(_world_hash(w5) == _world_hash(lw), "save roundtrip preserves statecraft fields and RNG exactly")
+	# Legacy saves without statecraft fields are backfilled on load.
+	var legacy_dict: Dictionary = w5.to_dict()
+	var new_keys: Array[String] = ["council", "institutions", "corruption", "public_opinion", "opinion_issues", "succession", "diplomatic_influence", "subjects", "overlord_id", "subject_type", "overlord_tribute_rate", "rivalries", "territorial_disputes", "cultural_relations", "military_doctrine", "recruitment_policy", "military_training", "military_equipment", "military_command", "military_defense", "war_recovery", "reconstruction_months", "reconstruction_total"]
+	for cv: Variant in legacy_dict.get("civs", []):
+		if typeof(cv) == TYPE_DICTIONARY:
+			for nk: String in new_keys:
+				(cv as Dictionary).erase(nk)
+	var legacy_w: WorldState = WorldState.from_dict(legacy_dict)
+	_ok(legacy_w != null and legacy_w.civ(ga.id) != null and legacy_w.civ(ga.id).council.is_empty(), "legacy save data starts without statecraft fields")
+	StatecraftSim.ensure_world(legacy_w)
+	var lga_old: CivilizationState = legacy_w.civ(ga.id)
+	_ok(lga_old != null and not lga_old.council.is_empty() and lga_old.institutions.size() >= 3 and str(lga_old.military_doctrine) != "" and str(lga_old.succession.get("law", "")) != "", "legacy saves backfill councils, institutions, succession and military doctrine")
+	_ok(lga_old != null and lga_old.military_training > 0.0 and lga_old.diplomatic_influence > 0.0, "legacy saves backfill military readiness and diplomatic influence")
+	var seat_sum_old: float = 0.0
+	if lga_old != null:
+		for sk_old: Variant in (lga_old.council.get("seats", {}) as Dictionary):
+			seat_sum_old += float(lga_old.council["seats"][sk_old])
+	_ok(absf(seat_sum_old - 1.0) < 0.02, "backfilled council seats sum to one")
+
+
 func _dummy_civ(stype: String) -> CivilizationState:
 	var c: CivilizationState = CivilizationState.new()
 	c.id = 99
@@ -3975,9 +4544,9 @@ func _test_realism_docs() -> void:
 		"%d-row number table" % actual.size(),
 		"%d stored formula samples" % samples_parsed.size(),
 		"98-check realism-doc group",
-		"# 1145 data",
-		"**1145 passed, 0 failed**",
-		"1107 fast checks plus 38",
+		"# 1256 data",
+		"**1256 passed, 0 failed**",
+		"1218 fast checks plus 38",
 		"**233 checks**",
 	]
 	var readme_missing: Array[String] = []

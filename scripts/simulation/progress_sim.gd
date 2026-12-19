@@ -440,6 +440,12 @@ static func _ensure_mastery_event(world: WorldState, civ: CivilizationState) -> 
 static func _consider_start(world: WorldState, civ: CivilizationState) -> void:
 	if civ.active_great_work != "" or civ.stability < 0.42 or civ.food_security < 0.85 or civ.war_exhaustion > 0.5:
 		return
+	# After mastery a court needs time to survey, plan and commission its first
+	# great project before builders can break ground.
+	if not Simulation.is_player_controlled(world, civ) and civ.mastery_event_id > 0:
+		var mev: Dictionary = Chronicle.event_by_id(world, civ.mastery_event_id)
+		if not mev.is_empty() and int(mev.get("year", 0)) > 0 and world.year - int(mev["year"]) < 12:
+			return
 	var rng: RandomNumberGenerator = world.rng("progress")
 	var best_wid: String = ""
 	var best_score: float = 0.92

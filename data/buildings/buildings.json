@@ -698,6 +698,49 @@
     "culture": 0.08,
     "order": 0.04
    }
+  },
+  "barracks": {
+   "name": "Barracks",
+   "category": "Military",
+   "description": "Drill yards and quarters for a standing garrison. Better training and quicker recruitment for the realm.",
+   "cost": {
+    "goods": {
+     "timber": 14,
+     "lumber": 3,
+     "stone": 6,
+     "building_materials": 2
+    },
+    "gold": 80
+   },
+   "upkeep": 1.0,
+   "jobs": 6,
+   "max_level": 3,
+   "requires_tech": "",
+   "effects": {
+    "order": 0.03,
+    "legitimacy": 0.006
+   }
+  },
+  "walls": {
+   "name": "Walls",
+   "category": "Military",
+   "description": "Stone ramparts, gates and watch posts. They shelter defenders and make a siege costly.",
+   "cost": {
+    "goods": {
+     "stone": 14,
+     "lumber": 2,
+     "building_materials": 2
+    },
+    "gold": 85
+   },
+   "upkeep": 1.1,
+   "jobs": 4,
+   "max_level": 3,
+   "requires_tech": "",
+   "effects": {
+    "order": 0.02,
+    "legitimacy": 0.006
+   }
   }
  },
  "categories": [
@@ -706,6 +749,7 @@
   "Extraction",
   "Industry",
   "Trade & Storage",
-  "Civic"
+  "Civic",
+  "Military"
  ]
 }

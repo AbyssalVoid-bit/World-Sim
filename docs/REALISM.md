@@ -352,9 +352,9 @@ weigh the cost of continuing; veterans and war memory shaping later politics.
 
 ## 7. Determinism, saves, and integrity
 
-- **Named random streams.** `RngStreams` derives one seed per system (15 streams: worldgen,
+- **Named random streams.** `RngStreams` derives one seed per system (16 streams: worldgen,
   names, climate, events, ai, diplomacy, war, technology, culture, economy, population,
-  politics, disasters, trade, misc) from the world seed with an FNV-style mix. Streams never
+  politics, disasters, trade, misc, statecraft) from the world seed with an FNV-style mix. Streams never
   draw from each other, so a change to one system does not shift another system's sequence.
   Ember spread rolls use the `climate` stream (wind and fuel luck), while the main drought,
   flood, storm, wildfire, and earthquake rolls use `disasters`.
@@ -388,13 +388,13 @@ constants.
 | `save_version` | 1 |
 | `sim_version` | 1 |
 | `save_format` | worldseed_save |
-| `rng_streams` | 15 |
+| `rng_streams` | 16 |
 | `world_sizes` | 3 |
 | `biomes` | 10 |
 | `resources` | 20 |
 | `resource_categories` | 4 |
-| `buildings` | 31 |
-| `building_categories` | 6 |
+| `buildings` | 33 |
+| `building_categories` | 7 |
 | `technologies` | 37 |
 | `tech_eras` | 4 |
 | `world_ages` | 7 |
@@ -689,7 +689,7 @@ seed and purpose strings, so the shared RNG streams and old save counts do not c
   designs with glyph, meaning and colour), text mode (oral tradition or written scripture),
   6 oral tradition texts, 8 ceremonies, 8 religious traditions, 8 institutions, dress code,
   moral values, a leader name and succession history (`leaders`), communities and places of
-  worship. Temples are real Civic buildings (`data/buildings/buildings.json`, 31 buildings,
+  worship. Temples are real Civic buildings (`data/buildings/buildings.json`, 33 buildings,
   up to level 3, 6 jobs): each temple adds places of worship, marks the settlement as a holy
   site and is tracked in the faith's community list. AI building scoring lets theocratic
   realms choose and build temples while secular and merchant realms skip them. Faith
@@ -727,3 +727,57 @@ Religion has no separate scripture text corpus beyond the stored text plus oral 
 titles. Society types change only at annual steps. The 400-year soak passes with the new
 systems; hardware GPU rendering of the updated dress and architecture accents is not measured
 here.
+
+
+## 14. Governments, politics, diplomacy and military
+
+- **Statecraft layer (`StatecraftSim`).** Every living realm has a council with weighted class
+  seats, a named governing institution, and at least three institutions (each with power, role
+  and integrity). Councils constrain the ruler by government type: monarchies keep a royal
+  court, republics and merchant republics give merchants and towns a stronger voice, theocracies
+  seat clergy and sacred law, tribal and clan realms rely on custom and elders, and imperial or
+  dictatorial regimes centralize command. Council approval weights class satisfaction by seats,
+  public opinion, institutional integrity, ruler statecraft and corruption.
+- **Public opinion, corruption and succession.** Opinion tracks eight issues (taxes, war,
+  ruler, order, faith, corruption, economy and reform) that update from real tax rates, war
+  exhaustion, stability, ruler traits, faith tension and material conditions. Corruption drifts
+  toward a target set by taxation, extraction pressure, institutional integrity, officials and
+  oversight technology; it lowers legitimacy, research, administrative capacity and tax
+  efficiency through `Effects`. Government types set succession law: hereditary realms name an
+  heir, elective realms clear the heir and hold elections, and weak legitimacy or a contested
+  court can open a two-claimant succession dispute that resolves after a term and records its
+  outcome.
+- **Reforms and political events.** Government changes through reform, election, coup or
+  revolution rebuild the council, institutions, succession rules, military doctrine and
+  recruitment policy. Petitions, corruption scandals, succession disputes, government
+  transitions, rivalries, border disputes, diplomatic crises, trade conflicts, cultural
+  movements, frontier expansion and reconstruction appear as causal chronicle events generated
+  from live simulation state.
+- **Diplomacy.** Relations combine treaties, border friction, trade, culture, ruler traits and
+  statecraft terms: rivalries (wary, bitter, sworn), unresolved territorial disputes, vassalage
+  and tribute ties, and cultural familiarity. Diplomatic influence and cultural relations feed
+  negotiation bonuses. Rivalries and disputes become explicit war motives. A peace agreement is
+  recorded as a formal "Peace pact signed" diplomacy event alongside the end of hostilities.
+  Embargoes and tariffs can escalate into economic conflict events. A stronger realm may bind a weaker neighbour as a
+  tributary (6% annual tribute, defensive protection) or vassal (10% tribute, joins the
+  overlord's wars); loyalty falls with weak protection or heavy tribute, leading to concessions
+  or an independence movement and breakaway. Subjects and overlords cannot declare war on each
+  other.
+- **Military organization.** Nine doctrines (levy host, crown army, citizen militia, merchant
+  marines, mercenary companies, sacred orders, clan warband, imperial legions, praetorian model)
+  set recruitment cost, quality and upkeep tendencies by government. Readiness tracks training,
+  equipment, command and defense from barracks, walls, technology, supply, treasury and war
+  recovery. Army quality multiplies battle power, garrison readiness adds a fortification bonus,
+  and recruitment spends real treasury and draws real people. Peace starts a war-recovery period
+  and reconstruction works that lower tax efficiency and military readiness until completed.
+- **Where the model departs from reality.** Councils and institutions are authored per
+  government profile, not emergent parliaments; public opinion is eight aggregate issue scores
+  rather than individual polling; corruption is a realm-level target, not a network of
+  officials; subjection and secession use rule-based thresholds and event rolls rather than
+  multi-year court intrigue. Military equipment is a readiness scalar tied to technology and
+  supply rather than per-soldier loadouts.
+- **Limits.** Statecraft changes use a separate `statecraft` RNG stream for determinism.
+  Existing saves load and are backfilled with councils, institutions, succession, opinion and
+  readiness. An AI court takes a 12-year planning interval after mastery before commissioning
+  its first Great Work. The 400-year soak, UI smokes and export checks are reported in
+  `docs/PLAYTESTING.md`.

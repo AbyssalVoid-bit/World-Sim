@@ -173,6 +173,7 @@ static func create_civilization(world: WorldState, args: Dictionary = {}) -> Dic
 	_populate_notable_persona(civ, s.governor)
 	SocietySim._populate_citizens(world, civ, s, rng)
 	IdentitySim.prepare_civ(world, civ)
+	StatecraftSim.register_new_civ(world, civ)
 	Effects.refresh(civ)
 	for other: CivilizationState in world.civs:
 		if other.id == civ.id or not other.alive:
@@ -631,11 +632,38 @@ static func set_treaty(world: WorldState, a_id: int, b_id: int, kind: String, ac
 		a.relations[str(b.id)] = clampf(a.relation_with(b.id) - 8.0, -100.0, 100.0)
 		b.relations[str(a.id)] = clampf(b.relation_with(a.id) - 8.0, -100.0, 100.0)
 	var tname: String = str(DiplomacySim.TREATY_NAMES.get(kind, kind))
+	if active:
+		StatecraftSim.on_treaty_signed(world, a, b, kind)
+	else:
+		StatecraftSim.on_treaty_ended(world, a, b, kind)
 	world.record_event("diplomacy", "%s and %s %s %s" % [a.name, b.name, "sign" if active else "dissolve", tname],
 		"By a divine will, %s and %s %s %s. Envoys seal the agreement in the sight of both courts." % [a.name, b.name, "conclude" if active else "renounce", tname.to_lower()], 2,
 		{"civ_ids": [a.id, b.id], "location": "%s & %s" % [a.name, b.name],
 		"causes": ["A divine hand guided the diplomacy of both courts."], "immediate": "%s is %s." % [tname, "now in force" if active else "no longer in force"], "icon": "handshake"})
 	return {"ok": true, "message": "%s %s %s." % [tname, "signed between" if active else "dissolved between", "%s and %s" % [a.name, b.name]]}
+
+
+static func set_subjection(world: WorldState, senior_id: int, junior_id: int, kind: String, active: bool) -> Dictionary:
+	var guard: Dictionary = _require_god(world)
+	if not bool(guard["ok"]):
+		return guard
+	var senior: CivilizationState = world.civ(senior_id)
+	var junior: CivilizationState = world.civ(junior_id)
+	if senior == null or junior == null or not senior.alive or not junior.alive or senior.id == junior.id:
+		return {"ok": false, "message": "Choose two different living realms."}
+	if kind != "vassal" and kind != "tributary":
+		return {"ok": false, "message": "Choose vassal or tributary status."}
+	if active:
+		if junior.overlord_id >= 0:
+			return {"ok": false, "message": "%s already has an overlord." % junior.name}
+		if senior.overlord_id >= 0:
+			return {"ok": false, "message": "%s is itself a subject." % senior.name}
+		StatecraftSim._set_subject(world, senior, junior, kind, false)
+		return {"ok": true, "message": "%s is now a %s of %s." % [junior.name, kind, senior.name]}
+	if junior.overlord_id != senior.id:
+		return {"ok": false, "message": "%s does not answer to %s." % [junior.name, senior.name]}
+	var res: Dictionary = StatecraftSim.release_subject(world, senior, junior, "release", false)
+	return {"ok": bool(res.get("ok", false)), "message": str(res.get("reason", ""))}
 
 
 static func set_war(world: WorldState, attacker_id: int, defender_id: int, start: bool) -> Dictionary:

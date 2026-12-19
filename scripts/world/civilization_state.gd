@@ -110,6 +110,30 @@ var autonomy_level: float = 0.0
 var autonomy_regions: Array[int] = []
 var rebellion_cooldown_year: int = -999
 var last_revolt_id: int = -1
+# Statecraft fields (councils, opinion, succession, diplomacy, military readiness).
+var council: Dictionary = {}
+var institutions: Dictionary = {}
+var corruption: float = 0.08
+var public_opinion: float = 0.55
+var opinion_issues: Dictionary = {}
+var succession: Dictionary = {}
+var diplomatic_influence: float = 10.0
+var subjects: Dictionary = {}
+var overlord_id: int = -1
+var subject_type: String = ""
+var overlord_tribute_rate: float = 0.0
+var rivalries: Dictionary = {}
+var territorial_disputes: Dictionary = {}
+var cultural_relations: Dictionary = {}
+var military_doctrine: String = ""
+var recruitment_policy: String = ""
+var military_training: float = 0.35
+var military_equipment: float = 0.35
+var military_command: float = 0.35
+var military_defense: float = 0.35
+var war_recovery: float = 0.0
+var reconstruction_months: int = 0
+var reconstruction_total: int = 0
 
 
 func has_tech(tid: String) -> bool:
@@ -224,7 +248,20 @@ func to_dict() -> Dictionary:
 		"revolt_cause": revolt_cause, "autonomy_level": autonomy_level,
 		"autonomy_regions": autonomy_regions.duplicate(),
 		"rebellion_cooldown_year": rebellion_cooldown_year,
-		"last_revolt_id": last_revolt_id
+		"last_revolt_id": last_revolt_id,
+		"council": council.duplicate(true), "institutions": institutions.duplicate(true),
+		"corruption": corruption, "public_opinion": public_opinion,
+		"opinion_issues": opinion_issues.duplicate(true), "succession": succession.duplicate(true),
+		"diplomatic_influence": diplomatic_influence, "subjects": subjects.duplicate(true),
+		"overlord_id": overlord_id, "subject_type": subject_type,
+		"overlord_tribute_rate": overlord_tribute_rate,
+		"rivalries": rivalries.duplicate(true), "territorial_disputes": territorial_disputes.duplicate(true),
+		"cultural_relations": cultural_relations.duplicate(true),
+		"military_doctrine": military_doctrine, "recruitment_policy": recruitment_policy,
+		"military_training": military_training, "military_equipment": military_equipment,
+		"military_command": military_command, "military_defense": military_defense,
+		"war_recovery": war_recovery, "reconstruction_months": reconstruction_months,
+		"reconstruction_total": reconstruction_total
 	}
 
 
@@ -407,7 +444,121 @@ static func from_dict(d: Dictionary, notable_lookup: Dictionary = {}) -> Civiliz
 		c.autonomy_regions.append(int(arid))
 	c.rebellion_cooldown_year = int(d.get("rebellion_cooldown_year", -999))
 	c.last_revolt_id = int(d.get("last_revolt_id", -1))
+	_parse_statecraft_fields(c, d)
 	return c
+
+
+static func _parse_statecraft_fields(c: CivilizationState, d: Dictionary) -> void:
+	c.corruption = float(d.get("corruption", 0.08))
+	c.public_opinion = float(d.get("public_opinion", 0.55))
+	c.opinion_issues = _float_dict(d.get("opinion_issues", {}))
+	c.diplomatic_influence = float(d.get("diplomatic_influence", 10.0))
+	c.overlord_id = int(d.get("overlord_id", -1))
+	c.subject_type = str(d.get("subject_type", ""))
+	c.overlord_tribute_rate = float(d.get("overlord_tribute_rate", 0.0))
+	c.military_doctrine = str(d.get("military_doctrine", ""))
+	c.recruitment_policy = str(d.get("recruitment_policy", ""))
+	c.military_training = float(d.get("military_training", 0.35))
+	c.military_equipment = float(d.get("military_equipment", 0.35))
+	c.military_command = float(d.get("military_command", 0.35))
+	c.military_defense = float(d.get("military_defense", 0.35))
+	c.war_recovery = float(d.get("war_recovery", 0.0))
+	c.reconstruction_months = int(d.get("reconstruction_months", 0))
+	c.reconstruction_total = int(d.get("reconstruction_total", 0))
+	c.cultural_relations = _float_dict(d.get("cultural_relations", {}))
+	c.council = {}
+	var raw_council: Variant = d.get("council", {})
+	if d.has("council") and typeof(raw_council) == TYPE_DICTIONARY:
+		c.council = (raw_council as Dictionary).duplicate(true)
+		c.council["seats"] = _float_dict(c.council.get("seats", {}))
+		if c.council.has("power"):
+			c.council["power"] = float(c.council["power"])
+		if c.council.has("public_voice"):
+			c.council["public_voice"] = float(c.council["public_voice"])
+		if c.council.has("approval"):
+			c.council["approval"] = float(c.council["approval"])
+		c.council["last_session_year"] = int(c.council.get("last_session_year", 0))
+		c.council["petitions"] = int(c.council.get("petitions", 0))
+		if c.council.has("last_region_count"):
+			c.council["last_region_count"] = int(c.council["last_region_count"])
+	c.institutions = {}
+	var raw_inst: Variant = d.get("institutions", {})
+	if typeof(raw_inst) == TYPE_DICTIONARY:
+		for ik: Variant in (raw_inst as Dictionary):
+			var iv: Variant = raw_inst[ik]
+			if typeof(iv) != TYPE_DICTIONARY:
+				continue
+			var inst: Dictionary = (iv as Dictionary).duplicate(true)
+			inst["power"] = float(inst.get("power", 0.5))
+			inst["integrity"] = float(inst.get("integrity", 0.6))
+			inst["order"] = int(inst.get("order", 0))
+			inst["name"] = str(inst.get("name", "Office"))
+			inst["role"] = str(inst.get("role", ""))
+			c.institutions[str(ik)] = inst
+	c.succession = {}
+	var raw_succ: Variant = d.get("succession", {})
+	if d.has("succession") and typeof(raw_succ) == TYPE_DICTIONARY:
+		c.succession = (raw_succ as Dictionary).duplicate(true)
+		c.succession["law"] = str(c.succession.get("law", "council"))
+		c.succession["ruler_id"] = int(c.succession.get("ruler_id", -1))
+		c.succession["rival_id"] = int(c.succession.get("rival_id", -1))
+		c.succession["heir_id"] = int(c.succession.get("heir_id", -1))
+		c.succession["dispute_until"] = int(c.succession.get("dispute_until", 0))
+		c.succession["last_dispute_year"] = int(c.succession.get("last_dispute_year", -999))
+		c.succession["disputes"] = int(c.succession.get("disputes", 0))
+		c.succession["last_succession_year"] = int(c.succession.get("last_succession_year", 0))
+		c.succession["heir_claim"] = float(c.succession.get("heir_claim", 0.0))
+		c.succession["claim_strength"] = float(c.succession.get("claim_strength", 0.7))
+		c.succession["disputed"] = bool(c.succession.get("disputed", false))
+		if typeof(c.succession.get("claimants")) != TYPE_ARRAY:
+			c.succession["claimants"] = []
+	c.subjects = {}
+	var raw_subj: Variant = d.get("subjects", {})
+	if typeof(raw_subj) == TYPE_DICTIONARY:
+		for sk: Variant in (raw_subj as Dictionary):
+			var sv: Variant = raw_subj[sk]
+			if typeof(sv) != TYPE_DICTIONARY:
+				continue
+			var sub: Dictionary = (sv as Dictionary).duplicate(true)
+			sub["type"] = str(sub.get("type", "tributary"))
+			sub["since"] = int(sub.get("since", 0))
+			sub["tribute_rate"] = float(sub.get("tribute_rate", 0.06))
+			sub["loyalty"] = float(sub.get("loyalty", 0.6))
+			sub["last_tribute"] = float(sub.get("last_tribute", 0.0))
+			sub["tribute_paid_ratio"] = float(sub.get("tribute_paid_ratio", 1.0))
+			sub["autonomy"] = float(sub.get("autonomy", 0.4))
+			c.subjects[str(sk)] = sub
+	c.rivalries = {}
+	var raw_riv: Variant = d.get("rivalries", {})
+	if typeof(raw_riv) == TYPE_DICTIONARY:
+		for rk: Variant in (raw_riv as Dictionary):
+			var rv: Variant = raw_riv[rk]
+			if typeof(rv) != TYPE_DICTIONARY:
+				continue
+			var riv: Dictionary = (rv as Dictionary).duplicate(true)
+			riv["level"] = clampi(int(riv.get("level", 1)), 1, 3)
+			riv["since"] = int(riv.get("since", 0))
+			riv["cause"] = str(riv.get("cause", ""))
+			c.rivalries[str(rk)] = riv
+	c.territorial_disputes = {}
+	var raw_disp: Variant = d.get("territorial_disputes", {})
+	if typeof(raw_disp) == TYPE_DICTIONARY:
+		for dk: Variant in (raw_disp as Dictionary):
+			var dv: Variant = raw_disp[dk]
+			if typeof(dv) != TYPE_DICTIONARY:
+				continue
+			var disp: Dictionary = (dv as Dictionary).duplicate(true)
+			var regs: Array[int] = []
+			if typeof(disp.get("regions")) == TYPE_ARRAY:
+				for rid_v: Variant in (disp["regions"] as Array):
+					regs.append(int(rid_v))
+			disp["regions"] = regs
+			disp["since"] = int(disp.get("since", 0))
+			disp["resolved"] = bool(disp.get("resolved", false))
+			disp["resolved_year"] = int(disp.get("resolved_year", 0))
+			disp["cause"] = str(disp.get("cause", ""))
+			disp["outcome"] = str(disp.get("outcome", ""))
+			c.territorial_disputes[str(dk)] = disp
 
 
 static func _float_dict(src: Variant) -> Dictionary:

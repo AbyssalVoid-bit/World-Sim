@@ -264,6 +264,8 @@ static func _goal_for_building(bid: String) -> String:
 		return "Advance knowledge and public health"
 	if bid in ["council_hall"]:
 		return "Strengthen administration"
+	if bid in ["barracks", "walls"]:
+		return "Defend the realm and drill its soldiers"
 	if bid == "temple":
 		return "Honour the faith and raise public order"
 	return "Develop the realm"
@@ -627,6 +629,39 @@ static func _building_utility(world: WorldState, civ: CivilizationState, s: Sett
 				score = 0.2
 		else:
 			score = 0.15
+	elif bid == "barracks":
+		var martial_b: float = float(pers.get("martial", 0.5))
+		var war_now: bool = ConflictSim.civ_at_war(world, civ.id)
+		if lvl == 0:
+			score = 0.45 + (0.75 if war_now else 0.0) + martial_b * 0.35 + (0.20 if stier == "Town" or stier == "City" else 0.0) + (0.25 if civ.has_law("military_conscription") else 0.0)
+			if want_reason: reason = "A barracks would drill and house the realm's soldiers."
+		elif lvl < 3 and (war_now or martial_b > 0.62 or civ.has_law("military_conscription")):
+			score = 0.55 + (0.50 if war_now else 0.0) + martial_b * 0.25 - 0.18 * float(lvl)
+			if want_reason: reason = "Larger barracks would improve training and recruitment."
+		else:
+			score = 0.22
+	elif bid == "walls":
+		var war_w: bool = ConflictSim.civ_at_war(world, civ.id)
+		var threat: float = 0.0
+		if war_w:
+			threat = 1.0
+		else:
+			for other: CivilizationState in world.alive_civs():
+				if other.id == civ.id:
+					continue
+				if world.border_contact(civ.id, other.id):
+					threat = maxf(threat, clampf((other.military / maxf(civ.military, 1.0) - 0.95) * 1.2, 0.0, 1.0))
+					if other.rivalries.has(str(civ.id)) and int((other.rivalries[str(civ.id)] as Dictionary).get("level", 0)) >= 2:
+						threat = maxf(threat, 0.55)
+		if lvl == 0:
+			var is_cap_w: bool = s.id == civ.capital_id
+			score = 0.45 + threat * 1.25 + (0.15 if (stier == "Town" or stier == "City") else 0.0) + (0.15 if is_cap_w else 0.0) + float(pers.get("risk", 0.5)) * -0.20
+			if want_reason: reason = "Walls would shelter the settlement against a strong or hostile neighbour."
+		elif lvl < 3 and (threat > 0.55 or war_w):
+			score = 0.50 + threat * 1.0 - 0.18 * float(lvl)
+			if want_reason: reason = "Stronger walls would make the settlement harder to besiege."
+		else:
+			score = 0.20
 	elif bid == "council_hall":
 		var over: float = float(ctx["overstretch"]) if has_ctx else -1.0
 		if over < 0.0:

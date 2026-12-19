@@ -965,6 +965,24 @@ func _build_diplomacy(world: WorldState, civ: CivilizationState) -> void:
 			return
 		var oid: int = int(str(draft.get("other_id", "-1")))
 		_run(GodMode.set_war(world, _civ_id, oid, false), {"type": "civ", "id": _civ_id}), "Ends the war between the two realms."])
+	btns.append(["Make Tributary", "secondary", func() -> void:
+		if _civ_id < 0:
+			_run(_need_civ())
+			return
+		var oid: int = int(str(draft.get("other_id", "-1")))
+		_run(GodMode.set_subjection(world, _civ_id, oid, "tributary", true), {"type": "civ", "id": _civ_id}), "Binds the other realm as a tributary paying annual tribute to the selected realm."])
+	btns.append(["Make Vassal", "secondary", func() -> void:
+		if _civ_id < 0:
+			_run(_need_civ())
+			return
+		var oid: int = int(str(draft.get("other_id", "-1")))
+		_run(GodMode.set_subjection(world, _civ_id, oid, "vassal", true), {"type": "civ", "id": _civ_id}), "Binds the other realm as a vassal that follows the selected realm's wars."])
+	btns.append(["Release Subject", "ghost", func() -> void:
+		if _civ_id < 0:
+			_run(_need_civ())
+			return
+		var oid: int = int(str(draft.get("other_id", "-1")))
+		_run(GodMode.set_subjection(world, _civ_id, oid, "vassal", false), {"type": "civ", "id": _civ_id}), "Releases the other realm from tribute or vassalage."])
 	_flow(v, btns)
 
 

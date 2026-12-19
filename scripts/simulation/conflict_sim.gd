@@ -68,6 +68,10 @@ static func can_declare_war(world: WorldState, attacker: CivilizationState, defe
 		return {"ok": false, "reason": "A truce holds until year %d." % int(attacker.truces.get(str(defender.id), 0.0))}
 	if attacker.military < float(WAR_RULES["min_military"]):
 		return {"ok": false, "reason": "The army is too weak to campaign."}
+	if defender.overlord_id == attacker.id:
+		return {"ok": false, "reason": "%s is your %s. Release it from subjection before making war." % [defender.name, defender.subject_type if defender.subject_type != "" else "subject"]}
+	if attacker.overlord_id == defender.id:
+		return {"ok": false, "reason": "%s is your overlord. Break free before you can make war on it." % defender.name}
 	return {"ok": true, "reason": ""}
 
 
@@ -131,6 +135,7 @@ static func declare_war(world: WorldState, attacker_id: int, defender_id: int, c
 	if attacker.ruler != null:
 		attacker.ruler.add_history("Year %d — Declared war on %s." % [world.year, defender.name])
 	# Allies of the defender may answer the call to arms.
+	StatecraftSim.on_war_declared(world, attacker, defender)
 	if depth == 0:
 		_call_allies(world, attacker, defender, eid)
 	return war
@@ -142,15 +147,22 @@ static func _call_allies(world: WorldState, attacker: CivilizationState, defende
 			continue
 		if Simulation.is_player_controlled(world, ally):
 			continue
-		if not (ally.treaty_with(defender.id, "alliance") and defender.treaty_with(ally.id, "alliance")):
-			continue
-		if ally.relation_with(defender.id) < 48.0:
-			continue
 		if world.at_war(ally.id, attacker.id):
 			continue
-		if ally.treaty_with(attacker.id, "non_aggression"):
-			continue
-		var causes: Array[String] = ["The alliance with %s bound %s to answer a call to arms." % [defender.name, ally.name]]
+		var subject_reason: String = StatecraftSim.subject_call_reason(world, ally, defender, attacker)
+		var allied: bool = ally.treaty_with(defender.id, "alliance") and defender.treaty_with(ally.id, "alliance")
+		if subject_reason == "":
+			if not allied:
+				continue
+			if ally.relation_with(defender.id) < 48.0:
+				continue
+			if ally.treaty_with(attacker.id, "non_aggression"):
+				continue
+		var causes: Array[String] = []
+		if subject_reason != "":
+			causes.append(subject_reason)
+		if allied and subject_reason == "":
+			causes.append("The alliance with %s bound %s to answer a call to arms." % [defender.name, ally.name])
 		declare_war(world, ally.id, attacker.id, causes, [war_event], 1)
 
 
@@ -373,6 +385,7 @@ static func _eliminate_civ(world: WorldState, loser: CivilizationState, winner: 
 		c.goodwill.erase(str(loser.id))
 	if loser.ruler != null:
 		loser.ruler.add_history("Year %d — The realm of %s fell." % [world.year, loser.name])
+	StatecraftSim.on_civ_removed(world, loser, winner)
 	Effects.refresh(winner)
 
 
@@ -455,6 +468,9 @@ static func war_score_for_target(world: WorldState, civ: CivilizationState, othe
 	# AI should not attack a much weaker harmless neighbor without reason.
 	if other_pop < civ_pop_ratio_target(my_pop) and rel > 10.0:
 		score -= 0.2
+	score += float(StatecraftSim.rivalry_level(civ, other.id)) * 0.05
+	if StatecraftSim.has_dispute(civ, other.id):
+		score += 0.07
 	return score
 
 
@@ -481,6 +497,12 @@ static func war_rationale(civ: CivilizationState, other: CivilizationState) -> A
 		reasons.append("Food insecurity at home makes %s's granaries and farmland tempting." % other.name)
 	if other.stability < 0.4:
 		reasons.append("Unrest in %s suggests a quick victory." % other.name)
+	var riv_lvl: int = StatecraftSim.rivalry_level(civ, other.id)
+	if riv_lvl > 0:
+		reasons.append("%s is a %s with a history of hostility." % [other.name, ["", "wary rival", "bitter rival", "sworn enemy"][clampi(riv_lvl, 1, 3)]])
+	if StatecraftSim.has_dispute(civ, other.id):
+		var disp: Dictionary = civ.territorial_disputes.get(str(other.id), {})
+		reasons.append("A territorial dispute gives %s a claim on %d border districts held by %s." % [civ.name, maxi(1, (disp.get("regions", []) as Array).size()), other.name])
 	return reasons
 
 
@@ -549,6 +571,7 @@ static func make_peace(world: WorldState, war: WarState, reason: String, by_play
 		attacker.ruler.add_history("Year %d — Peace agreed with %s." % [world.year, defender.name])
 	if defender.ruler != null:
 		defender.ruler.add_history("Year %d — Peace agreed with %s." % [world.year, attacker.name])
+	StatecraftSim.on_peace_made(world, war, eid, by_player)
 	return eid
 
 

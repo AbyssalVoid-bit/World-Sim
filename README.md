@@ -29,9 +29,16 @@ an internet connection. Keep the files together in one folder.
 
 ## Highlights
 
-- **Real systems, not fake counters.** 20 resources with physical stocks; 31 buildings across
+- **Real systems, not fake counters.** 20 resources with physical stocks; 33 buildings across
   production chains; food, clothing, and comfort consumed from real inventories; supply-and-demand
   prices; trade routes with cargo; taxes, treasuries, upkeep, and settlement wealth.
+- **Living politics, diplomacy and war.** 13 government types now run distinct councils, institutions,
+  succession laws, military doctrines and recruitment policies. Council approval, public opinion,
+  corruption, petitions, scandals, reforms, elections, coups and disputed successions feed real
+  modifiers and chronicle events. Realms form rivalries, press border disputes, negotiate
+  tributary and vassal ties, pay annual tribute, face independence movements, expand frontiers,
+  and recover from war through reconstruction. Military training, equipment, command, defense
+  and upkeep connect to technology, buildings (`barracks`, `walls`), treasury and population.
 - **People with lives.** Population by age cohort, class structure, needs, satisfaction,
   migration, epidemics, named rulers, governors, and notables with traits, skills, and histories.
   Representative citizens and their household members carry names, ages and life stages,
@@ -280,7 +287,7 @@ window.
 The repository ships five headless Godot test entry points:
 
 ```bash
-# 1145 data, simulation, causality, economy, diplomacy, war, armies, civil wars, Great Works,
+# 1256 data, simulation, causality, economy, diplomacy, war, armies, civil wars, Great Works,
 # monuments, crown ambitions, citizen life, determinism, save integrity, realism-doc, save/load
 # and 400-year soak checks (the soak runs three seeded 400-year worlds in parallel and took about
 # 1.5–2 minutes on the shared VM)
@@ -309,7 +316,7 @@ godot --headless --path . --script res://tests/perf_bench.gd
 
 See `docs/PERF_REPORT.md` for measured before/after results and the profiling method.
 
-Current result on Godot 4.8 Stable (Linux): **1145 passed, 0 failed** (1107 fast checks plus 38
+Current result on Godot 4.8 Stable (Linux): **1256 passed, 0 failed** (1218 fast checks plus 38
 soak checks, about 2–5 minutes on the shared VM), deep-system tests pass (**233 checks**), UI smoke
 and God UI smoke exit with **0 errors**. The suite covers:
 

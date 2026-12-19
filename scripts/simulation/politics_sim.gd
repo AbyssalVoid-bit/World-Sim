@@ -290,6 +290,7 @@ static func reform_government(world: WorldState, civ: CivilizationState, new_gov
 	civ.notables.append(NotableFactory.courtier(world, civ, world.rng("politics"), "scholar"))
 	civ.notables.append(NotableFactory.courtier(world, civ, world.rng("politics"), "merchant"))
 	civ.notables.append(NotableFactory.courtier(world, civ, world.rng("politics"), "magistrate"))
+	StatecraftSim.on_government_changed(world, civ, old_gov, true)
 	Effects.refresh(civ)
 	return {"ok": true, "reason": "A new government takes office."}
 
@@ -423,6 +424,7 @@ static func _ruler_dies(world: WorldState, civ: CivilizationState, rng: RandomNu
 		"immediate": "Legitimacy now stands at %d%% and stability at %d%%." % [int(round(civ.legitimacy * 100.0)), int(round(civ.stability * 100.0))],
 		"location": civ.name, "icon": "crown"
 	})
+	StatecraftSim.on_ruler_death(world, civ, old, new_ruler, contested, death_event)
 	Effects.refresh(civ)
 
 

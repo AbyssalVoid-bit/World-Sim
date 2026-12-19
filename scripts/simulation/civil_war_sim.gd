@@ -711,6 +711,7 @@ static func start_revolt(world: WorldState, parent: CivilizationState, opts: Dic
 			ns.faith_mix = rebel.religion_mix.duplicate(true)
 		if ns.citizens.is_empty():
 			SocietySim._populate_citizens(world, rebel, ns, rng)
+	StatecraftSim.register_new_civ(world, rebel)
 	var desired_strength: float = float(opts.get("strength", _find_rebel_military(world, parent, seed)))
 	var force_strength: bool = opts.has("strength") or bool(opts.get("force_strength", false))
 	var rebel_army: ArmyState = _raise_rebel_army(world, rebel, seed_region, desired_strength, force_strength)

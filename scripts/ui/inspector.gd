@@ -977,6 +977,93 @@ func _build_civ(world: WorldState, cid: int) -> void:
 		var rid: int = civ.ruler.id
 		var rc: VBoxContainer = _card_vbox(12, 8)
 		_list_button(rc, "%s, %s" % [civ.ruler.name, civ.ruler_title()], "Age %d · %s" % [civ.ruler.age, civ.ruler.trait_names()], func() -> void: app.set_selection({"type": "notable", "civ_id": civ.id, "id": rid}), "Ruler")
+	# Government, council and internal politics.
+	_section("Government and politics")
+	var pol_card: VBoxContainer = _card_vbox(12, 8)
+	if civ.council.is_empty():
+		pol_card.add_child(UIKit.dim_label("No statecraft records yet."))
+	else:
+		var council: Dictionary = civ.council
+		_kv(pol_card, "Council", "%s · %s" % [str(council.get("name", "Council")), str(council.get("type", "Council"))])
+		var appr: float = clampf(float(council.get("approval", 0.5)), 0.0, 1.0)
+		_bar_stat(pol_card, "Council approval", appr, "%d%%" % int(round(appr * 100.0)), UITheme.value_color(appr))
+		var opp: float = clampf(civ.public_opinion, 0.0, 1.0)
+		_bar_stat(pol_card, "Public opinion", opp, "%d%%" % int(round(opp * 100.0)), UITheme.value_color(opp))
+		var corr: float = clampf(civ.corruption, 0.0, 1.0)
+		_bar_stat(pol_card, "Corruption", corr, "%d%%" % int(round(corr * 100.0)), UITheme.bad() if corr >= 0.45 else (UITheme.warn() if corr >= 0.25 else UITheme.good()))
+		var agenda: String = str(council.get("agenda", ""))
+		if agenda != "":
+			pol_card.add_child(UIKit.wrapped("Agenda: " + agenda, 11, UITheme.dim()))
+		var seat_bits: Array[String] = []
+		var seats: Dictionary = council.get("seats", {})
+		for sk: Variant in seats:
+			seat_bits.append("%s %d%%" % [GameData.class_display(str(sk)), int(round(float(seats[sk]) * 100.0))])
+		if not seat_bits.is_empty():
+			_kv_wrap(pol_card, "Council seats", ", ".join(seat_bits))
+		var inst_bits: Array[String] = []
+		for ik: Variant in civ.institutions:
+			var inst: Dictionary = civ.institutions[ik]
+			inst_bits.append("%s (%s, power %d%%, integrity %d%%)" % [str(inst.get("name", "Office")), str(inst.get("role", "office")), int(round(float(inst.get("power", 0.5)) * 100.0)), int(round(float(inst.get("integrity", 0.6)) * 100.0))])
+		if not inst_bits.is_empty():
+			pol_card.add_child(UIKit.wrapped("Institutions: " + "; ".join(inst_bits), 11, UITheme.dim()))
+		var issue_bits: Array[String] = []
+		for ipair: Array in [["taxes", "Taxes"], ["war", "War"], ["ruler", "Ruler"], ["order", "Order"], ["economy", "Economy"], ["corruption", "Corruption"]]:
+			var ikey: String = str(ipair[0])
+			if civ.opinion_issues.has(ikey):
+				issue_bits.append("%s %d%%" % [str(ipair[1]), int(round(float(civ.opinion_issues[ikey]) * 100.0))])
+		if not issue_bits.is_empty():
+			_kv_wrap(pol_card, "Public issues", ", ".join(issue_bits))
+		var succ_text: String = str(civ.succession.get("law", "council")).capitalize()
+		var heir_name: String = str(civ.succession.get("heir_name", ""))
+		if heir_name != "":
+			succ_text += " · heir %s" % heir_name
+		if bool(civ.succession.get("disputed", false)):
+			succ_text += " · disputed (%d claimants)" % (civ.succession.get("claimants", []) as Array).size()
+		_kv_wrap(pol_card, "Succession", succ_text)
+		_kv(pol_card, "Diplomatic influence", "%d / 100" % int(round(clampf(civ.diplomatic_influence, 0.0, 100.0))))
+		if civ.overlord_id >= 0:
+			var ov_civ: CivilizationState = world.civ(civ.overlord_id)
+			_kv_wrap(pol_card, "Overlord", "%s (%s, %d%% tribute)" % [ov_civ.name if ov_civ != null else "Unknown", str(civ.subject_type).capitalize() if civ.subject_type != "" else "Subject", int(round(civ.overlord_tribute_rate * 100.0))], UITheme.warn())
+		var subject_bits: Array[String] = []
+		for sub_key: Variant in civ.subjects:
+			var sub_civ: CivilizationState = world.civ(int(sub_key))
+			var sub_data: Dictionary = civ.subjects[sub_key]
+			if sub_civ != null:
+				subject_bits.append("%s (%s, %d%% tribute, loyalty %d%%)" % [sub_civ.name, str(sub_data.get("type", "subject")), int(round(float(sub_data.get("tribute_rate", 0.0)) * 100.0)), int(round(float(sub_data.get("loyalty", 0.5)) * 100.0))])
+		if not subject_bits.is_empty():
+			pol_card.add_child(UIKit.wrapped("Subjects: " + "; ".join(subject_bits), 11, UITheme.teal()))
+		var rival_bits: Array[String] = []
+		for rk: Variant in civ.rivalries:
+			var rciv: CivilizationState = world.civ(int(rk))
+			var rdata: Variant = civ.rivalries[rk]
+			var rlevel: int = int((rdata as Dictionary).get("level", 1)) if typeof(rdata) == TYPE_DICTIONARY else 1
+			if rciv != null:
+				rival_bits.append("%s (%s)" % [rciv.name, ["", "wary", "bitter", "sworn"][clampi(rlevel, 1, 3)]])
+		if not rival_bits.is_empty():
+			_kv_wrap(pol_card, "Rivalries", ", ".join(rival_bits), UITheme.bad())
+		var dispute_bits: Array[String] = []
+		for dk: Variant in civ.territorial_disputes:
+			var ddata: Variant = civ.territorial_disputes[dk]
+			if typeof(ddata) == TYPE_DICTIONARY and not bool((ddata as Dictionary).get("resolved", false)):
+				var dciv: CivilizationState = world.civ(int(dk))
+				if dciv != null:
+					dispute_bits.append("%s (%d districts)" % [dciv.name, ((ddata as Dictionary).get("regions", []) as Array).size()])
+		if not dispute_bits.is_empty():
+			_kv_wrap(pol_card, "Border disputes", ", ".join(dispute_bits), UITheme.warn())
+	# Military organization and readiness.
+	_section("Military organization")
+	var mil_card: VBoxContainer = _card_vbox(12, 8)
+	if civ.military_doctrine == "":
+		mil_card.add_child(UIKit.dim_label("No military organization recorded yet."))
+	else:
+		var doc_def: Dictionary = StatecraftSim.doctrine_of(civ)
+		_kv(mil_card, "Doctrine", "%s · %s" % [str(doc_def.get("name", civ.military_doctrine.capitalize())), civ.recruitment_policy])
+		_bar_stat(mil_card, "Training", clampf(civ.military_training, 0.0, 1.0), "%d%%" % int(round(civ.military_training * 100.0)), UITheme.value_color(civ.military_training))
+		_bar_stat(mil_card, "Equipment", clampf(civ.military_equipment, 0.0, 1.0), "%d%%" % int(round(civ.military_equipment * 100.0)), UITheme.value_color(civ.military_equipment))
+		_bar_stat(mil_card, "Command", clampf(civ.military_command, 0.0, 1.0), "%d%%" % int(round(civ.military_command * 100.0)), UITheme.value_color(civ.military_command))
+		_bar_stat(mil_card, "Defense", clampf(civ.military_defense, 0.0, 1.0), "%d%%" % int(round(civ.military_defense * 100.0)), UITheme.value_color(civ.military_defense))
+		if civ.war_recovery > 0.0 or civ.reconstruction_months > 0:
+			_kv(mil_card, "War recovery", "%d%% · %d month(s) of reconstruction left" % [int(round(civ.war_recovery * 100.0)), civ.reconstruction_months], UITheme.warn())
 	# Crown ambition of the current ruler.
 	if civ.ambition_id != "" and AmbitionSim.AMBITIONS.has(civ.ambition_id):
 		var amb: Dictionary = AmbitionSim.AMBITIONS[civ.ambition_id]
@@ -1414,6 +1501,11 @@ func _add_diplomacy_card(parent: Control, world: WorldState, civ: CivilizationSt
 		_action_button(act, "Alliance", func() -> void: _do_diplomacy("alliance", oid), "secondary")
 	if civ.treaty_with(oid, "alliance") and other.treaty_with(civ.id, "alliance"):
 		_action_button(act, "Propose Union", func() -> void: _do_diplomacy("union", oid), "secondary", false, "Invite a smaller allied realm to unite peacefully under your government (relations 82+ needed).")
+	if other.overlord_id == civ.id:
+		_action_button(act, "Release Subject", func() -> void: _do_diplomacy("release_subject", oid), "secondary", false, "End the tribute or vassal tie and restore full independence.")
+	elif civ.overlord_id < 0 and other.overlord_id < 0 and other.subjects.is_empty():
+		_action_button(act, "Offer Tributary", func() -> void: _do_diplomacy("tributary", oid), "secondary", false, "Offer protection in exchange for annual tribute. Needs strength or war pressure and a willing court.")
+		_action_button(act, "Offer Vassalage", func() -> void: _do_diplomacy("vassal", oid), "secondary", false, "Offer a binding vassal oath. Needs clear strength and friendly relations.")
 	if civ.embargoes.has(oid):
 		_action_button(act, "Lift Embargo", func() -> void: _do_diplomacy("embargo_off", oid), "secondary")
 	else:
@@ -2208,6 +2300,11 @@ func _do_diplomacy(kind: String, other_id: int) -> void:
 			res = {"ok": bool(pr.get("ok", false)) and bool(pr.get("accepted", false)), "reason": str(pr.get("reason", ""))}
 			if bool(pr.get("ok", false)) and bool(pr.get("accepted", false)):
 				res["reason"] = "%s accepted. %s" % [other.name, str(DiplomacySim.TREATY_NAMES.get(kind, kind)) + " is now in force."]
+		"tributary", "vassal":
+			var sr: Dictionary = StatecraftSim.propose_subjection(world, me, other, kind, true)
+			res = {"ok": bool(sr.get("ok", false)) and bool(sr.get("accepted", false)), "reason": str(sr.get("reason", "The offer was refused."))}
+		"release_subject":
+			res = StatecraftSim.release_subject(world, me, other, "release", true)
 		"embargo_on":
 			res = DiplomacySim.set_embargo(world, me, other_id, true, true)
 		"embargo_off":
@@ -2270,6 +2367,12 @@ func _build_army(world: WorldState, aid: int) -> void:
 		_section("Realm and commander")
 		var ccard: VBoxContainer = _card_vbox(10, 8)
 		_list_button(ccard, civ.name + (" (rebel faction)" if CivilWarSim.is_active_rebel(world, civ) else ""), "%s · %d districts · %d people" % [GameData.government_name(civ.government), world.region_count(civ.id), int(round(ConflictSim.total_pop(world, civ)))], func() -> void: app.set_selection({"type": "civ", "id": cid}), "Realm")
+		if not civ.council.is_empty():
+			var army_doc: Dictionary = StatecraftSim.doctrine_of(civ)
+			_kv_wrap(ccard, "Doctrine", "%s · %s" % [str(army_doc.get("name", "Army doctrine")), civ.recruitment_policy], UITheme.info())
+			_kv_wrap(ccard, "Readiness", "training %d%% · equipment %d%% · command %d%% · defense %d%%" % [int(round(civ.military_training * 100.0)), int(round(civ.military_equipment * 100.0)), int(round(civ.military_command * 100.0)), int(round(civ.military_defense * 100.0))])
+			if civ.war_recovery > 0.0 or civ.reconstruction_months > 0:
+				_kv_wrap(ccard, "War recovery", "%d%% · %d month(s) of reconstruction left" % [int(round(civ.war_recovery * 100.0)), civ.reconstruction_months], UITheme.warn())
 		if cmd != null:
 			var cmid: int = cmd.id
 			var cmcid: int = civ.id

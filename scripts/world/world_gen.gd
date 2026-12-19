@@ -694,6 +694,7 @@ static func _finish_foundation(world: WorldState) -> void:
 	ReligionSim.initialize_world(world)
 	SocietySim.initialize_world(world)
 	IdentitySim.initialize_world(world)
+	StatecraftSim.initialize_world(world)
 	AmbitionSim.initialize_world(world)
 	ProgressSim.ensure_monuments(world)
 	# Prices start at base values.

@@ -216,6 +216,7 @@ static func load_slot(key: String, allow_backup: bool = true) -> Dictionary:
 	ReligionSim.ensure_world(world)
 	SocietySim.ensure_world(world)
 	IdentitySim.ensure_world(world)
+	StatecraftSim.ensure_world(world)
 	ProgressSim.ensure_monuments(world)
 	for c: CivilizationState in world.civs:
 		if c.modifiers.is_empty():

@@ -114,8 +114,8 @@ epidemics and hunger kill. Housing caps from buildings set crowding penalties.
   Each has a base price and category, and food resources add nutrition. Spoilage is applied by
   category: food loses about 2.2% a month (less with granary reserves) plus 5.5% of any amount
   above storage capacity; raw materials lose about 0.12% and other goods about 0.3%.
-- **Buildings (30 across six categories):** Housing, Food, Extraction, Industry, Trade & Storage,
-  and Civic. Each has levels (up to 3), per-level scaling and cost multipliers, costs in gold and
+- **Buildings (33 across seven categories):** Housing, Food, Extraction, Industry, Trade & Storage,
+  Civic, and Military. Each has levels (up to 3), per-level scaling and cost multipliers, costs in gold and
 goods, workers, terrain requirements where relevant, optional technology requirements,
   inputs/outputs (recipes), and effects (housing, storage, health, water, education, research,
   commerce, order, legitimacy, admin, plague resistance). Starting buildings are cheap; advanced
@@ -324,6 +324,17 @@ goods, workers, terrain requirements where relevant, optional technology require
 - Rulers and notables age, gain history entries, and die; succession rules differ by government.
   Governors provide admin efficiency; officials and scholars contribute to services.
 
+- **Statecraft, councils and internal politics (`StatecraftSim`):** every government type has its
+  own council name, class seat weights, council power, public voice, institutions and succession
+  law, so a monarchy, republic, theocracy, merchant republic, tribal confederation and empire do
+  not behave alike. Council approval weights class satisfaction by seats, public opinion,
+  institutional integrity, ruler statecraft and corruption. Public opinion tracks taxes, war,
+  ruler, order, faith, corruption, economy and reform. Corruption is driven by tax pressure,
+  institutional integrity, officials and oversight technology, and lowers legitimacy, research,
+  administration and tax efficiency. Government changes rebuild the council, institutions,
+  succession rules and military doctrine. Petitions, corruption scandals, succession disputes,
+  government transitions, cultural movements and frontier expansion emerge as causal events.
+
 ### 4.6 Diplomacy
 
 - Each pair of realms has mutual relations and an explicit list of **reasons** (borders, distance,
@@ -333,6 +344,17 @@ goods, workers, terrain requirements where relevant, optional technology require
   embargo; propose a union when one realm is much weaker and trust is high; declare war; sue for
   peace. AI realms use the same actions quarterly based on personality, needs, and relations.
 - Treaties are stored by both sides. Breaking a treaty or embargo harms relations and goodwill.
+
+- **Rivalries, disputes and subjection:** rivalry levels (wary, bitter, sworn), territorial
+  border disputes and cultural familiarity enter both relations and war motives. Diplomatic
+  influence grows with prestige, treaties and court ties, and weakens negotiation difficulty
+  for treaties. Embargoes and tariffs can trigger economic conflict events. A stronger realm
+  can offer a weaker neighbour tributary status (annual tribute, overlord defense) or vassalage
+  (higher tribute, vassal joins the overlord's defensive wars). Subjects cannot war their
+  overlord or each other. Low loyalty from weak protection or high tribute leads first to
+  concessions and then to an independence movement that can break the bond. Rivalries, border
+  disputes, diplomatic crises and subjection appear in the inspector, diplomacy cards and God
+  Mode.
 
 ### 4.7 War, armies, and civil conflict
 
@@ -430,6 +452,22 @@ goods, workers, terrain requirements where relevant, optional technology require
   resolve an active one as independence, autonomy, reform or suppression, or make the selected
   realm join the rebels or the parent.
 
+#### 4.7.5 Military organization, readiness and recovery
+
+- Every government adopts one of nine military doctrines (levy host, crown army, citizen militia,
+  merchant marines, mercenary companies, sacred orders, clan warband, imperial legions,
+  praetorian model) with distinct recruitment costs, quality modifiers and recruitment policy.
+  Training, equipment, command and defense readiness respond to technology, military supply,
+  treasury, barracks and walls; the Military building category adds `barracks` (training) and
+  `walls` (defense and fortification bonus). Army quality multiplies battle power, garrison
+  readiness adds a district fortification bonus, and recruitment cost follows the doctrine.
+- Making peace starts war recovery and a reconstruction period: tax efficiency and military
+  readiness fall while recovery lasts, and monthly reconstruction work ends with a completion
+  event; the agreement also records a formal "Peace pact signed" diplomacy event. War
+  exhaustion, casualties, rivalry and peace terms therefore leave lasting economic,
+  demographic, political and diplomatic effects instead of resetting at peace. After mastery,
+  an AI court takes a 12-year planning interval before breaking ground on its first Great Work.
+
 ### 4.8 History and causality
 
 Every recorded event contains: unique sequential `id`, `year`, `month`, `type` (settlement, civ,
@@ -508,7 +546,7 @@ and Manage worlds.
 | Content | Count |
 | --- | --- |
 | Resources | 20 (4 categories) |
-| Buildings | 31 (6 categories, up to 3 levels each) |
+| Buildings | 33 (7 categories, up to 3 levels each) |
 | Technologies | 37 across 4 eras |
 | Great Works | 13 (four common works, three per exclusive tradition; branch works at 2 completions, or 5 for the second Commerce/Industry work; capstones at 6) |
 | Governments | 13 |

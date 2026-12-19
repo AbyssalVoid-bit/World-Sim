@@ -58,6 +58,9 @@ static func advance_month(world: WorldState) -> void:
 	DiplomacySim.simulate_month(world)
 	if Prof.enabled: Prof.add("sim.diplomacy", _pt)
 	_pt = Time.get_ticks_usec() if Prof.enabled else 0
+	StatecraftSim.monthly_step(world)
+	if Prof.enabled: Prof.add("sim.statecraft", _pt)
+	_pt = Time.get_ticks_usec() if Prof.enabled else 0
 	SocietySim.monthly_step(world)
 	if Prof.enabled: Prof.add("sim.society", _pt)
 	_pt = Time.get_ticks_usec() if Prof.enabled else 0
@@ -77,6 +80,9 @@ static func advance_month(world: WorldState) -> void:
 	# Quarterly strategic evaluation. Construction and expansion choices are
 	# staggered so each realm reviews its works once a year during its quarter.
 	if world.tick_count % 3 == 0:
+		_pt = Time.get_ticks_usec() if Prof.enabled else 0
+		StatecraftSim.quarterly_step(world)
+		if Prof.enabled: Prof.add("sim.statecraft_q", _pt)
 		for civ: CivilizationState in world.alive_civs():
 			if (world.tick_count + civ.id * 3) % 12 == 0:
 				_pt = Time.get_ticks_usec() if Prof.enabled else 0
@@ -123,6 +129,9 @@ static func _annual_step(world: WorldState) -> void:
 	_pt = Time.get_ticks_usec() if Prof.enabled else 0
 	GovernmentSim.annual_step(world)
 	if Prof.enabled: Prof.add("annual.government", _pt)
+	_pt = Time.get_ticks_usec() if Prof.enabled else 0
+	StatecraftSim.annual_step(world)
+	if Prof.enabled: Prof.add("annual.statecraft", _pt)
 	_pt = Time.get_ticks_usec() if Prof.enabled else 0
 	CivilWarSim.annual_step(world)
 	if Prof.enabled: Prof.add("annual.civil_war", _pt)

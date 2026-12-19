@@ -7,7 +7,7 @@ extends RefCounted
 const STREAM_NAMES: Array[String] = [
 	"worldgen", "names", "climate", "events", "ai", "diplomacy", "war",
 	"technology", "culture", "economy", "population", "politics", "disasters",
-	"trade", "misc"
+	"trade", "misc", "statecraft"
 ]
 
 

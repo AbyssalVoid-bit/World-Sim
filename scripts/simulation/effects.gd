@@ -137,6 +137,7 @@ static func refresh(civ: CivilizationState) -> Dictionary:
 		_apply_culture_mods(copy, civ)
 		_apply_society_mods(copy, civ)
 		_apply_faith_mods(copy, civ)
+		_apply_statecraft_mods(copy, civ)
 		if civ.stability < 0.3:
 			copy["tax_efficiency"] = float(copy["tax_efficiency"]) - (0.3 - civ.stability) * 0.4
 		if civ.war_exhaustion > 0.5:
@@ -205,6 +206,7 @@ static func refresh(civ: CivilizationState) -> Dictionary:
 	_apply_culture_mods(mods, civ)
 	_apply_society_mods(mods, civ)
 	_apply_faith_mods(mods, civ)
+	_apply_statecraft_mods(mods, civ)
 	if civ.stability < 0.3:
 		mods["tax_efficiency"] -= (0.3 - civ.stability) * 0.4
 	if civ.war_exhaustion > 0.5:
@@ -258,6 +260,32 @@ static func _apply_faith_mods(mods: Dictionary, civ: CivilizationState) -> void:
 		mods["legitimacy"] += 0.008
 	if civ.religious_tolerance > 0.55 and civ.religious_tension < 0.15:
 		mods["stability"] += 0.005
+
+
+static func _apply_statecraft_mods(mods: Dictionary, civ: CivilizationState) -> void:
+	# Council confidence, public opinion and corruption shape legitimacy,
+	# research and administrative honesty. Stability pressure from these forces
+	# is applied through petitions, elections and scandals rather than here, so
+	# the local economy stays driven by material conditions.
+	if civ.council.is_empty():
+		return
+	var approval: float = clampf(float(civ.council.get("approval", 0.5)), 0.0, 1.0)
+	var power: float = clampf(float(civ.council.get("power", 0.5)), 0.0, 1.0)
+	var opinion: float = clampf(civ.public_opinion, 0.0, 1.0)
+	# Positive confidence effects stay small so the material economy keeps its
+	# original trajectory; corruption and foreign subjection carry real costs.
+	mods["legitimacy"] = float(mods.get("legitimacy", 0.0)) + (approval - 0.50) * 0.10 * power + (opinion - 0.50) * 0.04 - civ.corruption * 0.07
+	mods["research_rate"] = float(mods.get("research_rate", 0.0)) - civ.corruption * 0.10
+	mods["tax_efficiency"] = float(mods.get("tax_efficiency", 0.0)) - civ.corruption * 0.10
+	mods["admin"] = float(mods.get("admin", 0.0)) - civ.corruption * 0.08
+	if bool(civ.succession.get("disputed", false)):
+		mods["legitimacy"] = float(mods.get("legitimacy", 0.0)) - 0.025
+	if civ.war_recovery > 0.0:
+		mods["tax_efficiency"] = float(mods.get("tax_efficiency", 0.0)) - civ.war_recovery * 0.05
+		mods["military"] = float(mods.get("military", 0.0)) - civ.war_recovery * 0.04
+	if civ.overlord_id >= 0:
+		mods["legitimacy"] = float(mods.get("legitimacy", 0.0)) - 0.02
+		mods["tax_efficiency"] = float(mods.get("tax_efficiency", 0.0)) - civ.overlord_tribute_rate * 0.25
 
 
 static func _add_effects(mods: Dictionary, effects: Variant) -> void:
