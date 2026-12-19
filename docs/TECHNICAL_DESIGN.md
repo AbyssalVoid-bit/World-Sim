@@ -35,6 +35,7 @@ scripts/
   simulation/
     simulation.gd         Orchestrator, powers, snapshots, simulation_years
     environment_sim.gd    Seasons, climate, soil, forest, pollution, anomalies, disasters
+    planet_sim.gd         Snow, wind, weather, vegetation, erosion, water tables, wildlife, eco events
     economy_sim.gd        Production, consumption, spoilage, trade, routes, prices, finance
     population_sim.gd     Needs, demography, classes, migration, annual structure
     technology_sim.gd     Research, completion, diffusion, eras, focus choice, mastery event
@@ -159,14 +160,16 @@ data/
 `Simulation.advance_month(world)`:
 
 1. Advance calendar (`month`, `year` rollover, `tick_count`).
-2. **Monthly:** `EnvironmentSim.monthly_step` → `EconomySim.simulate_month` →
+2. **Monthly:** `EnvironmentSim.monthly_step` → `PlanetSim.monthly_step` → `EconomySim.simulate_month` →
    `PopulationSim.simulate_month` → `TechnologySim.simulate_month` →
    `ProgressSim.simulate_month` → `ConflictSim.monthly_step` (which runs `ArmySim.monthly_step` and
    `CivilWarSim.monthly_step`) → `PoliticsSim.administer_month` → `DiplomacySim.simulate_month` →
    `SocietySim.monthly_step` → `AmbitionSim.monthly_step` (adopts a fresh ambition when a new
    ruler takes power or a legacy save has none) → food crisis response → abandoned-settlement
    checks.
-3. **Quarterly (every 3rd tick):** `CivilizationAI.quarterly_step` for each living realm;
+3. **Quarterly (every 3rd tick):** inside `EnvironmentSim.quarterly_step`, `PlanetSim.quarterly_step`
+   updates groundwater, erosion, forest cut, wildlife and cause-driven events before disasters;
+   `CivilizationAI.quarterly_step` for each living realm;
    `DiplomacySim.quarterly_ai`; `ConflictSim.ai_quarterly`; then `CultureSim.spread_step` and
    `ReligionSim.spread_step`. Player-controlled realms in Manage mode are skipped by these AI
    loops (`Simulation.is_player_controlled`); in God Mode no realm is player-controlled and God
@@ -521,7 +524,7 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
   Settlement lookup indexes are built lazily, neighbour/border/reach queries are cached, simulation
   context objects are reused, AI construction is staggered across the year, and stock quantities
   are capped. Historical full-run timings are recorded in `docs/PLAYTESTING.md` sections 8, 10
-  and 11; the latest 0.12 run took about 100 s (1.5–2 minutes) on this shared VM, so expect
+  and 11; the latest full run took 412.2 s (about 7 minutes, including soak) on this shared VM, so expect
   roughly 1.5–3 minutes depending on machine load. The parallel worker timeout is 600 seconds.
 - Balance-only probes: a development build simulated 12 months at 32 settlements in ~0.9 s
   (quarterly AI and diplomacy dominated; caching reachability reduced diplomacy cost). In the

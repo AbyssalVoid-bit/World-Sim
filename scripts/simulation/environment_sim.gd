@@ -209,6 +209,7 @@ static func _quarterly_step(world: WorldState) -> void:
 	# season_idx from months 2,5,8,11 => spring, summer, autumn, winter.
 	_update_season(world, season_idx, cycle_t, cycle_rain)
 	_regenerate_environment(world)
+	PlanetSim.quarterly_step(world, season_idx, cycle_rain)
 	_trigger_disasters(world, season_idx, cycle_rain)
 	_trigger_epidemics(world)
 	# Settlement upkeep: drought and flood degrade infrastructure slowly.

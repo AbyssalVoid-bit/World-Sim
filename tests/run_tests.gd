@@ -43,6 +43,7 @@ func _init() -> void:
 		["economy systems", Callable(self, "_test_economy_systems")],
 		["drought, scarcity, and migration", Callable(self, "_test_drought_migration")],
 		["climate moisture and wildfire spread", Callable(self, "_test_climate_hazards")],
+		["dynamic planet, ecology and natural events", Callable(self, "_test_planet")],
 		["technology and diffusion", Callable(self, "_test_technology")],
 		["late-game Great Works", Callable(self, "_test_great_works")],
 		["Great Work tradition rules", Callable(self, "_test_great_work_traditions")],
@@ -1053,6 +1054,601 @@ func _test_climate_hazards() -> void:
 	if gr != null:
 		var fg_res: Dictionary = GodMode.terraform(gw, gr.id, "forest_fire")
 		_ok(bool(fg_res.get("ok", false)) and gr.anomaly == "wildfire" and gr.anomaly_event > 0 and gr.disaster_cooldown > 0, "God Mode Wildfire tool starts a real fire that can spread")
+
+
+func _test_planet() -> void:
+	var w: WorldState = WorldGen.generate(4321, {"size": "small"})
+	_ok(not w.planet.is_empty() and w.planet.has("wildlife_index") and w.planet.has("vegetation_index") and w.planet.has("water_index"), "generated worlds initialise the planet index")
+	var all_ready: bool = true
+	for r: RegionState in w.regions:
+		if r.land and (r.vegetation_climax <= 0.0 or not r.wildlife.has("grazers") or r.weather == "" or r.water_table < 0.0 or r.water_table > 1.0):
+			all_ready = false
+	_ok(all_ready, "every land district starts with climate climax, wildlife and current weather")
+	# Seasons and temperature step snow: cold air and rain build it, warmth melts it.
+	var snow_cold: float = PlanetSim.snow_step_for(-8.0, 6.0, 0.0)
+	var snow_warm: float = PlanetSim.snow_step_for(16.0, 0.0, 0.6)
+	_ok(snow_cold > 0.12 and snow_warm < 0.3, "cold wet weather forms snow and warm weather melts it (%.2f, %.2f)" % [snow_cold, snow_warm])
+	# Weather condition mapping from anomalies, snow, heat, rain and wind.
+	var probe: RegionState = RegionState.new()
+	probe.land = true
+	probe.anomaly = "drought"
+	var w_drought: bool = PlanetSim.weather_condition_for(probe) == "drought"
+	probe.anomaly = ""
+	probe.snow = 0.5
+	probe.temp_current = -2.0
+	var w_snow: bool = PlanetSim.weather_condition_for(probe) == "snow"
+	probe.snow = 0.0
+	probe.temp_current = 35.0
+	probe.moisture = 0.2
+	var w_heat: bool = PlanetSim.weather_condition_for(probe) == "heat"
+	probe.temp_current = 20.0
+	probe.rain_current = 6.0
+	var w_rain: bool = PlanetSim.weather_condition_for(probe) == "rain"
+	probe.rain_current = 0.0
+	probe.wind = 0.8
+	var w_windy: bool = PlanetSim.weather_condition_for(probe) == "windy"
+	probe.wind = 0.2
+	var w_clear: bool = PlanetSim.weather_condition_for(probe) == "clear"
+	_ok(w_drought and w_snow and w_heat and w_rain and w_windy and w_clear, "weather condition reflects drought, snow, heat, rain, wind and clear air")
+	# Monthly snow and vegetation behaviour on a real district.
+	var first_land: RegionState = null
+	var wild_home: RegionState = null
+	var wild_neighbor: RegionState = null
+	for r: RegionState in w.regions:
+		if not r.land:
+			continue
+		if first_land == null:
+			first_land = r
+		if wild_home == null and r.settlement_id < 0:
+			for nid: int in r.neighbors:
+				var nr: RegionState = w.region(nid)
+				if nr != null and nr.land:
+					wild_home = r
+					wild_neighbor = nr
+					break
+	_ok(first_land != null, "test world contains land districts")
+	if first_land != null:
+		var saved_temp: float = first_land.temp_current
+		var saved_rain: float = first_land.rain_current
+		var saved_snow: float = first_land.snow
+		first_land.anomaly = ""
+		first_land.temp_current = -6.0
+		first_land.rain_current = 9.0
+		first_land.snow = 0.05
+		PlanetSim._monthly_region(w, first_land)
+		var built: float = first_land.snow
+		first_land.temp_current = 20.0
+		first_land.rain_current = 0.0
+		PlanetSim._monthly_region(w, first_land)
+		var melted: float = first_land.snow
+		_ok(built > 0.15 and melted < built, "monthly snow accumulates in frost and melts in warmth (%.2f -> %.2f)" % [built, melted])
+		first_land.temp_current = saved_temp
+		first_land.rain_current = saved_rain
+		first_land.snow = saved_snow
+		first_land.anomaly = ""
+	first_land = w.regions[0]
+	for r: RegionState in w.regions:
+		if r.land:
+			first_land = r
+			break
+	first_land.anomaly = ""
+	var wind_calm: float = PlanetSim._wind_for(w, first_land, w.month)
+	first_land.anomaly = "storm"
+	var wind_storm: float = PlanetSim._wind_for(w, first_land, w.month)
+	first_land.anomaly = ""
+	_ok(wind_storm > wind_calm and wind_calm >= 0.05 and wind_storm <= 1.0, "storms raise local wind within its bounds (%.2f, %.2f)" % [wind_calm, wind_storm])
+	# Weather and soil factors push every exposed production and service factor the right way.
+	var clean: RegionState = RegionState.new()
+	clean.land = true
+	clean.biome = "grassland"
+	clean.vegetation = 0.7
+	clean.wind = 0.3
+	clean.snow = 0.0
+	clean.erosion = 0.0
+	clean.temp_current = 16.0
+	var harsh: RegionState = RegionState.new()
+	harsh.land = true
+	harsh.biome = "grassland"
+	harsh.vegetation = 0.1
+	harsh.wind = 0.95
+	harsh.snow = 0.85
+	harsh.erosion = 0.7
+	harsh.temp_current = -5.0
+	_ok(PlanetSim.agriculture_weather_factor(harsh) < PlanetSim.agriculture_weather_factor(clean) and PlanetSim.extraction_weather_factor(harsh) < PlanetSim.extraction_weather_factor(clean) and PlanetSim.transport_factor(harsh) < PlanetSim.transport_factor(clean), "snow, wind and erosion cut farming, extraction and transport")
+	_ok(PlanetSim.food_need_factor(harsh) > PlanetSim.food_need_factor(clean), "cold and snow raise household food need")
+	_ok(PlanetSim.soil_factor(harsh) < PlanetSim.soil_factor(clean), "erosion lowers effective soil yield")
+	clean.water = 0.9
+	clean.water_table = 0.9
+	harsh.water = 0.1
+	harsh.water_table = 0.1
+	_ok(PlanetSim.water_availability(clean) > PlanetSim.water_availability(harsh) + 0.5, "surface water and the water table set water availability")
+	# Vegetation target follows water and air, and cover moves toward it monthly.
+	var veg_clean: RegionState = RegionState.new()
+	veg_clean.land = true
+	veg_clean.biome = "grassland"
+	veg_clean.water = 0.9
+	veg_clean.water_table = 0.9
+	var veg_dry: RegionState = RegionState.new()
+	veg_dry.land = true
+	veg_dry.biome = "grassland"
+	veg_dry.water = 0.1
+	veg_dry.water_table = 0.1
+	veg_clean.vegetation_climax = 0.7
+	veg_clean.forest = 0.3
+	veg_clean.erosion = 0.05
+	veg_clean.snow = 0.0
+	veg_clean.temp_current = 18.0
+	veg_clean.moisture = 0.6
+	veg_dry.vegetation_climax = 0.7
+	veg_dry.forest = 0.3
+	veg_dry.erosion = 0.05
+	veg_dry.snow = 0.0
+	veg_dry.temp_current = 18.0
+	veg_dry.moisture = 0.1
+	w.month = 6
+	var target_wet: float = PlanetSim.vegetation_target_for(w, veg_clean)
+	var target_dry: float = PlanetSim.vegetation_target_for(w, veg_dry)
+	_ok(target_wet > target_dry + 0.1, "wet districts support more plant cover than dry ones (%.2f vs %.2f)" % [target_wet, target_dry])
+	clean.weather = "clear"
+	clean.snow = 0.0
+	clean.temp_current = 18.0
+	clean.rain_current = 2.0
+	clean.vegetation = 0.15
+	clean.vegetation_climax = 0.8
+	clean.moisture = 0.7
+	clean.forest = 0.2
+	clean.water = 0.8
+	clean.water_table = 0.8
+	clean.pollution = 0.0
+	clean.soil_health = 0.9
+	PlanetSim._monthly_region(w, clean)
+	_ok(clean.vegetation > 0.15 and clean.vegetation <= 1.0, "vegetation grows toward its seasonal target (%.2f)" % clean.vegetation)
+	# Erosion accelerates on bare ground, and drought draws down the water table.
+	var eco_region: RegionState = wild_home if wild_home != null else first_land
+	eco_region.anomaly = "drought"
+	eco_region.anomaly_severity = 0.9
+	eco_region.anomaly_months = 2
+	eco_region.anomaly_event = 0
+	eco_region.disaster_cooldown = 99
+	eco_region.discovery_cooldown = 99
+	eco_region.eco_cooldown = 99
+	eco_region.rain_current = 25.0
+	eco_region.moisture = 0.7
+	eco_region.temp_current = 33.0
+	eco_region.vegetation = 0.05
+	eco_region.forest = 0.03
+	eco_region.soil_health = 0.35
+	eco_region.erosion = 0.05
+	eco_region.water = 0.2
+	eco_region.water_table = 0.5
+	eco_region.pollution = 0.0
+	eco_region.settlement_id = -1
+	eco_region.owner = -1
+	PlanetSim._quarterly_region(w, eco_region, 1, 1.0, false)
+	_ok(eco_region.erosion > 0.05, "bare ground under heavy rain and heat suffers erosion (%.2f)" % eco_region.erosion)
+	_ok(eco_region.water_table < 0.5, "drought and heat draw down the water table (%.2f)" % eco_region.water_table)
+	# Habitat degradation, recovery and desertification are recorded as causal events.
+	eco_region.eco_stage = ""
+	eco_region.eco_cooldown = 0
+	eco_region.vegetation = 0.03
+	eco_region.forest = 0.02
+	eco_region.soil_health = 0.2
+	eco_region.water = 0.05
+	eco_region.water_table = 0.05
+	eco_region.erosion = 0.9
+	eco_region.pollution = 0.3
+	eco_region.snow = 0.0
+	var degraded_before: int = int(w.planet.get("degraded_regions", 0))
+	PlanetSim._update_ecosystem_state(w, eco_region, null, null)
+	var degraded_eid: int = eco_region.eco_event_id
+	var degraded_event: Dictionary = Chronicle.event_by_id(w, degraded_eid) if degraded_eid > 0 else {}
+	_ok(eco_region.eco_stage == "degraded" and degraded_eid > 0 and int(w.planet.get("degraded_regions", 0)) == degraded_before + 1 and not (degraded_event.get("causes", []) as Array).is_empty(), "collapsed habitat cover records a cause-driven ecosystem strain event")
+	eco_region.soil_health = 1.0
+	eco_region.vegetation = 0.9
+	eco_region.forest = 0.7
+	eco_region.water = 0.9
+	eco_region.water_table = 0.9
+	eco_region.erosion = 0.05
+	eco_region.pollution = 0.0
+	var recovered_before: int = int(w.planet.get("recovered_regions", 0))
+	PlanetSim._update_ecosystem_state(w, eco_region, null, null)
+	_ok(eco_region.eco_stage == "healthy" and int(w.planet.get("recovered_regions", 0)) == recovered_before + 1, "restored cover and water let an ecosystem recover")
+	var degraded_again_before: int = int(w.planet.get("degraded_regions", 0))
+	eco_region.soil_health = 0.2
+	eco_region.vegetation = 0.03
+	eco_region.forest = 0.02
+	eco_region.water = 0.05
+	eco_region.water_table = 0.05
+	eco_region.erosion = 0.9
+	eco_region.pollution = 0.3
+	PlanetSim._update_ecosystem_state(w, eco_region, null, null)
+	_ok(eco_region.eco_stage == "degraded" and int(w.planet.get("degraded_regions", 0)) == degraded_again_before + 1, "recovered land can suffer and record a fresh strain event after a later collapse")
+	eco_region.biome = "grassland"
+	eco_region.erosion = 0.8
+	eco_region.moisture = 0.1
+	eco_region.vegetation = 0.08
+	eco_region.eco_cooldown = 0
+	var old_fert: float = eco_region.base_fertility
+	PlanetSim._update_ecosystem_state(w, eco_region, null, null)
+	_ok(eco_region.biome == "desert" and eco_region.eco_stage == "desert" and eco_region.base_fertility < old_fert and eco_region.eco_cooldown > 0, "erosion and drought can turn grassland into desert with lower fertility")
+	# Wildlife: feeding, predation, reproduction, movement and migration.
+	var wr: RegionState = wild_home if wild_home != null else first_land
+	wr.anomaly = ""
+	wr.anomaly_months = 0
+	wr.eco_cooldown = 99
+	wr.discovery_cooldown = 99
+	wr.soil_health = 0.9
+	wr.vegetation = 0.7
+	wr.forest = 0.3
+	wr.water_table = 0.7
+	wr.water = 0.7
+	wr.pollution = 0.0
+	wr.snow = 0.0
+	wr.temp_current = 15.0
+	PlanetSim.seed_wildlife(w, wr, 0.8, true)
+	wr.wildlife["grazers"] = 0.8
+	wr.wildlife["predators"] = 0.6
+	wr.wildlife["birds"] = 0.45
+	wr.wildlife["fish"] = 0.35
+	var before_sum: float = 0.0
+	for sp: String in PlanetSim.SPECIES:
+		before_sum += float(wr.wildlife[sp])
+	PlanetSim._wildlife_quarter(w, wr, null, null)
+	var after_sum: float = 0.0
+	var in_bounds: bool = true
+	for sp2: String in PlanetSim.SPECIES:
+		var pop: float = float(wr.wildlife.get(sp2, 0.0))
+		after_sum += pop
+		if pop < 0.0 or pop > float(PlanetSim.ECOLOGY["wildlife_max"]):
+			in_bounds = false
+	_ok(in_bounds and absf(after_sum - before_sum) > 0.001 and wr.wildlife_health >= 0.0 and wr.wildlife_health <= 1.0, "wildlife feeds, breeds and is preyed on while staying within habitat bounds")
+	_ok(wr.wildlife.get("predators", 0.0) != 0.6 or wr.wildlife.get("grazers", 0.0) != 0.8, "predation and reproduction change species populations")
+	if wild_home != null and wild_neighbor != null:
+		wild_neighbor.wildlife["birds"] = 0.0
+		wild_neighbor.snow = 0.0
+		wild_neighbor.temp_current = 20.0
+		wild_home.snow = 0.85
+		wild_home.temp_current = -6.0
+		wild_home.wildlife["birds"] = 0.8
+		var home_cap: float = PlanetSim.wildlife_capacity(w, wild_home, "birds")
+		var moved_left: float = PlanetSim._move_species(w, wild_home, "birds", 0.8, home_cap)
+		_ok(moved_left < 0.8 and float(wild_neighbor.wildlife.get("birds", 0.0)) > 0.0, "winter birds move toward snow-free neighbouring habitat")
+	else:
+		_ok(false, "test world has two neighbouring wild districts for bird movement")
+	# Crop blight and wildlife plague are tied to causes and damage production or wildlife.
+	var ps: SettlementState = w.settlements[0]
+	var pr: RegionState = w.region(ps.region_id)
+	var blights_before: int = int(w.planet.get("blights", 0))
+	var veg_before: float = pr.vegetation
+	var soil_before: float = pr.soil_health
+	var blight_eid: int = PlanetSim.spawn_crop_blight(w, pr, ps, 0.7, 4)
+	var blight_event: Dictionary = Chronicle.event_by_id(w, blight_eid) if blight_eid > 0 else {}
+	_ok(blight_eid > 0 and ps.disruptions.has("farm") and int(w.planet.get("blights", 0)) == blights_before + 1 and pr.vegetation < veg_before and pr.soil_health < soil_before and not (blight_event.get("causes", []) as Array).is_empty(), "crop blight disrupts farms, damages soil and plant cover, and records its causes")
+	var blight_rite_in_faith: bool = false
+	for rel_v: Variant in w.religions:
+		if typeof(rel_v) == TYPE_DICTIONARY:
+			var rel_d: Dictionary = rel_v
+			if (rel_d.get("faith_rites", []) as Array).has("Blessing of the blighted fields"):
+				blight_rite_in_faith = true
+	var blight_rite_event: bool = false
+	for ev_v: Variant in w.events:
+		if typeof(ev_v) == TYPE_DICTIONARY:
+			var ev_d: Dictionary = ev_v
+			if str(ev_d.get("type", "")) == "religion" and (ev_d.get("cause_ids", []) as Array).has(blight_eid):
+				blight_rite_event = true
+	_ok(blight_rite_in_faith and blight_rite_event, "crop blight draws a recorded faith response and adds a rite to the local religion")
+	var plague_before: int = int(w.planet.get("wildlife_plagues", 0))
+	var wild_before: float = 0.0
+	for sp3: String in PlanetSim.SPECIES:
+		wild_before += float(wr.wildlife.get(sp3, 0.0))
+	var plague_density_before: float = PlanetSim._wildlife_density_ratio(w, wr)
+	var plague_eid: int = PlanetSim.spawn_wildlife_plague(w, wr, 0.6)
+	var wild_after: float = 0.0
+	for sp4: String in PlanetSim.SPECIES:
+		wild_after += float(wr.wildlife.get(sp4, 0.0))
+	var plague_event: Dictionary = Chronicle.event_by_id(w, plague_eid) if plague_eid > 0 else {}
+	var plague_cause_ok: bool = " ".join(plague_event.get("causes", []) as Array).contains("crowded at %d%%" % int(round(plague_density_before * 100.0)))
+	_ok(plague_eid > 0 and wild_after < wild_before and wr.wildlife_health <= 0.55 and int(w.planet.get("wildlife_plagues", 0)) == plague_before + 1 and plague_cause_ok, "crowded wildlife can suffer a plague that cuts populations and health, with its pre-outbreak density recorded")
+	# Severe weather is driven by snow, cold and wind or by drought, bare soil and wind.
+	var storm_s: SettlementState = w.settlements[0]
+	var storm_r: RegionState = w.region(storm_s.region_id)
+	storm_r.anomaly = ""
+	storm_r.anomaly_months = 0
+	storm_r.disaster_cooldown = 0
+	storm_r.snow = 0.7
+	storm_r.temp_current = -4.0
+	storm_r.wind = 0.8
+	var infra_before: float = storm_s.infrastructure
+	var severe_before: int = int(w.planet.get("severe_weather", 0))
+	var blizzard_eid: int = PlanetSim._spawn_severe_weather(w, storm_r, storm_s, w.civ(storm_s.civ_id), "blizzard")
+	var blizzard_event: Dictionary = Chronicle.event_by_id(w, blizzard_eid) if blizzard_eid > 0 else {}
+	var storm_causes: String = " ".join(blizzard_event.get("causes", []) as Array)
+	_ok(blizzard_eid > 0 and storm_r.anomaly == "storm" and storm_r.anomaly_months >= 1 and storm_s.infrastructure < infra_before and storm_causes.contains("snow cover") and int(w.planet.get("severe_weather", 0)) == severe_before + 1, "a blizzard needs cold, snow and wind and closes routes and damages infrastructure")
+	eco_region.anomaly = ""
+	eco_region.moisture = 0.1
+	eco_region.vegetation = 0.2
+	eco_region.wind = 0.9
+	eco_region.disaster_cooldown = 0
+	eco_region.temp_current = 20.0
+	eco_region.snow = 0.0
+	var dust_soil: float = eco_region.soil_health
+	var dust_ero: float = eco_region.erosion
+	var dust_eid: int = PlanetSim._spawn_severe_weather(w, eco_region, null, null, "dust_storm")
+	var dust_event: Dictionary = Chronicle.event_by_id(w, dust_eid) if dust_eid > 0 else {}
+	var dust_causes: String = " ".join(dust_event.get("causes", []) as Array)
+	_ok(dust_eid > 0 and dust_causes.contains("Moisture") and eco_region.soil_health < dust_soil and eco_region.erosion > dust_ero, "a dust storm needs dry bare soil and wind, and strips soil while raising erosion")
+	# Resource discoveries raise real deposits and can only happen where there is room to grow.
+	var disc_before: int = int(w.planet.get("discoveries", 0))
+	eco_region.deposits["iron_ore"] = 0.1
+	eco_region.deposit_max["iron_ore"] = 0.1
+	eco_region.discovery_cooldown = 0
+	var disc_eid: int = PlanetSim.discover_resource(w, eco_region, "iron_ore", 0.2)
+	var disc_event: Dictionary = Chronicle.event_by_id(w, disc_eid) if disc_eid > 0 else {}
+	_ok(disc_eid > 0 and absf(float(eco_region.deposits["iron_ore"]) - 0.3) < 0.001 and float(eco_region.deposit_max["iron_ore"]) >= 0.3 and int(w.planet.get("discoveries", 0)) == disc_before + 1 and not (disc_event.get("causes", []) as Array).is_empty(), "a discovery raises real district deposits, ownership potential and records its geology causes")
+	eco_region.deposits["iron_ore"] = 0.96
+	eco_region.deposit_max["iron_ore"] = 0.96
+	_ok(PlanetSim.discover_resource(w, eco_region, "iron_ore", 0.5) == 0, "a discovery cannot exceed the mapped richness ceiling")
+	# Forage, hardship, opinion, migration, diplomacy and construction consequences.
+	_ok(PlanetSim.forage_share(w, wr) > 0.0 and PlanetSim.forage_share(w, wr) <= 0.10 and PlanetSim.forage_nutrition(w, ps, pr) > 0.0, "wildlife provides a bounded forage share when harvests fall short")
+	var ec: CivilizationState = w.alive_civs()[0]
+	ec.avg_satisfaction = 0.75
+	ec.food_security = 0.9
+	ec.poverty_rate = 0.1
+	ec.war_exhaustion = 0.0
+	ec.war_recovery = 0.0
+	for r2: RegionState in w.regions:
+		if r2.land and r2.owner == ec.id:
+			r2.erosion = 0.05
+			r2.pollution = 0.0
+			r2.water_table = 0.85
+			r2.water = 0.85
+			r2.vegetation = 0.7
+	var hardship_clean: float = PlanetSim.civ_environmental_hardship(w, ec)
+	var issues_clean: Dictionary = StatecraftSim.update_opinion_issues(w, ec)
+	for r3: RegionState in w.regions:
+		if r3.land and (r3.owner == ec.id or (r3.settlement_id >= 0 and w.settlement(r3.settlement_id) != null and w.settlement(r3.settlement_id).civ_id == ec.id)):
+			r3.erosion = 0.9
+			r3.pollution = 0.5
+			r3.water_table = 0.05
+			r3.water = 0.05
+			r3.vegetation = 0.08
+	var hardship_bad: float = PlanetSim.civ_environmental_hardship(w, ec)
+	var issues_bad: Dictionary = StatecraftSim.update_opinion_issues(w, ec)
+	_ok(hardship_bad > hardship_clean + 0.2, "erosion, pollution and water loss raise civic environmental hardship")
+	_ok(float(issues_bad["economy"]) < float(issues_clean["economy"]) and float(issues_bad["order"]) <= float(issues_clean["order"]), "environmental hardship lowers the economy and order opinion issues")
+	var faith_clean_w: WorldState = WorldState.from_dict(w.to_dict())
+	var faith_bad_w: WorldState = WorldState.from_dict(w.to_dict())
+	var fciv: CivilizationState = faith_clean_w.civ(ec.id)
+	var fbciv: CivilizationState = faith_bad_w.civ(ec.id)
+	if fciv != null and fbciv != null:
+		for fx: CivilizationState in [fciv, fbciv]:
+			fx.secularism = 0.5
+			fx.clergy_power = 0.3
+			fx.religious_tolerance = 0.5
+		for fr: RegionState in faith_clean_w.regions:
+			if fr.land and (fr.owner == ec.id or (fr.settlement_id >= 0 and faith_clean_w.settlement(fr.settlement_id) != null and faith_clean_w.settlement(fr.settlement_id).civ_id == ec.id)):
+				fr.erosion = 0.05
+				fr.pollution = 0.0
+				fr.water = 0.85
+				fr.water_table = 0.85
+				fr.vegetation = 0.7
+		for fb: RegionState in faith_bad_w.regions:
+			if fb.land and (fb.owner == ec.id or (fb.settlement_id >= 0 and faith_bad_w.settlement(fb.settlement_id) != null and faith_bad_w.settlement(fb.settlement_id).civ_id == ec.id)):
+				fb.erosion = 0.98
+				fb.pollution = 0.8
+				fb.water = 0.02
+				fb.water_table = 0.02
+				fb.vegetation = 0.02
+		ReligionSim._update_civ_religiosity(faith_clean_w, fciv, faith_clean_w.rng("religion"))
+		ReligionSim._update_civ_religiosity(faith_bad_w, fbciv, faith_bad_w.rng("religion"))
+		_ok(fbciv.clergy_power > fciv.clergy_power and fbciv.secularism < fciv.secularism, "extreme environmental hardship turns a realm toward clergy and lowers secularism")
+	else:
+		_ok(false, "test world has a realm for the environmental religion check")
+	var mig_settle: SettlementState = w.settlements[0]
+	var mig_region: RegionState = w.region(mig_settle.region_id)
+	mig_region.erosion = 0.9
+	mig_region.water = 0.1
+	mig_region.water_table = 0.1
+	mig_region.vegetation = 0.1
+	mig_region.wildlife_health = 0.2
+	var q_bad: float = PlanetSim.migration_quality(w, mig_settle)
+	mig_region.erosion = 0.05
+	mig_region.water = 0.9
+	mig_region.water_table = 0.9
+	mig_region.vegetation = 0.85
+	mig_region.wildlife_health = 0.95
+	var q_good: float = PlanetSim.migration_quality(w, mig_settle)
+	_ok(q_good > q_bad, "healthy land attracts migrants more than eroded land")
+	var ca: CivilizationState = null
+	var cb: CivilizationState = null
+	var border_world: WorldState = WorldState.from_dict(w.to_dict())
+	for c1: CivilizationState in border_world.alive_civs():
+		if ca != null:
+			break
+		for sid1: int in c1.settlement_ids:
+			if ca != null:
+				break
+			var ss1: SettlementState = border_world.settlement(sid1)
+			if ss1 == null:
+				continue
+			var rr1: RegionState = border_world.region(ss1.region_id)
+			if rr1 == null or not rr1.land:
+				continue
+			for nid1: int in rr1.neighbors:
+				if ca != null:
+					break
+				var rr2: RegionState = border_world.region(nid1)
+				if rr2 != null and rr2.land:
+					for c2: CivilizationState in border_world.alive_civs():
+						if c2.id == c1.id:
+							continue
+						rr1.owner = c1.id
+						rr2.owner = c2.id
+						if not border_world.shared_border_regions(c1.id, c2.id).is_empty():
+							ca = c1
+							cb = c2
+							break
+	if ca != null:
+		for r4: RegionState in border_world.regions:
+			if r4.land and (r4.owner == ca.id or (r4.settlement_id >= 0 and border_world.settlement(r4.settlement_id) != null and border_world.settlement(r4.settlement_id).civ_id == ca.id)):
+				r4.erosion = 0.9
+				r4.pollution = 0.5
+				r4.water_table = 0.05
+				r4.water = 0.05
+				r4.vegetation = 0.08
+		var dip: float = PlanetSim.diplomacy_environment_delta(border_world, ca, cb)
+		_ok(dip < -0.1, "environmental scarcity on a shared border strains diplomacy (%.2f)" % dip)
+	else:
+		_ok(false, "test world has two neighbouring civilizations for scarcity diplomacy")
+	var build_civ: CivilizationState = w.alive_civs()[0]
+	for r5: RegionState in w.regions:
+		if r5.land:
+			r5.snow = 0.0
+			r5.wind = 0.2
+			r5.anomaly = ""
+	var build_clean: float = PlanetSim.construction_factor(w, build_civ)
+	for sid: int in build_civ.settlement_ids:
+		var bs: SettlementState = w.settlement(sid)
+		if bs != null:
+			var br: RegionState = w.region(bs.region_id)
+			if br != null and br.land:
+				br.snow = 0.9
+				br.wind = 0.9
+				break
+	var build_bad: float = PlanetSim.construction_factor(w, build_civ)
+	_ok(build_bad < build_clean and build_bad >= float(PlanetSim.WEATHER["construction_min"]), "snow and wind slow construction of great works (%.2f vs %.2f)" % [build_bad, build_clean])
+	var gt_world: WorldState = WorldState.from_dict(w.to_dict())
+	var gt_civ: CivilizationState = gt_world.alive_civs()[0]
+	for tid: String in GameData.technologies:
+		gt_civ.techs[tid] = true
+	gt_civ.mastery_event_id = 0
+	gt_civ.active_great_work = "grand_trunk_rail"
+	gt_civ.great_work_progress = 0.0
+	for sid: int in gt_civ.settlement_ids:
+		var gs: SettlementState = gt_world.settlement(sid)
+		if gs != null:
+			var gr: RegionState = gt_world.region(gs.region_id)
+			if gr != null and gr.land:
+				gr.snow = 0.0
+				gr.wind = 0.2
+				gr.anomaly = ""
+	var gt_clean: float = ProgressSim.monthly_progress(gt_world, gt_civ)
+	for sid: int in gt_civ.settlement_ids:
+		var gs2: SettlementState = gt_world.settlement(sid)
+		if gs2 != null:
+			var gr2: RegionState = gt_world.region(gs2.region_id)
+			if gr2 != null and gr2.land:
+				gr2.snow = 0.99
+				gr2.wind = 0.99
+	var gt_snow: float = ProgressSim.monthly_progress(gt_world, gt_civ)
+	var gt_prog0: float = gt_civ.great_work_progress
+	ProgressSim.simulate_month(gt_world)
+	var gt_step: float = gt_civ.great_work_progress - gt_prog0
+	gt_civ.great_work_progress = 0.0
+	var gt_god: Dictionary = ProgressSim.add_progress(gt_world, gt_civ, 5.0, 0)
+	var gt_god_amt: float = float(gt_god.get("progress", 0.0))
+	_ok(gt_snow < gt_clean and absf(gt_step - gt_snow) < 0.05 and absf(gt_god_amt - 5.0) < 0.001, "snow and wind slow real monthly Great Work progress, but God inspiration progress is not reduced")
+	# A simulated year keeps weather, snow, vegetation and wildlife moving together.
+	var year_w: WorldState = WorldState.from_dict(w.to_dict())
+	w.month = 0
+	year_w.month = 0
+	var temp_min: float = 999.0
+	var temp_max: float = -999.0
+	var sample_n: int = 0
+	for _mi: int in range(12):
+		Simulation.advance_month(year_w)
+		var t_sum: float = 0.0
+		var t_n: int = 0
+		for r6: RegionState in year_w.regions:
+			if r6.land:
+				t_sum += r6.temp_current
+				t_n += 1
+		if t_n > 0:
+			var t_avg: float = t_sum / float(t_n)
+			temp_min = minf(temp_min, t_avg)
+			temp_max = maxf(temp_max, t_avg)
+			sample_n = t_n
+	_ok(sample_n > 0 and temp_max - temp_min > 1.0, "seasonal temperature shifts across the year (%.1f to %.1f)" % [temp_min, temp_max])
+	var planet_ok: bool = true
+	for key: String in ["wildlife_index", "vegetation_index", "erosion_index", "water_index", "snow_index"]:
+		var v: float = float(year_w.planet.get(key, -1.0))
+		if v < 0.0 or v > 1.0:
+			planet_ok = false
+	_ok(planet_ok, "planet indices stay in range after simulation")
+	# Save roundtrip keeps all new fields; legacy saves are backfilled.
+	var snap: Dictionary = w.to_dict()
+	var loaded: WorldState = WorldState.from_dict(snap)
+	var roundtrip_ok: bool = absf(float(loaded.planet.get("wildlife_index", -9.0)) - float(w.planet.get("wildlife_index", 0.0))) < 0.0001
+	var check_r: RegionState = null
+	for r8: RegionState in w.regions:
+		if r8.land:
+			check_r = r8
+			break
+	var load_r: RegionState = loaded.region(check_r.id) if check_r != null else null
+	if check_r != null and load_r != null:
+		roundtrip_ok = roundtrip_ok and absf(load_r.vegetation - check_r.vegetation) < 0.0001 and absf(load_r.water_table - check_r.water_table) < 0.0001 and absf(float(load_r.wildlife.get("grazers", 0.0)) - float(check_r.wildlife.get("grazers", 0.0))) < 0.0001 and load_r.weather == check_r.weather and absf(load_r.erosion - check_r.erosion) < 0.0001
+	PlanetSim.ensure_world(loaded)
+	var after_ensure_ok: bool = load_r != null and check_r != null and absf(load_r.vegetation - check_r.vegetation) < 0.0001 and absf(load_r.snow - check_r.snow) < 0.0001 and load_r.weather == check_r.weather
+	_ok(roundtrip_ok and after_ensure_ok, "planet, weather, ecology and wildlife survive save/load and modern load does not mutate them")
+	var legacy: Dictionary = w.to_dict()
+	legacy.erase("planet")
+	var legacy_regions: Array = legacy.get("regions", []) as Array
+	for rd_var: Variant in legacy_regions:
+		if typeof(rd_var) == TYPE_DICTIONARY:
+			var rd: Dictionary = rd_var
+			for key2: String in ["snow", "wind", "weather", "weather_intensity", "vegetation", "vegetation_climax", "erosion", "water_table", "wildlife", "wildlife_health", "habitat_health", "eco_cooldown", "discovery_cooldown", "eco_stage", "eco_event_year", "eco_event_id"]:
+				rd.erase(key2)
+	var legacy_world: WorldState = WorldState.from_dict(legacy)
+	PlanetSim.ensure_world(legacy_world)
+	var legacy_ok: bool = not legacy_world.planet.is_empty()
+	for r9: RegionState in legacy_world.regions:
+		if r9.land:
+			if r9.vegetation_climax <= 0.0 or not r9.wildlife.has("grazers") or r9.weather == "":
+				legacy_ok = false
+			break
+	_ok(legacy_ok, "legacy saves without planet fields are backfilled with climate climax, weather and wildlife")
+	# God tools seed wildlife, restore ecology and initialise raised land.
+	var gw: WorldState = WorldGen.generate(24680, {"size": "small", "mode": "god"})
+	var god_r: RegionState = null
+	for cand: RegionState in gw.regions:
+		if cand.land:
+			god_r = cand
+			break
+	_ok(god_r != null, "God Mode planet test world has land")
+	if god_r != null:
+		for sp5: String in PlanetSim.SPECIES:
+			god_r.wildlife[sp5] = 0.0
+		var seed_res: Dictionary = GodMode.terraform(gw, god_r.id, "seed_wildlife")
+		var seeded_total: float = 0.0
+		for sp6: String in PlanetSim.SPECIES:
+			seeded_total += float(god_r.wildlife.get(sp6, 0.0))
+		_ok(bool(seed_res.get("ok", false)) and seeded_total > 0.1 and god_r.eco_stage == "healthy", "God Mode Seed Wildlife restores real populations and habitat health")
+		god_r.soil_health = 0.25
+		god_r.erosion = 0.8
+		god_r.vegetation = 0.05
+		god_r.forest = 0.05
+		god_r.eco_stage = "degraded"
+		god_r.eco_cooldown = 40
+		god_r.eco_event_id = 99
+		var restore_res: Dictionary = GodMode.terraform(gw, god_r.id, "restore_ecology")
+		_ok(bool(restore_res.get("ok", false)) and god_r.soil_health >= 0.99 and god_r.erosion <= 0.01 and god_r.vegetation > 0.1 and god_r.eco_stage == "healthy" and god_r.eco_cooldown == 0 and god_r.eco_event_id == 0, "God Mode Restore Ecology repairs soil, water, woodland and habitat state")
+		var water_rid: int = -1
+		for cand2: RegionState in gw.regions:
+			if not cand2.land:
+				for nid2: int in cand2.neighbors:
+					var nn: RegionState = gw.region(nid2)
+					if nn != null and nn.land:
+						water_rid = cand2.id
+						break
+			if water_rid >= 0:
+				break
+		if water_rid >= 0:
+			var raised: Dictionary = GodMode.terraform(gw, water_rid, "make_land")
+			var raised_r: RegionState = gw.region(water_rid)
+			_ok(bool(raised.get("ok", false)) and raised_r.land and raised_r.vegetation_climax > 0.0 and raised_r.weather != "" and raised_r.wildlife.has("grazers"), "God Mode Raise Land initialises a living ecosystem on the new district")
+		else:
+			_ok(false, "God Mode planet test world has coastal water for raised land")
+
 
 
 func _find_connected_settlement_pair(world: WorldState) -> Array:
@@ -4578,9 +5174,9 @@ func _test_realism_docs() -> void:
 		"%d-row number table" % actual.size(),
 		"%d stored formula samples" % samples_parsed.size(),
 		"98-check realism-doc group",
-		"# 1260 data",
-		"**1260 passed, 0 failed**",
-		"1222 fast checks plus 38",
+		"# 1308 data",
+		"**1308 passed, 0 failed**",
+		"1267 fast checks plus 41",
 		"**233 checks**",
 	]
 	var readme_missing: Array[String] = []

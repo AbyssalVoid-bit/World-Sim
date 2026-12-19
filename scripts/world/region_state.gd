@@ -34,6 +34,23 @@ var anomaly_event: int = 0
 var disaster_cooldown: int = 0
 var temp_current: float = 12.0
 var rain_current: float = 0.0
+# Dynamic planet fields (PlanetSim): local weather and ecology.
+var snow: float = 0.0
+var wind: float = 0.4
+var weather: String = "clear"
+var weather_intensity: float = 0.0
+var vegetation: float = 0.0
+var vegetation_climax: float = 0.0
+var erosion: float = 0.0
+var water_table: float = 0.5
+var wildlife: Dictionary = {}
+var wildlife_health: float = 1.0
+var habitat_health: float = 0.0
+var eco_cooldown: int = 0
+var discovery_cooldown: int = 0
+var eco_stage: String = ""
+var eco_event_year: int = -999
+var eco_event_id: int = 0
 var owner_history: Array[Dictionary] = []
 var was_settled: bool = false
 var occupied_from: int = -1
@@ -85,7 +102,14 @@ func to_dict() -> Dictionary:
 		"anomaly": anomaly, "anomaly_months": anomaly_months,
 		"anomaly_severity": anomaly_severity, "anomaly_event": anomaly_event,
 		"disaster_cooldown": disaster_cooldown, "temp_current": temp_current,
-		"rain_current": rain_current, "owner_history": owner_history.duplicate(true),
+		"rain_current": rain_current, "snow": snow, "wind": wind, "weather": weather,
+		"weather_intensity": weather_intensity, "vegetation": vegetation,
+		"vegetation_climax": vegetation_climax, "erosion": erosion, "water_table": water_table,
+		"wildlife": wildlife.duplicate(true), "wildlife_health": wildlife_health,
+		"habitat_health": habitat_health, "eco_cooldown": eco_cooldown,
+		"discovery_cooldown": discovery_cooldown, "eco_stage": eco_stage,
+		"eco_event_year": eco_event_year, "eco_event_id": eco_event_id,
+		"owner_history": owner_history.duplicate(true),
 		"was_settled": was_settled, "occupied_from": occupied_from,
 		"occupied_year": occupied_year
 	}
@@ -130,6 +154,26 @@ static func from_dict(d: Dictionary) -> RegionState:
 	r.disaster_cooldown = int(d.get("disaster_cooldown", 0))
 	r.temp_current = float(d.get("temp_current", r.temperature))
 	r.rain_current = float(d.get("rain_current", r.rainfall / 12.0))
+	r.snow = float(d.get("snow", 0.0))
+	r.wind = float(d.get("wind", 0.4))
+	r.weather = str(d.get("weather", "clear"))
+	r.weather_intensity = float(d.get("weather_intensity", 0.0))
+	r.vegetation = float(d.get("vegetation", 0.0))
+	r.vegetation_climax = float(d.get("vegetation_climax", 0.0))
+	r.erosion = float(d.get("erosion", 0.0))
+	r.water_table = clampf(float(d.get("water_table", 0.5)), 0.0, 1.0)
+	r.wildlife = {}
+	var raw_wild: Variant = d.get("wildlife", {})
+	if typeof(raw_wild) == TYPE_DICTIONARY:
+		for wk: Variant in raw_wild:
+			r.wildlife[str(wk)] = float(raw_wild[wk])
+	r.wildlife_health = clampf(float(d.get("wildlife_health", 1.0)), 0.0, 1.0)
+	r.habitat_health = clampf(float(d.get("habitat_health", 0.0)), 0.0, 1.0)
+	r.eco_cooldown = int(d.get("eco_cooldown", 0))
+	r.discovery_cooldown = int(d.get("discovery_cooldown", 0))
+	r.eco_stage = str(d.get("eco_stage", ""))
+	r.eco_event_year = int(d.get("eco_event_year", -999))
+	r.eco_event_id = int(d.get("eco_event_id", 0))
 	r.owner_history.clear()
 	for h: Variant in d.get("owner_history", []):
 		if typeof(h) == TYPE_DICTIONARY:

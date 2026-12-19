@@ -37,6 +37,9 @@ static func advance_month(world: WorldState) -> void:
 	EnvironmentSim.monthly_step(world)
 	if Prof.enabled: Prof.add("sim.env", _pt)
 	_pt = Time.get_ticks_usec() if Prof.enabled else 0
+	PlanetSim.monthly_step(world)
+	if Prof.enabled: Prof.add("sim.planet", _pt)
+	_pt = Time.get_ticks_usec() if Prof.enabled else 0
 	EconomySim.simulate_month(world)
 	if Prof.enabled: Prof.add("sim.economy", _pt)
 	_pt = Time.get_ticks_usec() if Prof.enabled else 0

@@ -2100,3 +2100,97 @@ inspector/panel wiring and button handlers; this pass did not visually inspect t
 politics, Military organization, Army or diplomacy subjection UI in a browser (the preview was
 verified with an HTTP 200 load only). The rebuilt Windows ZIP was not run on Windows. Statecraft
 remains an aggregate, rule-based layer (see `docs/REALISM.md` section 14 for model limits).
+## 18. Dynamic planet, ecology, weather and natural world verification (Prompt 5)
+
+**Scope.** A new `scripts/simulation/planet_sim.gd` (`PlanetSim`) layer adds local snow, wind,
+weather conditions and intensity, seasonal vegetation, water tables, erosion, habitat quality,
+four wildlife groups (grazers, predators, birds, fish) with feeding, reproduction, predation,
+movement and seasonal bird migration, forest regeneration and fuel/field deforestation,
+desertification, crop blight, wildlife plague, severe blizzards, dust storms and technology-linked
+resource discoveries. Weather, soil, plant cover, forage, hardship, migration quality, freight and
+construction feed real economy yields, food needs, development services, opinion, diplomacy,
+Great Work monthly progress and religion: extreme environmental hardship turns a realm toward
+clergy and lowers secularism, and blights, plagues, ecosystem strain and recovery record faith
+rites in each religion's environmental rites. New fields serialize in `RegionState`,
+`WorldState.planet` and religion dictionaries; legacy saves backfill them. No new RNG stream was
+added: all planet rolls are deterministic hash rolls.
+Inspector cards, climate/environment map tooltips and God Mode (`Seed Wildlife`,
+`Restore Ecology`, raised-land ecology) expose and control the layer.
+
+**Measured verification (Godot 4.8 Stable, Linux headless).**
+- Full suite: `tests/run_tests.gd` exit 0, **1308 passed, 0 failed** in 412.2 s (1267 fast checks
+  plus 41 soak checks: 12 local checks per profile and 5 cross-seed checks). The new 45-check
+  planet group sits inside the fast count.
+- Fast suite (`-- --no-soak`): **1267 passed, 0 failed** in 40.8 s.
+- Deep system tests: `deep_sim_tests.gd` **233 passed, 0 failed**.
+- UI smoke: exit 0, **0 errors**, 11 manage actions checked (tax, focus, build, infra,
+  law:grain_dole, reform:monarchy, gift, tributary, release_subject, found, great_work).
+- God UI smoke: exit 0, **0 errors**, `year=3 civs=6`.
+- 3D smoke: `world3d_smoke: PASS` (terrain_ready=true, built=true, 55,596 terrain triangles,
+  8,150 vegetation instances, 4 settlements, 37 characters, 17 river districts).
+
+**Historical soak results (400 years per profile, final code).**
+
+| Profile | Population | Living realms | Cities at end (ever) | Max settlement | Wars declared / concluded | Last-century wars / treaties | Great Works held / active | Full tree year | All checks |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| small_harsh (seed 4242) | 37,099 | 4 | 11 (11) | 6,572 | 22 / 22 | 4 / 15 | 24 / 3 | 234 | pass |
+| small_gentle (seed 777) | 24,540 | 2 | 12 (12) | 2,568 | 43 / 43 | 5 / 8 | 13 / 1 | 229 | pass |
+| large_harsh (seed 2027) | 23,054 | 3 | 5 (8) | 1,577 | 40 / 40 | 9 / 13 | 19 / 2 | 229 | pass |
+
+Worker times were 306.1 s, 273.7 s and 365.8 s on 2 VM CPUs; soak wall time 370.0 s. Every
+profile passed all 12 local checks (including the new planet check) and the aggregate passed
+all 5 cross-seed checks. Planet counters at year 400:
+
+| Profile | Wildlife | Vegetation | Erosion | Water | Snow | Blights | Wildlife plagues | Severe weather | Discoveries | Migrations | Degraded / recovered | Forage relief |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| small_harsh | 0.52 | 0.51 | 0.34 | 0.81 | 0.14 | 10 | 1 | 5 | 4 | 17 | 0 / 0 | 620 |
+| small_gentle | 0.51 | 0.51 | 0.21 | 0.81 | 0.12 | 8 | 0 | 2 | 2 | 4 | 0 / 0 | 1.2 |
+| large_harsh | 0.53 | 0.56 | 0.28 | 0.82 | 0.04 | 11 | 2 | 0 | 6 | 20 | 0 / 0 | 0.0 |
+
+Crop blights, wildlife plagues, severe weather, discoveries and bird migrations all arose from
+district conditions and recorded linked causes. Forage relief was material in the harsh frontier
+profile (620 nutrition units) and negligible in the gentle and large profiles. No district crossed
+the desertification or recovery thresholds in these three seeds during 400 years; both paths are
+covered by focused tests.
+
+**Balance and soak findings fixed during verification.**
+- Ordinary seasons leave economic multipliers neutral; only deep snow, gales, heavy erosion,
+  extreme cold, severe plant loss, drought/heat and degraded water trigger the planet modifiers.
+  Event chances were calibrated so weather-driven events are real but rare.
+- The new environmental pressures changed long-run histories and kept the two larger profiles from
+  reaching the old 2,000-person City tier. The City tier now starts at 1,200 people (Town stays at
+  900), and all three profiles reach cities.
+- AI Great Works finished too early or left no late completion once the planet layer changed
+  histories. AI courts now rest 45 months between completed works (after the 12-year mastery
+  planning interval), the 1.22 pace multiplier stays, and a capstone at 90% or more built gains a
+  2.0 final-push multiplier. All profiles now hold active works at year 400 and record at least
+  one completion after year 375, with diverse prestige.
+- Audit corrections before commit: the weather construction multiplier now runs in the real
+  monthly Great Work path (`ProgressSim.monthly_progress`, except during a capstone's final
+  push) and no longer slows God Mode inspiration (`ProgressSim.add_progress`); crop blight,
+  wildlife plague (`spawn_wildlife_plague` records packed density before the die-off), ecosystem
+  strain, recovery and desertification draw recorded faith rites; recovered land can fall under
+  strain again after a later collapse; and the religion hardship link uses an extreme threshold
+  (index above 0.80) so ordinary campaigns do not shift. Focused checks cover the monthly
+  Great Work path end to end, God inspiration, faith rites and hardship-driven religiosity.
+- Integration checks cover weather/soil yield factors, snow/wind/erosion transport and
+  construction slowdown, winter food need, forage relief, development water/health effects,
+  hardship opinion issues, shared-border scarcity in diplomacy, degraded-land migration quality,
+  blight/plague/blizzard/dust-storm/discovery event paths, 12-month seasonal simulation, exact
+  save round-trip with legacy backfill, and God Mode seed/restore/terraform tools.
+
+**Exports and preview.**
+- Web export: `python3 dev_server.py --build-only` exit 0; `build/web/index.html` (5,441 B),
+  `index.js` (282,807 B), `index.wasm` (32,012,415 B), `index.pck` (2,384,412 B).
+- Preview: `bash start_preview.sh` exit 0; `/healthz` returned `ok`, port 3000 returned HTTP 200
+  at `http://127.0.0.1:3000/` and the preview panel opened the site.
+- Windows ZIP: `tools/package_windows.py` exit 0; `Worldseed-Windows-x64.zip` is 37.9 MiB
+  (39,792,417 bytes) with SHA-256
+  `530e64ce1117771975df85244a4e83e3be910b26dcdfd0cceb80b693f22da5c4` and a matching
+  `.sha256` file. The packager checked the PE header and the 2,384,412-byte embedded PCK.
+
+**Limits.** The cloud VM has no GPU or display. UI smoke and God UI smoke are headless checks of
+inspector/panel wiring and button handlers. This pass did not visually inspect the new Inspector
+weather/ecology/wildlife cards, map tooltips or God buttons in a browser, and the rebuilt Windows
+ZIP was not run on Windows. Wildlife is four aggregate groups per district, groundwater is one
+scalar, and desertification is a threshold biome shift (see `docs/REALISM.md` section 15).

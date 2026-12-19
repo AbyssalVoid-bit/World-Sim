@@ -105,6 +105,18 @@ an internet connection. Keep the files together in one folder.
   woodland, burning up to 3 more districts and 2 borders with linked causal events; burning
   districts carry flame and smoke columns in the 3D world. God Mode's **Wildfire** tool
   ignites a real spreading fire.
+- **A living planet of weather, wildlife and ecosystems.** Seasons, rain and temperature now
+  drive local snow, wind and weather conditions that cut farm yields, raise winter food needs,
+  slow extraction, freight and Great Works, and close snowbound roads. Every district carries
+  seasonal plant cover, groundwater, erosion and habitat health; forests regrow and are cut for
+  fuel and fields, bare slopes wash away, dry overworked grassland can turn to desert, and
+  recovery is recorded in the chronicle. Grazers, predators, birds and fish feed, breed, hunt,
+  spread to neighbouring habitat, migrate with the seasons and suffer crowding plagues;
+  wildlife softens food shortages through bounded forage. Blizzards, dust storms, crop blight,
+  wildlife disease and technology-linked mineral discoveries arise from real conditions and
+  name their causes. Environmental hardship lowers opinion and turns realms toward clergy,
+  scarcity strains shared borders, blights and plagues draw recorded faith rites, and God Mode
+  can seed wildlife, restore ecology or raise living land.
 - **A causal chronicle.** Every event states what happened, where, when, who was involved, why
   it happened (with clickable earlier entries), what happened at once, and what followed.
 - **A living 3D world.** The map is a real lit 3D scene: terrain built from district data
@@ -287,13 +299,13 @@ window.
 The repository ships five headless Godot test entry points:
 
 ```bash
-# 1260 data, simulation, causality, economy, diplomacy, war, armies, civil wars, Great Works,
+# 1308 data, simulation, causality, economy, diplomacy, war, armies, civil wars, Great Works,
 # monuments, crown ambitions, citizen life, determinism, save integrity, realism-doc, save/load
 # and 400-year soak checks (the soak runs three seeded 400-year worlds in parallel and took about
-# 1.5–2 minutes on the shared VM)
+# about 6 minutes on the shared VM)
 godot --headless --path . --script res://tests/run_tests.gd
 
-# Quick run without the soak during development (about 15–25 seconds)
+# Quick run without the soak during development (about 30–40 seconds)
 godot --headless --path . --script res://tests/run_tests.gd -- --no-soak
 
 # Boots the real Main scene in an isolated test save folder, opens every dialog, switches roles,
@@ -316,8 +328,8 @@ godot --headless --path . --script res://tests/perf_bench.gd
 
 See `docs/PERF_REPORT.md` for measured before/after results and the profiling method.
 
-Current result on Godot 4.8 Stable (Linux): **1260 passed, 0 failed** (1222 fast checks plus 38
-soak checks, about 2–5 minutes on the shared VM), deep-system tests pass (**233 checks**), UI smoke
+Current result on Godot 4.8 Stable (Linux): **1308 passed, 0 failed** (1267 fast checks plus 41
+soak checks, about 6–7 minutes on the shared VM), deep-system tests pass (**233 checks**), UI smoke
 and God UI smoke exit with **0 errors**. The suite covers:
 
 - data pack integrity and cross-references;

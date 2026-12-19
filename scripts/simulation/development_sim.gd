@@ -126,12 +126,13 @@ static func calculate_services(world: WorldState, s: SettlementState) -> Diction
 		drought_hit = 0.34 * r.anomaly_severity * (1.0 - clampf(float(mods.get("drought_resistance", 0.0)), 0.0, 0.75) * 0.25)
 	elif r.anomaly == "flood":
 		drought_hit = -0.05 * r.anomaly_severity
-	var water: float = clampf(r.water + water_flat + float(mods.get("water_efficiency", 0.0)) * 0.15 - drought_hit, 0.02, 1.25)
+	var water_bonus: float = -0.10 * clampf((0.25 - PlanetSim.water_availability(r)) / 0.25, 0.0, 1.0)
+	var water: float = clampf(r.water + water_flat + float(mods.get("water_efficiency", 0.0)) * 0.15 - drought_hit + water_bonus, 0.02, 1.25)
 	# Housing pressure and public health
 	var housing_ratio: float = clampf(housing / maxf(s.population, 1.0), 0.0, 1.5)
 	var crowding_penalty: float = clampf((1.0 - housing_ratio) * 0.22, 0.0, 0.22)
 	var health: float = 0.32 + health_flat + float(mods.get("health", 0.0)) + (water - 0.5) * 0.18
-	health -= r.pollution * 0.28 + crowding_penalty
+	health -= r.pollution * 0.28 + crowding_penalty + clampf(maxf(0.0, r.erosion - 0.60) * 0.06 + maxf(0.0, r.snow - 0.60) * 0.02, 0.0, 0.03)
 	if s.epidemic_months > 0:
 		health -= 0.2 * s.epidemic_severity
 	health += 0.06 * civ.stability
@@ -159,7 +160,7 @@ static func calculate_services(world: WorldState, s: SettlementState) -> Diction
 	s.labor_demand = s.jobs_total
 	s.labor_shortage = clampf((s.jobs_total - s.workforce) / maxf(s.jobs_total, 1.0), 0.0, 1.0)
 	_allocate_labor(s)
-	s.freight_capacity = LogisticsSim.freight_capacity_for(s, civ)
+	s.freight_capacity = LogisticsSim.freight_capacity_for(s, civ) * PlanetSim.transport_factor(r)
 	var base_wage: float = s.avg_wage if s.avg_wage > 0.0 else 1.0
 	s.sector_wages = {
 		"farm": base_wage * 0.85, "extract": base_wage * 0.95, "industry": base_wage * 1.15,

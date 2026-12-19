@@ -52,6 +52,8 @@ var religions: Array[Dictionary] = []
 var next_religion_id: int = 1
 var next_citizen_id: int = 1
 var last_emergence_year: int = -99
+# Dynamic planet state and summary indices (PlanetSim).
+var planet: Dictionary = {}
 var rng_states: Dictionary = {}
 var _rngs: Dictionary = {}
 var _trade_partners: Dictionary = {}
@@ -708,7 +710,7 @@ func to_dict() -> Dictionary:
 		"first_buildings": first_buildings.duplicate(true),
 		"religions": religions.duplicate(true), "next_religion_id": next_religion_id,
 		"next_citizen_id": next_citizen_id, "last_emergence_year": last_emergence_year,
-		"rng_states": rng_states.duplicate(true)
+		"planet": planet.duplicate(true), "rng_states": rng_states.duplicate(true)
 	}
 
 
@@ -969,6 +971,11 @@ static func from_dict(d: Dictionary) -> WorldState:
 	w.next_religion_id = int(d.get("next_religion_id", w.religions.size() + 1))
 	w.next_citizen_id = int(d.get("next_citizen_id", 1))
 	w.last_emergence_year = int(d.get("last_emergence_year", -99))
+	w.planet = {}
+	var raw_planet: Variant = d.get("planet", {})
+	if typeof(raw_planet) == TYPE_DICTIONARY:
+		for pk: Variant in raw_planet:
+			w.planet[str(pk)] = raw_planet[pk]
 	w.rng_states = {}
 	for k: Variant in d.get("rng_states", {}):
 		w.rng_states[str(k)] = str(d["rng_states"][k])

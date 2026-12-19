@@ -1223,6 +1223,38 @@ static func run_profile(profile_index: int) -> Dictionary:
 			local_market_years, no_partner_years, max_no_partner_streak, no_partner_final, unrouted_hungry_years, max_unrouted_hungry_streak, isolated_unfed_years,
 			"" if market_bad.is_empty() else "; " + _join_limited(market_bad)])
 
+	# 8b. Living planet: weather, ecology, wildlife and cause-driven natural events.
+	var planet_bad: Array[String] = []
+	var p_wild: float = float(world.planet.get("wildlife_index", 0.0))
+	var p_veg: float = float(world.planet.get("vegetation_index", 0.0))
+	var p_ero: float = float(world.planet.get("erosion_index", 0.0))
+	var p_water: float = float(world.planet.get("water_index", 0.0))
+	if p_wild < 0.05 or p_wild > 1.0:
+		planet_bad.append("wildlife index %.2f" % p_wild)
+	if p_veg < 0.05 or p_veg > 1.0:
+		planet_bad.append("vegetation index %.2f" % p_veg)
+	if p_ero < 0.0 or p_ero > 1.0:
+		planet_bad.append("erosion index %.2f" % p_ero)
+	if p_water < 0.15 or p_water > 1.0:
+		planet_bad.append("water index %.2f" % p_water)
+	var planet_event_total: int = int(world.planet.get("blights", 0)) + int(world.planet.get("wildlife_plagues", 0)) + int(world.planet.get("severe_weather", 0)) + int(world.planet.get("discoveries", 0)) + int(world.planet.get("migrations", 0)) + int(world.planet.get("degraded_regions", 0)) + int(world.planet.get("recovered_regions", 0))
+	if planet_event_total < 1:
+		planet_bad.append("no planet events recorded")
+	var planet_region_bad: int = 0
+	for rp: RegionState in world.regions:
+		if not rp.land:
+			continue
+		if rp.weather == "" or rp.vegetation < 0.0 or rp.vegetation > 1.0 or rp.erosion < 0.0 or rp.erosion > 1.0 or rp.water_table < 0.0 or rp.water_table > 1.0 or rp.wildlife_health < 0.0 or rp.wildlife_health > 1.0:
+			planet_region_bad += 1
+	if planet_region_bad > 0:
+		planet_bad.append("%d districts with invalid planet fields" % planet_region_bad)
+	_add_check(checks, "planet ecology, weather and wildlife stay alive with cause-driven events", planet_bad.is_empty(),
+		"wildlife %.2f, vegetation %.2f, erosion %.2f, water %.2f, snow %.2f; events: blights=%d plagues=%d severe=%d discoveries=%d migrations=%d degraded=%d recovered=%d forage=%.0f%s" % [
+			p_wild, p_veg, p_ero, p_water, float(world.planet.get("snow_index", 0.0)), int(world.planet.get("blights", 0)), int(world.planet.get("wildlife_plagues", 0)),
+			int(world.planet.get("severe_weather", 0)), int(world.planet.get("discoveries", 0)), int(world.planet.get("migrations", 0)), int(world.planet.get("degraded_regions", 0)),
+			int(world.planet.get("recovered_regions", 0)), float(world.planet.get("forage_relief", 0.0)),
+			"" if planet_bad.is_empty() else "; " + _join_limited(planet_bad, 4)])
+
 	# 9. Chronicle growth and causal integrity.
 	var chron_bad: Array[String] = []
 	if not event_problems.is_empty():
@@ -1308,6 +1340,7 @@ static func run_profile(profile_index: int) -> Dictionary:
 		"causal_chains_2": int(causal["chain2"]), "causal_chains_3": int(causal["chain3"]),
 		"event_type_counts": event_type_counts,
 		"treasury_end_max": _max_treasury(world),
+		"planet": world.planet.duplicate(true),
 		"digest": final_digest, "json_digest": final_json_digest,
 	}
 	if profile_index == 0:

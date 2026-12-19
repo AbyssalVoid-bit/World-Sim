@@ -104,7 +104,7 @@ var monuments: Array[String] = []
 func tier_for_population(pop: float) -> String:
 	if pop >= 6000.0:
 		return "Metropolis"
-	if pop >= 2000.0:
+	if pop >= 1200.0:
 		return "City"
 	if pop >= 900.0:
 		return "Town"

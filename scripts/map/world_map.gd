@@ -3939,10 +3939,13 @@ func _draw_tooltip() -> void:
 						var c2: CivilizationState = world.civ(r.owner)
 						lines.append({"text": "%s · %d districts · stability %d%%" % [GameData.government_name(c2.government), world.region_count(c2.id), int(round(c2.stability * 100.0))], "size": 11, "display": false, "color": UITheme.dim()})
 				"climate":
-					lines.append({"text": "%d°C · %d mm rain per year" % [int(round(r.temperature)), int(round(r.rainfall))], "size": 11, "display": false, "color": UITheme.info()})
+					lines.append({"text": "%d°C · %d mm rain per year · %s" % [int(round(r.temperature)), int(round(r.rainfall)), PlanetSim.weather_label(r.weather)], "size": 11, "display": false, "color": UITheme.info()})
+					lines.append({"text": "Snow %d%% · wind %d%% · %s" % [int(round(r.snow * 100.0)), int(round(r.wind * 100.0)), PlanetSim.season_label(world)], "size": 11, "display": false, "color": UITheme.info()})
 				"environment":
 					lines.append({"text": "Soil %d%% · Forest %d%% · Pollution %d%%" % [int(round(r.soil_health * 100.0)), int(round(r.forest * 100.0)), int(round(r.pollution * 100.0))], "size": 11, "display": false, "color": UITheme.good()})
 					lines.append({"text": "Ground moisture %d%% · fire danger %d%%" % [int(round(r.moisture * 100.0)), int(round(EnvironmentSim.wildfire_danger_for(r.moisture) * 100.0))], "size": 11, "display": false, "color": UITheme.info()})
+					lines.append({"text": "Plant cover %d%% · erosion %d%% · water table %d%%" % [int(round(r.vegetation * 100.0)), int(round(r.erosion * 100.0)), int(round(r.water_table * 100.0))], "size": 11, "display": false, "color": UITheme.good()})
+					lines.append({"text": "Wildlife: " + PlanetSim.wildlife_summary(r), "size": 11, "display": false, "color": UITheme.accent()})
 					if r.anomaly != "":
 						lines.append({"text": "%s (%d months left)" % [r.anomaly_display(), r.anomaly_months], "size": 11, "display": false, "color": UITheme.bad()})
 				"resources":

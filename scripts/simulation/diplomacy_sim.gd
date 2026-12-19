@@ -282,6 +282,11 @@ static func update_relation(world: WorldState, civ: CivilizationState, other: Ci
 			var threat: float = clampf((ratio - 1.0) * 4.0, 1.0, 12.0)
 			target -= threat
 			reasons.append("Stronger neighbor (%s) (−%d)" % [other.name, int(round(threat))])
+	# Environmental scarcity across a shared border strains relations.
+	var eco_delta: float = PlanetSim.diplomacy_environment_delta(world, civ, other)
+	if absf(eco_delta) >= 0.1:
+		target += eco_delta
+		reasons.append("Scarcity and refugees strain the border (−%d)" % int(round(absf(eco_delta))))
 	# Leadership and goodwill
 	if other.ruler != null:
 		if other.ruler.traits.has("diplomatic"):

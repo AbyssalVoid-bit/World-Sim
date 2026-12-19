@@ -91,6 +91,20 @@ affect productivity, infrastructure, and health. Each land district stores groun
 seasonal rain, heat, rivers, and forest; dry ground raises drought and wildfire chances, wet
 ground raises flood chance, and wildfire can spread by embers into dry neighbouring woodland.
 The Environment tooltip shows ground moisture and a bounded fire-danger index.
+
+PlanetSim adds the living layer on top. Every land district tracks snow, wind, current weather
+and intensity, seasonal plant cover, a water table, erosion, habitat health and four wildlife
+groups (grazers, predators, birds, fish). Snow, wind and erosion reduce crop yields, extraction,
+freight capacity and Great Work pace; cold raises household food needs; heavy snow closes roads.
+Rain, rivers, lakes and coasts recharge groundwater while people, drought and heat draw it down.
+Bare slopes and heavy land use accelerate erosion and cut yield; plant cover, forest and soil
+conservation heal it, and dry eroded grassland can become desert. Fuelwood and field clearing
+cut forest while conservation and existing growth restore it. Wildlife feeds, reproduces, preys,
+moves to better habitat, migrates with seasons and suffers disease when crowded; shortages can
+draw bounded forage from fish, game and birds. Blizzards, dust storms, crop blight, wildlife
+plague and geology- and technology-driven mineral discoveries record structured causes.
+Environmental hardship feeds public opinion, border scarcity strains diplomacy, healthy land
+attracts migrants and God Mode exposes wildlife and ecology tools.
 Five disasters can strike regions and settlements;
 epidemics spread and fade using data-driven parameters. Volatility scales these shocks.
 
@@ -186,7 +200,8 @@ goods, workers, terrain requirements where relevant, optional technology require
   Great Work comes from `0.6 + research points × 0.10 + admin_term × 0.7`, where
   `admin_term = (1 + sum of settlement admin_efficiency) / max(1, settlement count)`;
   the monthly rate is multiplied by 1.22 so late works stay in reach
-  (capstones cap the research-point term at 5.0). Each realm
+  (capstones cap the research-point term at 5.0, and a capstone at 90% or more built gains a
+  2.0 final-push multiplier). Each realm
   works on one project at a time. Starting costs gold (scaled by settlement count, with a 50% public-works cost discount)
   plus pooled goods from the realm's settlements. Completion applies permanent modifiers through
   `Effects.refresh`, grants prestige, records a linked event, and can chain to the next project.
@@ -466,7 +481,8 @@ goods, workers, terrain requirements where relevant, optional technology require
   event; the agreement also records a formal "Peace pact signed" diplomacy event. War
   exhaustion, casualties, rivalry and peace terms therefore leave lasting economic,
   demographic, political and diplomatic effects instead of resetting at peace. After mastery,
-  an AI court takes a 12-year planning interval before breaking ground on its first Great Work.
+  an AI court takes a 12-year planning interval before breaking ground on its first Great Work
+  and rests 45 months between completed projects.
 
 ### 4.8 History and causality
 

@@ -18,6 +18,7 @@ const TRADITION_NAMES: Dictionary = {
 const WORK_PROGRESS: Dictionary = {
 	"base": 0.6, "research_share": 0.10, "capstone_research_cap": 5.0,
 	"capstone_effort": 6000.0, "admin_share": 0.7, "monthly_pace": 1.22,
+	"capstone_finish_threshold": 0.9, "capstone_finish_boost": 2.0,
 }
 
 
@@ -310,7 +311,19 @@ static func monthly_progress(world: WorldState, civ: CivilizationState) -> float
 			admin_sum += float(s.services.get("admin_efficiency", 1.0))
 			n += 1
 	var admin_term: float = admin_sum / float(maxi(1, n))
-	return work_progress_for(TechnologySim.research_points(world, civ), admin_term, _is_capstone(civ.active_great_work)) * float(WORK_PROGRESS["monthly_pace"])
+	var pace: float = work_progress_for(TechnologySim.research_points(world, civ), admin_term, _is_capstone(civ.active_great_work)) * float(WORK_PROGRESS["monthly_pace"])
+	# A capstone in its last tenth draws on every guild and store in a final push,
+	# pressing on through weather until it is done.
+	var final_push: bool = false
+	if _is_capstone(civ.active_great_work):
+		var def: Dictionary = GameData.great_works.get(civ.active_great_work, {})
+		var effort: float = float(def.get("effort", 0.0))
+		if effort > 0.0 and civ.great_work_progress >= effort * float(WORK_PROGRESS["capstone_finish_threshold"]):
+			pace *= float(WORK_PROGRESS["capstone_finish_boost"])
+			final_push = true
+	if not final_push:
+		pace *= PlanetSim.construction_factor(world, civ)
+	return pace
 
 
 static func simulate_month(world: WorldState) -> void:
@@ -448,6 +461,14 @@ static func _consider_start(world: WorldState, civ: CivilizationState) -> void:
 		var mev: Dictionary = Chronicle.event_by_id(world, civ.mastery_event_id)
 		if not mev.is_empty() and int(mev.get("year", 0)) > 0 and world.year - int(mev["year"]) < 12:
 			return
+		# After each completed project the court rests, surveys its works and
+			# gathers stores again before commissioning the next one (45 months).
+		if civ.last_great_work_event > 0:
+			var lev: Dictionary = Chronicle.event_by_id(world, civ.last_great_work_event)
+			if not lev.is_empty() and int(lev.get("year", 0)) > 0:
+				var done_month: int = int(lev.get("year", 0)) * 12 + int(lev.get("month", 0))
+				if world.year * 12 + world.month - done_month < 45:
+					return
 	var rng: RandomNumberGenerator = world.rng("progress")
 	var best_wid: String = ""
 	var best_score: float = 0.92

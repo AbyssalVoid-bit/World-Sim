@@ -315,7 +315,8 @@ on the number of scholars rather than one aggregate service score.
   result is multiplied by 1.22 (`WORK_PROGRESS["monthly_pace"]`) so late campaigns still see
   completions after year 375 while keeping active works at year 400. On
   capstone works the research term is capped at 5.0 so the last works of a tradition remain
-  long projects. Completion costs gold and goods up front, adds prestige, applies the work's
+  long projects, and a capstone at 90% or more built gains a 2.0 final-push multiplier so its
+  last tenth finishes while other long projects are still active. Completion costs gold and goods up front, adds prestige, applies the work's
   effects as realm modifiers, and raises a monument in the capital that stays with the place
   even if it changes hands.
 
@@ -717,9 +718,10 @@ theology. The identity story is a composed summary, not a per-year chronicle. Te
 building type; there are no cathedrals, monasteries or seminaries. Denominations arise through
 one schism path with a small pool of names. Society profiles are authored balance profiles,
 not emergent constitutions; a realm changes type only when government, class or technology
-thresholds move. The 1.22 Great Work pace multiplier is a late-game balance adjustment made
-after the new society modifiers changed long-run trajectories; it keeps completions after
-year 375 while leaving active works at year 400 across the three soak profiles.
+thresholds move. The 1.22 Great Work pace multiplier and the 1,200-person City tier are balance adjustments
+made after the new society and living-planet modifiers changed long-run trajectories; they
+keep cities and late work completions with active works at year 400 across the three soak
+profiles.
 
 **Limits.** Cultural exchange is a trait-level borrow with a small cap on stored loanwords and
 shared traditions. God Mode can transform a culture and a faith, not edit individual traits.
@@ -783,5 +785,78 @@ here.
 - **Limits.** Statecraft changes use a separate `statecraft` RNG stream for determinism.
   Existing saves load and are backfilled with councils, institutions, succession, opinion and
   readiness. An AI court takes a 12-year planning interval after mastery before commissioning
-  its first Great Work. The 400-year soak, UI smokes and export checks are reported in
-  `docs/PLAYTESTING.md`.
+  its first Great Work, then rests 45 months after each completed project. The 400-year soak,
+  UI smokes and export checks are reported in `docs/PLAYTESTING.md`.
+
+## 15. Dynamic planet, ecology, weather and natural world
+
+`scripts/simulation/planet_sim.gd` (`PlanetSim`) is a deterministic layer
+over `EnvironmentSim`'s seasons, temperature, rain, moisture, drought, flood, wildfire and
+epidemic model. It adds local weather, plant cover, erosion, groundwater, wildlife and
+cause-driven natural events, and wires them into production, household needs, development,
+migration, public opinion, diplomacy, construction and God Mode. It uses hash rolls keyed by
+world seed, year, month, region and salt, not a new RNG stream, so the save/continue timeline
+stays exact and the named RNG stream count remains 16.
+
+- **Weather and seasons.** Every land district now tracks snow (0–1, builds when the current
+  temperature is at or below 0.8 °C from rain and cold, melts above 1.5 °C), wind (0.05–1.0,
+  set by latitude, coast, mountains, season, terrain noise, and raised by storms and drought),
+  current weather label (clear, rain, snow, heat, windy, storm, drought, flood, wildfire smoke),
+  and weather intensity. Temperature, rain and seasons continue to come from the existing
+  `EnvironmentSim` climate cycle. Deep snow, gales and heavy erosion reduce agricultural output (min 0.82x),
+  raise household food need (up to 1.08x), slow extraction (min 0.84x), freight capacity
+  (min 0.90x) and Great Work construction (min 0.95x per settled district in the monthly
+  progress path, except during a capstone's final push), and very deep snow adds a real
+  `Snowbound roads` trade disruption.
+- **Ecology.** Each district has a biome climate climax, dynamic plant cover that grows toward
+  a seasonal target set by water, temperature, snow, forest shade, erosion, pollution and land
+  use, and a water table fed by rain, rivers, lakes and coasts and drawn down by population,
+  farmland, drought and heat. Bare, steep, rainy or heavily used ground erodes faster; plant
+  cover, forest and soil conservation slow erosion. Erosion above a 50% background cuts soil yield through
+  `soil_factor` (up to 25% at full erosion), and the Inspector and environment map tooltip
+  expose plant cover, erosion, water table, habitat and wildlife.
+- **Wildlife.** Grazers, predators, birds and fish live in every land district with biome
+  capacities limited by plant cover, forest, water, erosion, pollution, snow and human land
+  use. Each quarter they feed (grazers crop vegetation), reproduce logistically, prey on each
+  other, move to neighbouring habitat with room, and birds migrate toward snow-free warmer
+  districts in cold seasons; movement can produce a recorded migration event. Crowded wildlife
+  loses health and can trigger a wildlife plague. Wildlife gives a bounded forage share
+  (0.4–4% of food need) only when a settlement falls short, and improves migration appeal.
+- **Environmental change.** Deforestation comes from fuelwood use and field clearing; forest
+  regenerates through the existing environment step. When habitat quality falls below 0.27 a
+  district records an `Ecosystem under strain` event with its plant cover, forest, erosion, water
+  and pollution causes; recovery above 0.55 records an `Ecosystem recovers` event, and restored
+  land can fall under strain again after a later collapse. Grassland,
+  savanna and Mediterranean districts that become severely eroded, dry and bare convert to
+  desert (lower fertility, dry climax, 10-year cooldown) with a recorded event. Legacy saves
+  load with new fields backfilled.
+- **Natural events with causes.** Severe blizzards need cold (≤ 1 °C), snow ≥ 0.32 and wind
+  ≥ 0.46; dust storms need dry (moisture < 0.24), bare (plant cover < 0.32) land with wind
+  ≥ 0.55. Both damage infrastructure, kill people through the existing disaster death helper
+  and set the district storm anomaly. Crop blight needs cultivated fields, warmth (> 8 °C) and
+  damp weather; it adds a multi-month `Crop blight` farm disruption and reduces soil and plant
+  cover. Wildlife plague needs crowded populations at > 92% of capacity in warm conditions;
+  its recorded density cause is measured before the die-off.
+  Resource discoveries come from prospecting linked to rock potential, elevation, technology
+  and mining modifiers, add real deposits up to 0.96 richness, and raise the owner's prestige
+  and diplomatic influence. Every event records structured causes and follows existing
+  cause-driven event chains.
+- **Integration.** Weather/soil/plant factors multiply real recipe yields in `EconomySim`
+  (both plan and recipe paths); forage relief enters food consumption; weather disruptions and
+  freight capacity affect trade. `DevelopmentSim` adjusts water and health services from water
+  availability, erosion and snow. `PlanetSim.civ_environmental_hardship` lowers the economy and
+  order opinion issues in `StatecraftSim`; scarcity across a shared border lowers relations in
+  `DiplomacySim` with a stated reason; degraded land lowers migration attractiveness in
+  `PopulationSim`; snow and wind reduce Great Work monthly progress in `ProgressSim`; extreme
+  environmental hardship (index above 0.80) turns a realm toward clergy and lowers secularism in `ReligionSim`,
+  while blights, plagues, ecosystem strain and recovery draw a recorded faith rite that joins
+  the religion's environmental rites; and the Inspector, climate/environment map tooltips and God Mode
+  (`Seed Wildlife`, `Restore Ecology`, and raised land initialisation) expose the system.
+- **Where the model departs from reality.** Wildlife is four aggregate functional groups per
+  district rather than individual animals or species; blights and plagues are rule-based
+  hazard events driven by real weather, density and land-use state rather than pathogen
+  models; groundwater is one scalar per district; desertification is a threshold biome shift,
+  not a continuous soil model; wind is a local scalar, not atmospheric circulation.
+- **Limits.** No new RNG streams; events use deterministic hash rolls. The 400-year soak
+  metrics, focused 45-check planet group, UI smokes and export results are reported in
+  `docs/PLAYTESTING.md` section 18.

@@ -661,6 +661,11 @@ static func update_opinion_issues(world: WorldState, civ: CivilizationState) -> 
 		issues["ruler"] = clampf(float(issues["ruler"]) - 0.08, 0.05, 0.96)
 	if civ.war_recovery > 0.05:
 		issues["economy"] = clampf(float(issues["economy"]) - civ.war_recovery * 0.18, 0.05, 1.0)
+	# Erosion, dirty water and lost plant cover press on daily life and public opinion.
+	var env_hardship: float = maxf(0.0, PlanetSim.civ_environmental_hardship(world, civ) - 0.30)
+	if env_hardship > 0.01:
+		issues["economy"] = clampf(float(issues["economy"]) - env_hardship * 0.12, 0.05, 1.0)
+		issues["order"] = clampf(float(issues["order"]) - env_hardship * 0.04, 0.05, 1.0)
 	civ.opinion_issues = issues.duplicate(true)
 	return issues
 

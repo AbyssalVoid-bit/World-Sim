@@ -742,7 +742,8 @@ func _build_terrain_tools(world: WorldState, r: RegionState) -> void:
 		["Carve River", "river", 0.0], ["Grow Forest", "forest", 0.0], ["Bless Soil", "fertile", 0.0],
 		["Raise Land", "make_land", 0.0], ["Sink to Bay", "make_bay", 0.0], ["Wildfire", "forest_fire", 0.0],
 		["Clear Disaster", "clear_anomaly", 0.0], ["Warm +3°C", "climate", 3.0], ["Cool -3°C", "climate", -3.0],
-		["More Rain +25%", "rainfall", 0.25], ["Less Rain -25%", "rainfall", -0.25]
+		["More Rain +25%", "rainfall", 0.25], ["Less Rain -25%", "rainfall", -0.25],
+		["Seed Wildlife", "seed_wildlife", 0.0], ["Restore Ecology", "restore_ecology", 0.0]
 	]
 	var btns: Array = []
 	for o: Array in ops:

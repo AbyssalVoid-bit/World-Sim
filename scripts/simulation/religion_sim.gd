@@ -630,6 +630,10 @@ static func _update_civ_religiosity(world: WorldState, civ: CivilizationState, r
 	sec_target -= float(civ.personality.get("piety", 0.5)) * 0.16
 	if civ.food_security < 0.7 or civ.unrest > 0.5:
 		sec_target -= 0.06
+	# Extreme erosion, water loss and bare land turn the realm toward clergy.
+	var hardship: float = PlanetSim.civ_environmental_hardship(world, civ)
+	var env_strain: float = clampf((hardship - 0.80) / 0.15, 0.0, 1.0)
+	sec_target -= 0.10 * env_strain
 	civ.secularism = clampf(civ.secularism + (clampf(sec_target, 0.0, 0.9) - civ.secularism) * 0.05, 0.0, 0.95)
 	var clergy_target: float = 0.15 + float(civ.personality.get("piety", 0.5)) * 0.28
 	if is_theo:
@@ -637,6 +641,7 @@ static func _update_civ_religiosity(world: WorldState, civ: CivilizationState, r
 	elif civ.government == "monarchy" or civ.government == "centralized_empire":
 		clergy_target += 0.08
 	clergy_target -= civ.secularism * 0.30
+	clergy_target += 0.10 * env_strain
 	civ.clergy_power = clampf(civ.clergy_power + (clampf(clergy_target, 0.02, 0.92) - civ.clergy_power) * 0.06, 0.0, 0.95)
 	var tol_target: float = 0.45 + float((civ.culture_identity as Dictionary).get("openness", 0.5)) * 0.22
 	if civ.has_law("religious_toleration"):

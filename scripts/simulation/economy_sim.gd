@@ -290,6 +290,9 @@ static func _produce_settlement(world: WorldState, civ: CivilizationState, s: Se
 		weather = 1.0 - 0.26 * r.anomaly_severity
 	elif r.anomaly == "storm":
 		weather = 1.0 - 0.16 * r.anomaly_severity
+	# Local snow, wind, erosion and plant cover shape the weather multiplier.
+	var weather_agri: float = weather * PlanetSim.agriculture_weather_factor(r) * PlanetSim.soil_factor(r)
+	var weather_extract: float = weather * PlanetSim.extraction_weather_factor(r)
 	var supply_map: Dictionary = world.market_supply if supply_buf == null else supply_buf
 	var demand_map: Dictionary = world.market_demand if demand_buf == null else demand_buf
 	var record_ops: bool = supply_ops != null
@@ -327,30 +330,30 @@ static func _produce_settlement(world: WorldState, civ: CivilizationState, s: Se
 			1:
 				if season_factor < 0.0:
 					season_factor = EnvironmentSim.season_growth_factor(world, r)
-				env = clampf(0.24 + 0.92 * r.effective_fertility(), 0.22, 1.45) * weather * season_factor
+				env = clampf(0.24 + 0.92 * r.effective_fertility(), 0.22, 1.45) * weather_agri * season_factor
 				tech = 1.0 + farm_out
 				if r.anomaly == "drought":
 					tech *= 1.0 + drought_res * 0.18
 			2:
 				if season_factor < 0.0:
 					season_factor = EnvironmentSim.season_growth_factor(world, r)
-				env = clampf(0.3 + 0.78 * r.effective_fertility(), 0.25, 1.35) * weather * season_factor * clampf(0.72 + 0.32 * water_svc, 0.5, 1.12)
+				env = clampf(0.3 + 0.78 * r.effective_fertility(), 0.25, 1.35) * weather_agri * season_factor * clampf(0.72 + 0.32 * water_svc, 0.5, 1.12)
 				tech = 1.0 + farm_out
 			3:
 				if season_factor < 0.0:
 					season_factor = EnvironmentSim.season_growth_factor(world, r)
-				env = clampf(0.34 + 0.68 * r.effective_fertility(), 0.25, 1.3) * weather * season_factor * clampf(0.7 + 0.35 * water_svc, 0.5, 1.15)
+				env = clampf(0.34 + 0.68 * r.effective_fertility(), 0.25, 1.3) * weather_agri * season_factor * clampf(0.7 + 0.35 * water_svc, 0.5, 1.15)
 				tech = 1.0 + farm_out * 0.55 + orchard_out
 			4:
 				if season_factor < 0.0:
 					season_factor = EnvironmentSim.season_growth_factor(world, r)
-				env = clampf(0.3 + 0.82 * r.effective_fertility(), 0.24, 1.32) * weather * season_factor
+				env = clampf(0.3 + 0.82 * r.effective_fertility(), 0.24, 1.32) * weather_agri * season_factor
 				tech = 1.0 + livestock_out + farm_out * 0.3
 			5:
-				env = clampf(0.16 + 0.96 * r.forest, 0.2, 1.24) * weather
+				env = clampf(0.16 + 0.96 * r.forest, 0.2, 1.24) * weather_extract
 				tech = 1.0 + timber_out
 			6:
-				env = clampf(0.16 + 1.02 * float(r.deposits.get(dep_key, 0.0)), 0.18, 1.25) * weather
+				env = clampf(0.16 + 1.02 * float(r.deposits.get(dep_key, 0.0)), 0.18, 1.25) * weather_extract
 				tech = 1.0 + mine_out
 			7, 8:
 				tech = 1.0 + smelter_out + industry_eff * 0.4
@@ -465,6 +468,8 @@ static func _run_recipe(world: WorldState, civ: CivilizationState, s: Settlement
 	if recipe.is_empty():
 		recipe = GameData.buildings.get(bid, {}).get("recipe", {})
 	var mods: Dictionary = civ.modifiers
+	var agri_wx: float = weather * PlanetSim.agriculture_weather_factor(r) * PlanetSim.soil_factor(r)
+	var extract_wx: float = weather * PlanetSim.extraction_weather_factor(r)
 	var output_id: String = str(recipe.get("output", ""))
 	var base_amount: float = float(recipe.get("amount", 0.0))
 	var level_factor: float = DevelopmentSim.production_scale(lvl) * staff_ratio
@@ -473,26 +478,26 @@ static func _run_recipe(world: WorldState, civ: CivilizationState, s: Settlement
 	var need: String = str(recipe.get("need", ""))
 	match bid:
 		"cropland":
-			env = clampf(0.24 + 0.92 * r.effective_fertility(), 0.22, 1.45) * weather * EnvironmentSim.season_growth_factor(world, r)
+			env = clampf(0.24 + 0.92 * r.effective_fertility(), 0.22, 1.45) * agri_wx * EnvironmentSim.season_growth_factor(world, r)
 			tech = 1.0 + float(mods.get("farm_output", 0.0))
 			if r.anomaly == "drought":
 				tech *= 1.0 + clampf(float(mods.get("drought_resistance", 0.0)), 0.0, 0.75) * 0.18
 		"market_garden":
-			env = clampf(0.3 + 0.78 * r.effective_fertility(), 0.25, 1.35) * weather * EnvironmentSim.season_growth_factor(world, r) * clampf(0.72 + 0.32 * float(s.services.get("water", 0.6)), 0.5, 1.12)
+			env = clampf(0.3 + 0.78 * r.effective_fertility(), 0.25, 1.35) * agri_wx * EnvironmentSim.season_growth_factor(world, r) * clampf(0.72 + 0.32 * float(s.services.get("water", 0.6)), 0.5, 1.12)
 			tech = 1.0 + float(mods.get("farm_output", 0.0))
 		"orchard":
-			env = clampf(0.34 + 0.68 * r.effective_fertility(), 0.25, 1.3) * weather * EnvironmentSim.season_growth_factor(world, r) * clampf(0.7 + 0.35 * float(s.services.get("water", 0.6)), 0.5, 1.15)
+			env = clampf(0.34 + 0.68 * r.effective_fertility(), 0.25, 1.3) * agri_wx * EnvironmentSim.season_growth_factor(world, r) * clampf(0.7 + 0.35 * float(s.services.get("water", 0.6)), 0.5, 1.15)
 			tech = 1.0 + float(mods.get("farm_output", 0.0)) * 0.55 + float(mods.get("orchard_output", 0.0))
 		"pasture":
-			env = clampf(0.3 + 0.82 * r.effective_fertility(), 0.24, 1.32) * weather * EnvironmentSim.season_growth_factor(world, r)
+			env = clampf(0.3 + 0.82 * r.effective_fertility(), 0.24, 1.32) * agri_wx * EnvironmentSim.season_growth_factor(world, r)
 			tech = 1.0 + float(mods.get("livestock_output", 0.0)) + float(mods.get("farm_output", 0.0)) * 0.3
 		"lumber_camp":
-			env = clampf(0.16 + 0.96 * r.forest, 0.2, 1.24) * weather
+			env = clampf(0.16 + 0.96 * r.forest, 0.2, 1.24) * extract_wx
 			tech = 1.0 + float(mods.get("timber_output", 0.0))
 		"quarry", "clay_pit", "iron_mine", "copper_mine", "coal_mine":
 			var dep_key: String = need.replace("deposit:", "")
 			var rich: float = float(r.deposits.get(dep_key, 0.0))
-			env = clampf(0.16 + 1.02 * rich, 0.18, 1.25) * weather
+			env = clampf(0.16 + 1.02 * rich, 0.18, 1.25) * extract_wx
 			tech = 1.0 + float(mods.get("mine_output", 0.0))
 		"iron_smelter", "copper_smelter":
 			tech = 1.0 + float(mods.get("smelter_output", 0.0)) + float(mods.get("industry_efficiency", 0.0)) * 0.4
@@ -1032,7 +1037,9 @@ static func _ensure_same_civ_routes(world: WorldState, active_sales: Array[Settl
 
 static func _monthly_desires(world: WorldState, s: SettlementState) -> Dictionary:
 	var d: Dictionary = {}
-	var nutrition_need: float = s.population * FOOD_NEED_PER_PERSON
+	var desire_r: RegionState = world.region(s.region_id)
+	var need_factor: float = PlanetSim.food_need_factor(desire_r) if desire_r != null else 1.0
+	var nutrition_need: float = s.population * FOOD_NEED_PER_PERSON * need_factor
 	if GameData.resource_meta.size() != GameData.resources.size():
 		GameData.ensure_meta()
 	var rmeta: Dictionary = GameData.resource_meta
@@ -1263,7 +1270,9 @@ static func _consume_settlement(world: WorldState, s: SettlementState) -> void:
 	var inv: Dictionary = s.inventory
 	var n_food: int = food_ids.size()
 	var nutrs: PackedFloat64Array = GameData.food_nutrition()
-	var need_nutrition: float = s.population * FOOD_NEED_PER_PERSON
+	var food_r: RegionState = world.region(s.region_id)
+	var need_factor: float = PlanetSim.food_need_factor(food_r) if food_r != null else 1.0
+	var need_nutrition: float = s.population * FOOD_NEED_PER_PERSON * need_factor
 	s.food_nutrition_need = need_nutrition
 	var available_nutrition: float = 0.0
 	for i: int in range(n_food):
@@ -1285,6 +1294,12 @@ static func _consume_settlement(world: WorldState, s: SettlementState) -> void:
 		remaining_nutrition += after * nutr
 		s.last_consumption[fid] = float(s.last_consumption.get(fid, 0.0)) + eat
 		world.market_demand[fid] = float(world.market_demand.get(fid, 0.0)) + eat
+	# Wild forage (fish, game, birds) softens the worst shortage but never replaces farms in good times.
+	if provided < need_nutrition and food_r != null:
+		var relief: float = minf(need_nutrition - provided, PlanetSim.forage_nutrition(world, s, food_r))
+		if relief > 0.0:
+			provided += relief
+			world.planet["forage_relief"] = float(world.planet.get("forage_relief", 0.0)) + relief
 	s.food_nutrition_provided = provided
 	s.last_food_ratio = clampf(provided / maxf(need_nutrition, 0.001), 0.0, 1.0)
 	if provided < need_nutrition:
@@ -1489,6 +1504,10 @@ static func _update_disruptions(world: WorldState) -> void:
 			elif r.anomaly == "storm" and r.anomaly_severity > 0.2:
 				_set_disruption(world, s, "trade", "Storm closed roads", r.anomaly_severity * 0.6, 2, "A storm damaged roads and harbor works.")
 				_set_disruption(world, s, "industry", "Storm damaged workshops", r.anomaly_severity * 0.4, 1, "Wind and rain damaged roofs and kilns.")
+			if r.snow > 0.75:
+				_set_disruption(world, s, "trade", "Snowbound roads", clampf((r.snow - 0.70) * 0.55, 0.05, 0.22), 1, "Deep snow slowed carts and closed hill tracks.")
+			elif r.weather_intensity > 0.72 and r.weather in ["heat", "windy"]:
+				_set_disruption(world, s, "trade", "Severe weather slowed travel", 0.14, 1, "Severe heat or wind slowed transport.")
 		if s.epidemic_months > 0:
 			_set_disruption(world, s, "labor", "Epidemic thinned the workforce", s.epidemic_severity * 0.6, 1, "Fever kept workers at home.")
 		var civ: CivilizationState = world.civ(s.civ_id)

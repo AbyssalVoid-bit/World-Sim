@@ -478,6 +478,8 @@ static func terraform(world: WorldState, rid: int, op: String, value: float = 0.
 			r.forest = 0.25
 			r.forest_climax = 0.4
 			r.water = 0.55
+			r.moisture = 0.55
+			r.vegetation_climax = 0.0
 			r.deposits = {"stone": 0.3, "clay": 0.35, "iron_ore": 0.2, "copper_ore": 0.22, "coal": 0.15}
 			r.deposit_max = r.deposits.duplicate(true)
 			r.owner = -1
@@ -486,6 +488,7 @@ static func terraform(world: WorldState, rid: int, op: String, value: float = 0.
 			world._owner_rev += 1
 			world._reach_dist_cache.clear()
 			r.was_settled = false
+			PlanetSim.ensure_region(world, r)
 			label = "land rises from the water"
 		"make_bay":
 			if not r.land:
@@ -507,6 +510,12 @@ static func terraform(world: WorldState, rid: int, op: String, value: float = 0.
 			r.deposit_max = {}
 			if r.owner >= 0:
 				world.set_region_owner(r.id, -1)
+			r.vegetation = 0.0
+			r.vegetation_climax = 0.0
+			r.wildlife = {}
+			r.snow = 0.0
+			r.erosion = 0.0
+			r.eco_stage = ""
 			label = "the land sinks beneath a new bay"
 		"forest_fire":
 			if not r.land:
@@ -524,6 +533,31 @@ static func terraform(world: WorldState, rid: int, op: String, value: float = 0.
 			r.anomaly_severity = 0.0
 			r.disaster_cooldown = 6
 			label = "the skies calm and the disaster ends"
+		"seed_wildlife":
+			if not r.land:
+				return {"ok": false, "message": "Only land can host wildlife."}
+			PlanetSim.ensure_region(world, r)
+			PlanetSim.seed_wildlife(world, r, 1.0, true)
+			r.eco_stage = "healthy"
+			r.habitat_health = PlanetSim.habitat_quality(world, r)
+			label = "wildlife, birds and fish return to the district"
+		"restore_ecology":
+			if not r.land:
+				return {"ok": false, "message": "Only land ecology can be restored."}
+			PlanetSim.ensure_region(world, r)
+			r.soil_health = 1.0
+			r.erosion = 0.0
+			r.pollution = 0.0
+			r.water_table = 0.85
+			r.moisture = maxf(r.moisture, 0.55)
+			r.vegetation = clampf(r.vegetation_climax, 0.05, 1.0)
+			r.forest = minf(0.95, maxf(r.forest, r.forest_climax * 0.9))
+			r.eco_stage = "healthy"
+			r.eco_cooldown = 0
+			r.eco_event_id = 0
+			PlanetSim.seed_wildlife(world, r, 0.9, true)
+			r.habitat_health = PlanetSim.habitat_quality(world, r)
+			label = "soil, water, woodland and wildlife are restored"
 		"climate":
 			if not r.land:
 				return {"ok": false, "message": "Select a land district to shape its climate."}
@@ -549,6 +583,10 @@ static func terraform(world: WorldState, rid: int, op: String, value: float = 0.
 		r.temperature = 14.0
 		r.rainfall = 1000.0
 	_refresh_region_moisture(r)
+	if r.land:
+		if r.vegetation_climax <= 0.0:
+			PlanetSim.ensure_region(world, r)
+		PlanetSim._refresh_weather(world, r)
 	_clear_geo_caches(world, r.id)
 	world.record_event("environment", "%s: %s" % [r.biome_display() + " District %d,%d" % [r.x + 1, r.y + 1], label.capitalize()],
 		"A divine act reshapes the district: %s. Climate, neighbours, wildlife and the people who live nearby will feel the change." % label,

@@ -689,7 +689,8 @@ static func _initial_inventory(rng: RandomNumberGenerator, start_r: RegionState)
 
 
 static func _finish_foundation(world: WorldState) -> void:
-	# Deep civilization systems: living culture, religion, society and citizens.
+	# Deep civilization systems: planet ecology, living culture, religion, society and citizens.
+	PlanetSim.initialize_world(world)
 	CultureSim.initialize_world(world)
 	ReligionSim.initialize_world(world)
 	SocietySim.initialize_world(world)

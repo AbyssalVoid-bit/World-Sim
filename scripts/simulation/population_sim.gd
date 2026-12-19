@@ -462,7 +462,7 @@ static func _migration_step(world: WorldState) -> void:
 		var food: float = float(s.needs.get("food", 1.0))
 		var employment: float = float(s.needs.get("employment", 0.7))
 		var prosperity: float = float(s.needs.get("prosperity", 0.4))
-		attractiveness[i] = migration_attractiveness_for(s.satisfaction, food, employment, prosperity, s.population / maxf(s.housing_cap, 1.0), s.epidemic_months > 0, is_c, civ.war_exhaustion)
+		attractiveness[i] = clampf(migration_attractiveness_for(s.satisfaction, food, employment, prosperity, s.population / maxf(s.housing_cap, 1.0), s.epidemic_months > 0, is_c, civ.war_exhaustion) + PlanetSim.migration_quality(world, s), 0.0, 1.0)
 	for i: int in range(count):
 		var src: SettlementState = active[i]
 		var food: float = float(src.needs.get("food", 1.0))

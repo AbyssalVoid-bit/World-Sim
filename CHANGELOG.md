@@ -8,6 +8,24 @@ All notable changes to WORLDSEED are recorded here. The format follows
 
 ### Added
 
+- **Dynamic planet, ecology, weather and natural world (Prompt 5):** a new `PlanetSim` layer
+  adds local snow, wind, weather conditions and intensity, seasonal plant cover, groundwater
+  tables, erosion, habitat health, wildlife populations (grazers, predators, birds, fish) with
+  feeding, reproduction, predation, movement, bird migration, crowding and disease, forest
+  regeneration and human deforestation, desertification, crop blight, wildlife plagues,
+  severe blizzards and dust storms, and technology-linked resource discoveries. Weather, soil,
+  plant cover, forage, hardship, migration appeal, construction pace and border scarcity now
+  flow into real economy yields, food needs, development services, freight, opinion issues,
+  diplomacy, Great Work monthly progress and religion (extreme environmental hardship turns a
+  realm toward clergy and lowers secularism; blights, plagues, ecosystem strain and recovery
+  record faith rites in the religion's environmental rites). The Inspector, climate and
+  environment map tooltips, and
+  God Mode (`Seed Wildlife`, `Restore Ecology`, raised-land ecology) expose the new state;
+  legacy saves backfill every field. The City tier now starts at 1,200 people, AI courts rest
+  45 months between Great Works, the 1.22 pace multiplier stays, and capstones at 90% or more
+  built gain a 2.0 final-push multiplier; these keep late works completing while others stay
+  active under the new environmental pressures; new focused tests cover weather,
+  ecology, wildlife, events, integration, construction and religion links, save round-trip and God tools (45 checks).
 - **Governments, politics, diplomacy and military systems (Prompt 4):** a new `StatecraftSim`
   layer runs beside the existing government, diplomacy, conflict and army systems with its own
   `statecraft` RNG stream. All 13 government types get distinct councils (weighted class seats,
