@@ -55,6 +55,8 @@ EXTRA_TYPES = {
 
 REQUIRED_BUILD_FILES = ("index.html", "index.js", "index.wasm", "index.pck")
 SOURCE_PATHS = ("project.godot", "export_presets.cfg", "scripts", "data", "scenes", "assets")
+# Drop folder for new asset uploads: excluded from game exports and never a rebuild trigger.
+IGNORED_SOURCE_PATHS = ("assets/new_upload",)
 
 
 class GameHandler(http.server.SimpleHTTPRequestHandler):
@@ -186,14 +188,21 @@ def build_is_stale(web_dir: Path) -> bool:
         return True
     build_time = min((web_dir / name).stat().st_mtime for name in REQUIRED_BUILD_FILES)
     newest = 0.0
+    ignored = [(REPO_ROOT / rel).resolve() for rel in IGNORED_SOURCE_PATHS]
     for rel in SOURCE_PATHS:
         path = REPO_ROOT / rel
         if path.is_file():
             newest = max(newest, path.stat().st_mtime)
         elif path.is_dir():
             for item in path.rglob("*"):
-                if item.is_file():
-                    newest = max(newest, item.stat().st_mtime)
+                if not item.is_file():
+                    continue
+                resolved = item.resolve()
+                if any(resolved == ig or ig in resolved.parents for ig in ignored):
+                    continue
+                if item.suffix == ".import":
+                    continue
+                newest = max(newest, item.stat().st_mtime)
     return newest > build_time
 
 

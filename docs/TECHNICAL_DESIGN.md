@@ -603,8 +603,11 @@ to CSS by multiplying by 0.7 (viewport width / 1440).
 - `export_presets.cfg` defines a single **Web** preset using the no-threads template
   (`variant/thread_support=false`), exporting to `build/web/index.html`. Data packs and fonts are
   included via `include_filter` (`data/*.json`, `data/*/*.json`, fonts and OFL texts); `tests/`,
-  `docs/`, `build/`, `out/`, and `dev_server.py` are excluded, so temporary screenshots in
-  `out/` and the preview scripts never enter the `.pck`. `build/` is git-ignored; the export is
+  `docs/`, `build/`, `tools/`, `out/`, and `dev_server.py` are excluded, so temporary screenshots in
+  `out/` and the preview scripts never enter the `.pck`. `assets/new_upload/*` (the GitHub drop
+  folder for new asset uploads, with its own `README.md` and `.gdignore`) is also excluded from
+  both presets and from the preview rebuild check in `dev_server.py` (`IGNORED_SOURCE_PATHS`)
+  until its files are wired in. `build/` is git-ignored; the export is
   reproducible with:
   `godot --headless --path . --export-release "Web" build/web/index.html`.
 - `dev_server.py` is the project's preview entry point: a threaded static server with correct
