@@ -145,9 +145,7 @@ static func _has_any(text: String, keys: Array) -> bool:
 	return false
 
 
-static func style_for_text(arch: String, fallback: String = "timber") -> String:
-	if not fallback.is_empty():
-		pass
+static func style_for_text(arch: String) -> String:
 	for pair: Array in STYLE_BY_ARCH:
 		if arch.to_lower().contains(str(pair[0])):
 			return str(pair[1])
@@ -472,7 +470,7 @@ static func sync_faith(world: WorldState, civ: CivilizationState, ident: Diction
 	if not faith_trad.is_empty():
 		_add_unique(traditions, str(faith_trad[0]), 8)
 		_add_unique(practices, str(faith_trad[0]), 8)
-	# Faithive values from doctrines.
+	# Faith values from doctrines.
 	var docs: Array = _strs(rel.get("doctrines", []))
 	var doc_text: String = " ".join(docs).to_lower()
 	if doc_text.contains("poor") or doc_text.contains("stranger") or doc_text.contains("mercy") or doc_text.contains("peace"):
@@ -679,9 +677,7 @@ static func _update_religion(world: WorldState, rel: Dictionary) -> void:
 	for ts: Variant in temple_sites:
 		if not sites.has(int(ts)) and sites.size() < 6:
 			sites.append(int(ts))
-		if str(rel.get("text_mode", "")) == "oral tradition":
-			pass
-	rel["holy_sites"] = sites
+			rel["holy_sites"] = sites
 	# Oral traditions become written scripture with learning and presses.
 	var written: bool = str(rel.get("text_mode", "")) == "written scripture"
 	if not written:
@@ -734,12 +730,40 @@ static func _update_religion(world: WorldState, rel: Dictionary) -> void:
 			rel["history"] = hist2
 
 
+static func on_breakaway(world: WorldState, rebel: CivilizationState) -> void:
+	if world == null or rebel == null:
+		return
+	# The rebel inherits the parent's full culture; it only diverges in speech and story.
+	var ident: Dictionary = CultureSim.ensure_identity(rebel)
+	fill_defaults(rebel, ident)
+	var drng: RandomNumberGenerator = local_rng(world, "dialect_diverge:%d:%d" % [rebel.id, world.year])
+	ident["dialect"] = make_dialect(rebel, _def(rebel), drng, 2)
+	ident["identity_story"] = _compose_story(rebel, ident)
+	_civ_traditions_sync(rebel, ident)
+
+
+static func prepare_civ(world: WorldState, civ: CivilizationState) -> void:
+	if world == null or civ == null:
+		return
+	var ident: Dictionary = CultureSim.ensure_identity(civ)
+	enrich(world, civ, ident, true)
+	sync_faith(world, civ, ident)
+	var rel: Dictionary = ReligionSim.religion_by_id(world, civ.religion_id)
+	if not rel.is_empty():
+		_update_religion(world, rel)
+	ident["identity_story"] = _compose_story(civ, ident)
+	_civ_traditions_sync(civ, ident)
+
+
 static func annual_step(world: WorldState) -> void:
 	if world == null:
 		return
 	for civ: CivilizationState in world.alive_civs():
 		var ident: Dictionary = CultureSim.ensure_identity(civ)
 		fill_defaults(civ, ident)
+		if str(ident.get("identity_story", "")) == "" or str(ident.get("temple_style", "")) == "" or (ident.get("geo_tags", []) as Array).is_empty():
+			# Realms founded mid-campaign get their full local identity here too.
+			enrich(world, civ, ident, false)
 		_update_script(civ, ident)
 		var geo: Dictionary = _capital_geo(world, civ)
 		var old_tags: Array = _strs(ident.get("geo_tags", []))
@@ -793,7 +817,7 @@ static func ensure_world(world: WorldState) -> void:
 			ident["identity_story"] = _compose_story(civ, ident)
 			_civ_traditions_sync(civ, ident)
 	for rel: Dictionary in world.religions:
-		var legacy_rel: bool = not rel.has("symbol") or not rel.has("communities") or not rel.has("institutions")
+		var legacy_rel: bool = not rel.has("symbol") or not rel.has("institutions") or typeof(rel.get("communities")) != TYPE_ARRAY or (rel.get("communities") as Array).is_empty()
 		if legacy_rel:
 			ReligionSim.ensure_religion_fields(world, rel, null)
 			_update_religion(world, rel)

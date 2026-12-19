@@ -605,6 +605,28 @@ static func _building_utility(world: WorldState, civ: CivilizationState, s: Sett
 			if want_reason: reason = "A larger hospice would serve the growing town."
 		else:
 			score = 0.35
+	elif bid == "temple":
+		var rel: Dictionary = ReligionSim.religion_by_id(world, civ.religion_id)
+		var piety: float = float(civ.personality.get("piety", 0.5))
+		var zeal: float = float(rel.get("zeal", 0.5))
+		var devout: bool = civ.society_type == "theocratic"
+		if devout:
+			if lvl == 0:
+				score = 2.35 + piety * 1.05 + civ.clergy_power * 0.85 + (0.7 if civ.society_type == "theocratic" else 0.0)
+				if zeal > 0.62:
+					score += 0.25
+				if civ.religious_tension > 0.25:
+					score += 0.25
+				if civ.secularism > 0.55:
+					score -= 0.85
+				if want_reason: reason = "A temple would honour %s and strengthen public order." % str(rel.get("name", "the faith"))
+			elif lvl < 3 and pop > 650.0:
+				score = 1.75 + piety * 0.8 + civ.clergy_power * 0.6 - 0.25 * float(lvl)
+				if want_reason: reason = "A larger temple would serve the growing congregation."
+			else:
+				score = 0.2
+		else:
+			score = 0.15
 	elif bid == "council_hall":
 		var over: float = float(ctx["overstretch"]) if has_ctx else -1.0
 		if over < 0.0:
@@ -1153,6 +1175,7 @@ static func _government_fit(world: WorldState, civ: CivilizationState, gid: Stri
 		fit += 0.25
 	if gid == "tribal_confederation" and civ.settlement_ids.size() >= 4:
 		fit -= 0.4
+	fit += SocietySim.government_fit_bonus(civ, gid)
 	return fit
 
 

@@ -540,6 +540,15 @@ static func citizen_settlement(world: WorldState, citizen_id: int) -> Settlement
 	return null
 
 
+static func government_fit_bonus(civ: CivilizationState, gid: String) -> float:
+	if civ == null or gid == "":
+		return 0.0
+	var aff: Variant = profile_of(canonical_type(civ.society_type)).get("government_affinity", [])
+	if typeof(aff) == TYPE_ARRAY and (aff as Array).has(gid):
+		return 0.08
+	return 0.0
+
+
 static func class_power(civ: CivilizationState, class_id: String) -> float:
 	# Power blends population share, wealth, and the realm's social structure:
 	# who owns land, offices, guilds or votes. Weights live in SOCIETY_PROFILES.

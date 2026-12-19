@@ -703,7 +703,7 @@ func _build_settlement(world: WorldState, sid: int) -> void:
 				_join_strings(local_ident.get("foods", [])),
 				str(local_ident.get("clothing", ""))
 			], 11, UITheme.dim()))
-			_kv(cf_card, "Temples and shrines here", "%d levels across %s" % [int(s.buildings.get("temple", 0)), civ.name])
+			_kv(cf_card, "Temples and shrines here", "%d levels in this settlement" % int(s.buildings.get("temple", 0)))
 		var cid_l: int = civ.id
 		_list_button(cf_card, civ.name + " — culture & society", "%s · %s" % [SocietySim.society_name(civ.society_type), civ.culture_name], func() -> void: app.set_selection({"type": "civ", "id": cid_l}), "Realm")
 	if typeof(s.neighborhoods) == TYPE_DICTIONARY and not s.neighborhoods.is_empty():

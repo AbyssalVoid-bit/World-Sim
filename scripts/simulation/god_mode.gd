@@ -172,6 +172,7 @@ static func create_civilization(world: WorldState, args: Dictionary = {}) -> Dic
 	_populate_notable_persona(civ, civ.ruler)
 	_populate_notable_persona(civ, s.governor)
 	SocietySim._populate_citizens(world, civ, s, rng)
+	IdentitySim.prepare_civ(world, civ)
 	Effects.refresh(civ)
 	for other: CivilizationState in world.civs:
 		if other.id == civ.id or not other.alive:

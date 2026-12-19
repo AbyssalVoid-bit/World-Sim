@@ -100,4 +100,7 @@ Workflow the user asked for:
   relations, cultural traits, government affinity, mobility, class weights, law affinities and
   realm modifiers; legacy labels migrate. Inspector, 3D building/character kits and God Mode are
   wired to the new fields, and Great Work pace is multiplied by 1.22 to keep late completions
-  after year 375 with active works at year 400. Final counts: **1138/1138** full tests (1100 fast + 38 soak), 233 deep checks, UI smoke and God UI smoke 0 errors, 3D smoke PASS; Web export and Windows ZIP rebuilt (37.8 MiB, SHA-256 `015d458d681d1f4027d9c8a807342d2d1dd8796c279d6804958a1c0529011482`); see section 16.
+  after year 375 with active works at year 400. Audit follow-up: theocratic realms build temples
+  through normal AI construction, God Mode realms get full identity enrichment at founding,
+  breakaways diverge in dialect and story, society profiles steer AI government reform, and
+  legacy faith backfill handles empty community keys. Final counts: **1145/1145** full tests (1107 fast + 38 soak), 233 deep checks, UI smoke and God UI smoke 0 errors, 3D smoke PASS; Web export and Windows ZIP rebuilt (37.8 MiB, SHA-256 `9a7c1888e67ea2b466bef509a412252eb91acb618964928ca2980b54f2016182`); see section 16.

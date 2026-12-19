@@ -238,8 +238,9 @@ goods, workers, terrain requirements where relevant, optional technology require
   its festival, ceremonies, traditions, sacred architecture and dress, symbol motifs and moral
   values. Contact through trade, diplomacy, migration, faith, education and conquest spreads
   traits and foreign minorities and records loanwords, shared traditions and exchanged motifs;
-  every 25 years a new generation refreshes dialect, values, era name and historical memory,
-  and knowledge of writing turns oral culture into a written script. Identities feed
+  every 25 years a new generation refreshes values, era name and historical memory, dialect
+  drifts every second generation, and knowledge of writing turns oral culture into a written script.
+  God Mode realms founded mid-campaign receive a full local identity at founding; breakaway realms inherit it and diverge in dialect and story. Identities feed
   architecture, clothing and realm modifiers through `Effects`, and God Mode can transform them.
 - **Living religion (`ReligionSim` + `IdentitySim`):** faiths emerge from world conditions with
   founders, prophets, deities, doctrines, sacred symbols (name, glyph, meaning, colour), oral

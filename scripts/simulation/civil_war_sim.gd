@@ -783,6 +783,7 @@ static func start_revolt(world: WorldState, parent: CivilizationState, opts: Dic
 	if parent.ruler != null:
 		parent.ruler.add_history("Year %d — %s rose in revolt; civil war began." % [world.year, rebel.name])
 	leader.add_history("Year %d — Proclaimed %s of the breakaway %s." % [world.year, rebel.ruler_title(), rebel.name])
+	IdentitySim.on_breakaway(world, rebel)
 	Effects.refresh(parent)
 	Effects.refresh(rebel)
 	return {

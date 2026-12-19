@@ -14,8 +14,11 @@ All notable changes to WORLDSEED are recorded here. The format follows
   script, traditions, holidays, customs, practices, cuisine, clothing palette and dress details,
   architecture style, art motifs, music, norms, family and learning customs, values, era,
   generation, historical memory and identity story. Local details come from capital biome,
-  river, coast, resources, technology, faith and contact; generations refresh identity every
-  25 years; cultural exchange records loanwords, shared traditions and borrowed motifs.
+  river, coast, resources, technology, faith and contact; generations refresh values, era and
+  memory every 25 years and dialect every second generation; cultural exchange records
+  loanwords, shared traditions and borrowed motifs. Realms founded mid-campaign get a full local
+  identity at once; breakaway realms inherit it and diverge in dialect and story; AI building
+  scoring lets theocratic realms choose and build temples.
   Religions gain sacred symbols (name, glyph, meaning, colour), oral traditions or written
   scripture, ceremonies, traditions, institutions, dress codes, moral values, leaders with
   succession history, communities and counted places of worship. A new Civic `temple` building

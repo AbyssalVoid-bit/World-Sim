@@ -3634,6 +3634,26 @@ func _test_identity_system() -> void:
 		if n.alive and n.role == "clergy":
 			has_clergy = true
 	_ok(has_clergy, "a named religious leader serves the realm")
+	# Normal AI construction scores temples for devout realms and ignores them for secular ones.
+	var cap1: SettlementState = w.settlement(c1.capital_id)
+	var old_soc1: String = c1.society_type
+	var old_piety1: float = float(c1.personality.get("piety", 0.5))
+	var old_clergy1: float = c1.clergy_power
+	c1.society_type = "theocratic"
+	c1.personality["piety"] = 0.85
+	c1.clergy_power = 0.6
+	var tcheck: Dictionary = {"next_level": 1, "cost": {"gold": 90.0, "goods": {"stone": 12.0, "timber": 8.0, "lumber": 2.0, "clay": 4.0, "building_materials": 2.0}}}
+	var r1: RegionState = w.region(cap1.region_id)
+	var tdev: Dictionary = CivilizationAI._building_utility(w, c1, cap1, r1, "temple", tcheck, {}, {}, true)
+	_ok(float(tdev.get("score", 0.0)) > 1.8, "AI building scoring values a temple in a devout theocratic realm (score %.2f)" % float(tdev.get("score", 0.0)))
+	c1.society_type = "merchant_republic"
+	c1.personality["piety"] = 0.2
+	c1.clergy_power = 0.1
+	var tsec: Dictionary = CivilizationAI._building_utility(w, c1, cap1, r1, "temple", tcheck, {}, {}, true)
+	_ok(float(tsec.get("score", 9.0)) < 0.3, "AI building scoring skips temples for a secular merchant realm (score %.2f)" % float(tsec.get("score", 9.0)))
+	c1.society_type = old_soc1
+	c1.personality["piety"] = old_piety1
+	c1.clergy_power = old_clergy1
 	# Faith shapes laws and government: charity doctrine favors poor relief.
 	var rel_res: Dictionary = ReligionSim.create_state_religion(w, c1, "Way of Mercy", "the Merciful", ["The poor and the stranger sit nearest the altar."], "Sister Ila", 1.0, true, 0.7)
 	_ok(bool(rel_res.get("ok", false)), "test faith with charity doctrine is founded")
@@ -3692,6 +3712,7 @@ func _test_identity_system() -> void:
 	var feu_prof: float = float(SocietySim.profile_of("feudal").get("mobility_mod", 0.0))
 	_ok(mob_prof > feu_prof, "republics and feudal realms set different mobility rules")
 	_ok(SocietySim.canonical_type("clan") == "chiefdom" and SocietySim.canonical_type("federation") == "confederation" and SocietySim.canonical_type("democratic") == "republic", "legacy save society labels migrate to canonical types")
+	_ok(SocietySim.government_fit_bonus(_dummy_civ("feudal"), "monarchy") > 0.0 and SocietySim.government_fit_bonus(_dummy_civ("merchant_republic"), "monarchy") == 0.0, "society profiles steer AI government preferences through government affinity")
 	_ok(SocietySim.society_institutions("theocratic").size() >= 3 and SocietySim.society_laws("feudal").size() >= 3, "theocracy and feudal realms define real institutions and laws")
 	_ok(SocietySim.society_laws("merchant_republic").size() >= 3 and SocietySim.society_traits("confederation").size() >= 3, "merchant and confederation societies carry laws and cultural traits")
 	# Integrated 25-year evolution: generation advances through the real annual step.
@@ -3704,6 +3725,25 @@ func _test_identity_system() -> void:
 		Simulation.advance_month(wg)
 	_ok(int(cg.culture_identity.get("generation", 1)) > gen_start and int(cg.culture_identity.get("last_identity_generation", 0)) == int(cg.culture_identity.get("generation", 1)), "annual simulation advances a new identity generation")
 	_ok(str(cg.culture_identity.get("identity_story", "")).contains(str(cg.culture_identity.get("name", ""))) and str(cg.culture_identity.get("historical_identity", "")).contains("generation"), "evolved identity keeps a coherent story and historical memory")
+	# A realm founded mid-campaign immediately gets a full local and faith identity.
+	var old_mode: String = str(w.settings.get("mode", "observer"))
+	w.settings["mode"] = "god"
+	var founded: Dictionary = GodMode.create_civilization(w, {"name": "New Dawn"})
+	w.settings["mode"] = old_mode
+	_ok(bool(founded.get("ok", false)), "God Mode founds a new realm mid-campaign: %s" % str(founded.get("message", "")))
+	if bool(founded.get("ok", false)):
+		var nc: CivilizationState = w.civ(int(founded.get("civ_id", -1)))
+		var ncid: Dictionary = nc.culture_identity
+		_ok(str(ncid.get("identity_story", "")) != "" and str(ncid.get("temple_style", "")) != "" and not (ncid.get("geo_tags", []) as Array).is_empty() and str(ncid.get("faith_name", "")) != "", "a new realm has an enriched identity, geography, temple style and faith at once")
+		var nrel: Dictionary = ReligionSim.religion_by_id(w, nc.religion_id)
+		_ok((nrel.get("communities", []) as Array).size() >= 1 and str(nrel.get("symbol", "")) != "", "a new realm's faith starts with communities and a symbol")
+	# Legacy faith backfill still runs after ReligionSim creates empty community keys.
+	var lrel: Dictionary = ReligionSim.religion_by_id(w, c0.religion_id)
+	for lk: String in ["symbol", "symbol_glyph", "institutions", "communities", "places_of_worship"]:
+		lrel.erase(lk)
+	ReligionSim.ensure_religion_fields(w, lrel, null)
+	IdentitySim.ensure_world(w)
+	_ok(str(lrel.get("symbol", "")) != "" and (lrel.get("communities", []) as Array).size() >= 1, "a legacy save backfills faith symbols, communities and places of worship on load")
 
 
 func _dummy_civ(stype: String) -> CivilizationState:
@@ -3935,9 +3975,9 @@ func _test_realism_docs() -> void:
 		"%d-row number table" % actual.size(),
 		"%d stored formula samples" % samples_parsed.size(),
 		"98-check realism-doc group",
-		"# 1138 data",
-		"**1138 passed, 0 failed**",
-		"1100 fast checks plus 38",
+		"# 1145 data",
+		"**1145 passed, 0 failed**",
+		"1107 fast checks plus 38",
 		"**233 checks**",
 	]
 	var readme_missing: Array[String] = []

@@ -679,8 +679,10 @@ seed and purpose strings, so the shared RNG streams and old save counts do not c
   art and motifs, music, social values, openness, era name, generation, geography tags,
   historical memory and a generated identity story. New identities enrich from capital biome
   (10 biome culture tables plus coast and river details and 14 resource cultures), religion
-  and history. Every 25 simulated years a generation refreshes dialect, values, era name and
-  historical memory. Cultural exchange records loanwords, shared traditions and borrowed
+  and history. Every 25 simulated years a generation refreshes values, era name and historical
+  memory; dialect drifts every second generation (about 50 years). Realms founded by God Mode
+  get a full local identity at founding; breakaway realms inherit that full identity and diverge
+  with their own dialect and story. Cultural exchange records loanwords, shared traditions and borrowed
   motifs. Architecture style and dress palette feed 3D buildings and clothing, and values and
   openness feed realm modifiers through `Effects`.
 - **Religion (`ReligionSim`, `IdentitySim`).** Faith records gain a sacred symbol (8 symbol
@@ -689,7 +691,8 @@ seed and purpose strings, so the shared RNG streams and old save counts do not c
   moral values, a leader name and succession history (`leaders`), communities and places of
   worship. Temples are real Civic buildings (`data/buildings/buildings.json`, 31 buildings,
   up to level 3, 6 jobs): each temple adds places of worship, marks the settlement as a holy
-  site and is tracked in the faith's community list. Devout realms build temples. Faith
+  site and is tracked in the faith's community list. AI building scoring lets theocratic
+  realms choose and build temples while secular and merchant realms skip them. Faith
   festivals, ceremonies, traditions, sacred architecture, dress and emblem enter each realm's
   culture identity. Faith `law_bias` lets doctrine and clergy nudge AI law choices (for
   example charity doctrine supports poor relief; tolerant faith supports toleration).
