@@ -2028,25 +2028,26 @@ sections 4.5-4.7.
 `diplomacy_sim.gd`, `conflict_sim.gd`, `army_sim.gd`, `civil_war_sim.gd`,
 `civilization_ai.gd`, `progress_sim.gd`, `god_mode.gd`;
 `scripts/ui/inspector.gd`, `scripts/ui/god_panel.gd`; `data/buildings/buildings.json`;
-`tests/run_tests.gd` (new 110-check statecraft group); `README.md`, `CHANGELOG.md`,
+`tests/run_tests.gd` (new 114-check statecraft group); `README.md`, `CHANGELOG.md`,
 `docs/GAME_DESIGN.md`, `docs/REALISM.md` section 14, `docs/TECHNICAL_DESIGN.md`,
 `docs/MASTER_DIRECTIVE.md` and this section.
 
 **Checks run (2026-12-19, Godot 4.8 Stable headless on the cloud VM).**
-- Fast suite: `TOTAL: 1218 passed, 0 failed in 22.2s` (`-- --no-soak`), including the 110-check
+- Fast suite: `TOTAL: 1222 passed, 0 failed in 23.0s` (`-- --no-soak`), including the 114-check
   statecraft group and the 98-check realism-doc group.
-- Full suite including the 38-check 400-year soak: `TOTAL: 1256 passed, 0 failed in 261.1s`
-  (1218 fast checks plus 38 soak checks; soak wall 241.0s).
+- Full suite including the 38-check 400-year soak: `TOTAL: 1260 passed, 0 failed in 251.8s`
+  (1222 fast checks plus 38 soak checks; soak wall 228.6s).
 - Deep-system tests: `DEEP SIM TESTS: 233 passed, 0 failed`.
-- UI smoke: `UI SMOKE DONE errors=0`; God UI smoke: `UI GOD SMOKE DONE errors=0 year=3 civs=6`.
+- UI smoke: `UI SMOKE DONE errors=0` (11 Manage actions checked, including `tributary` and
+  `release_subject`); God UI smoke: `UI GOD SMOKE DONE errors=0 year=3 civs=6`.
 - 3D smoke: `world3d_smoke: PASS` (terrain_ready=true, built=true, 55,596 terrain triangles,
   8,150 vegetation instances, 4 settlements, 37 characters).
 - Web export: exit 0; `build/web/index.html` (5,441 B), `index.js` (282,807 B), `index.wasm`
-  (32,012,415 B), `index.pck` (2,338,224 B). Preview server on port 3000 returned HTTP 200 at
+  (32,012,415 B), `index.pck` (2,339,136 B). Preview server on port 3000 returned HTTP 200 at
   `https://pv-99000087ab15-agent37-d618f5aa-a0ae-4117-a818-12bdfefaa0c0.freebuff.site/`.
 - Windows ZIP: `tools/package_windows.py` exit 0; `Worldseed-Windows-x64.zip` is 37.9 MiB
-  (39,746,066 bytes) with SHA-256
-  `e7073d10fc0e549332affe22faa01f7edb66186fa47e0537dcc81f3fe76bffa8` and a matching
+  (39,746,836 bytes) with SHA-256
+  `ddcb98346c7458e2c901fb836404b4dbbb9996d740a430917b6ffecb637925bd` and a matching
   `.sha256` file. The PE header and embedded PCK were checked by the packager.
 
 **Historical soak results (400 years per profile, final tuned code).**
@@ -2057,7 +2058,7 @@ sections 4.5-4.7.
 | small_gentle (seed 777) | 18,744 | 3 | 0 (1) | 2,664 | 45 / 44 | 11 / 10 | 18 / 2 | 209 | pass |
 | large_harsh (seed 2027) | 15,913 | 5 | 0 (1) | 2,453 | 36 / 35 | 10 / 22 | 19 / 2 | 195 | pass |
 
-Worker times were 236.8 s, 215.3 s and 224.5 s on 2 VM CPUs. Every profile passes all 11 local
+Worker times were 224.5 s, 200.2 s and 213.7 s on 2 VM CPUs. Every profile passes all 11 local
 checks and the soak aggregate passes all 38 checks, including cities, gradual growth, price
 bands, fed and connected markets, tech progression without first-century mastery, late Great
 Works after year 375 with active works at year 400, wars/treaties in the second half and last
@@ -2083,6 +2084,16 @@ century, plus save round-trip, compaction and causal-chain checks.
   truce mechanism.
 - Legacy save fields for council, succession, opinion, subjection and readiness are backfilled,
   and live subjection records `tribute_paid_ratio` so save round-trips stay exact.
+- Audit follow-up: disputed succession no longer revives a dead incumbent when a rival claimant
+  wins; declaring war preserves an existing level-3 sworn rivalry; the live diplomacy
+  renunciation path now notifies `StatecraftSim` (breaking a pact costs influence and approval
+  and can start a rivalry, while a lapsed term costs less influence and no rivalry); subject
+  autonomy now feeds loyalty drift; the Inspector shows all eight opinion issues, the doctrine's
+  command structure and description, diplomatic style and subject autonomy; and regression
+  checks cover the rival-wins succession path, level-3 rivalry war and live pact renunciation
+  (statecraft group 110 -> 114 checks). Peace pact events now record the real sworn truce term.
+  The UI smoke now exercises the `tributary` and `release_subject` handlers through the real
+  Inspector panel (9 -> 11 Manage actions).
 
 **Limits.** The cloud VM has no GPU or display. UI smoke and God UI smoke are headless checks of
 inspector/panel wiring and button handlers; this pass did not visually inspect the Government,

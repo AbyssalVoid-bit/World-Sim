@@ -3999,6 +3999,26 @@ func _test_statecraft() -> void:
 	var resolved: Dictionary = StatecraftSim.resolve_succession(w2, sc2)
 	_ok(bool(resolved.get("ok", false)) and not bool(sc2.succession.get("disputed", true)), "a succession dispute resolves after its term")
 	_ok(_event_with(w2, "politics", "succession"), "settling a succession dispute records a chronicle event")
+	# A rival claimant can win, and a dead incumbent stays dead.
+	sc2.stability = 0.2
+	sc2.legitimacy = 0.15
+	sc2.military = 0.0
+	PoliticsSim._ruler_dies(w2, sc2, w2.rng("politics"))
+	var rival2_id: int = int(sc2.succession.get("rival_id", -1))
+	var rival2: NotablePerson = null
+	for n2: NotablePerson in sc2.notables:
+		if n2.alive and n2.id == rival2_id and n2.id != (sc2.ruler.id if sc2.ruler != null else -2):
+			rival2 = n2
+			break
+	var incumbent2: NotablePerson = sc2.ruler
+	if incumbent2 != null:
+		incumbent2.alive = false
+	sc2.succession["dispute_until"] = w2.year
+	sc2.legitimacy = 0.15
+	sc2.military = 0.0
+	var resolved_rival: Dictionary = StatecraftSim.resolve_succession(w2, sc2)
+	_ok(str(resolved_rival.get("outcome", "")) == "rival_wins" and rival2 != null and sc2.ruler == rival2, "a rival claimant can win a disputed succession")
+	_ok(incumbent2 == null or not incumbent2.alive, "a rival claimant's victory does not revive a dead incumbent")
 	# Elective government succession has no inherited heir.
 	GovernmentSim.force_change(w2, sc2, "republic", "reform")
 	_ok(str(sc2.succession.get("law", "")) == "election" and str(sc2.succession.get("heir_name", "x")) == "", "elective government clears the hereditary heir")
@@ -4123,6 +4143,16 @@ func _test_statecraft() -> void:
 	_ok(a4.diplomatic_influence > inf_t_before and float(a4.council.get("approval", 0.0)) > appr_t_before and float(a4.cultural_relations.get(str(b4.id), 0.0)) >= rat_before, "signing a treaty adds influence, council confidence and cultural contact")
 	StatecraftSim.on_treaty_ended(w3b, a4, b4, "alliance")
 	_ok(a4.rivalries.has(str(b4.id)), "breaking a solemn pact creates a rivalry")
+	# The live diplomacy renunciation path must notify statecraft too.
+	var wren: WorldState = WorldGen.generate(20269, {"size": "small"})
+	StatecraftSim.ensure_world(wren)
+	var ren_a: CivilizationState = wren.alive_civs()[0]
+	var ren_b: CivilizationState = wren.alive_civs()[1]
+	ren_a.treaties[str(ren_b.id)] = {"trade": false, "non_aggression": true, "alliance": false}
+	ren_b.treaties[str(ren_a.id)] = {"trade": false, "non_aggression": true, "alliance": false}
+	ren_a.diplomatic_influence = 50.0
+	DiplomacySim._renounce_pact(wren, ren_a, ren_b, "non_aggression", "Test breach of a sworn pact.")
+	_ok(not ren_a.treaty_with(ren_b.id, "non_aggression") and StatecraftSim.rivalry_level(ren_a, ren_b.id) >= 1 and ren_a.diplomatic_influence < 50.0, "renouncing a pact through diplomacy costs influence and starts a rivalry")
 	a4.rivalries.erase(str(b4.id))
 	b4.rivalries.erase(str(a4.id))
 	a4.relations[str(b4.id)] = -60.0
@@ -4251,6 +4281,10 @@ func _test_statecraft() -> void:
 		_ok(peace_eid4 > 0 and not war4.active, "war ends through a peace agreement")
 		_ok(a5.reconstruction_months > 0 and b5.reconstruction_months > 0 and a5.war_recovery > 0.0 and b5.war_recovery > 0.0, "peace starts post-war recovery and reconstruction")
 		_ok(_event_with(w4, "politics", "Reconstruction begins"), "post-war reconstruction records a politics event")
+		a5.rivalries[str(b5.id)] = {"level": 3, "since": w4.year, "cause": "Sworn enmity"}
+		b5.rivalries[str(a5.id)] = {"level": 3, "since": w4.year, "cause": "Sworn enmity"}
+		StatecraftSim.on_war_declared(w4, a5, b5)
+		_ok(StatecraftSim.rivalry_level(a5, b5.id) == 3 and StatecraftSim.rivalry_level(b5, a5.id) == 3, "war declaration preserves a sworn level-3 rivalry")
 		a5.war_recovery = 0.6
 		StatecraftSim._refresh_military_targets(w4, a5, true)
 		var rec_mods_a: Dictionary = Effects.refresh(a5)
@@ -4544,9 +4578,9 @@ func _test_realism_docs() -> void:
 		"%d-row number table" % actual.size(),
 		"%d stored formula samples" % samples_parsed.size(),
 		"98-check realism-doc group",
-		"# 1256 data",
-		"**1256 passed, 0 failed**",
-		"1218 fast checks plus 38",
+		"# 1260 data",
+		"**1260 passed, 0 failed**",
+		"1222 fast checks plus 38",
 		"**233 checks**",
 	]
 	var readme_missing: Array[String] = []

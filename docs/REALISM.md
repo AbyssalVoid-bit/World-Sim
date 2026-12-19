@@ -756,11 +756,15 @@ here.
 - **Diplomacy.** Relations combine treaties, border friction, trade, culture, ruler traits and
   statecraft terms: rivalries (wary, bitter, sworn), unresolved territorial disputes, vassalage
   and tribute ties, and cultural familiarity. Diplomatic influence and cultural relations feed
-  negotiation bonuses. Rivalries and disputes become explicit war motives. A peace agreement is
-  recorded as a formal "Peace pact signed" diplomacy event alongside the end of hostilities.
+  negotiation bonuses. Rivalries and disputes become explicit war motives. Breaking a pact
+  costs diplomatic influence and council approval and can start a rivalry; a term that simply
+  lapses costs less influence and starts no rivalry. A peace agreement is recorded as a formal
+  "Peace pact signed" diplomacy event that names the sworn truce term alongside the end of
+  hostilities.
   Embargoes and tariffs can escalate into economic conflict events. A stronger realm may bind a weaker neighbour as a
   tributary (6% annual tribute, defensive protection) or vassal (10% tribute, joins the
-  overlord's wars); loyalty falls with weak protection or heavy tribute, leading to concessions
+  overlord's wars); loyalty falls with weak protection or heavy tribute and rises with local
+  autonomy, leading to concessions
   or an independence movement and breakaway. Subjects and overlords cannot declare war on each
   other.
 - **Military organization.** Nine doctrines (levy host, crown army, citizen militia, merchant

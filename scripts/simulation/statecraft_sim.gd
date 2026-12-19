@@ -579,11 +579,12 @@ static func resolve_succession(world: WorldState, civ: CivilizationState) -> Dic
 	if not incumbent_wins and rival != null:
 		var old_ruler: NotablePerson = civ.ruler
 		if old_ruler != null:
-			old_ruler.alive = true
-			old_ruler.role = "magistrate"
-			old_ruler.background = "Former " + title
-			if not old_ruler.alive:
-				old_ruler.alive = true
+			if old_ruler.alive:
+				old_ruler.role = "magistrate"
+				old_ruler.background = "Former " + title
+			else:
+				# Never revive a ruler who died while the dispute was open.
+				old_ruler.role = "late ruler"
 		rival.role = "ruler"
 		civ.ruler = rival
 		civ.succession["ruler_id"] = rival.id
@@ -998,7 +999,7 @@ static func on_war_declared(world: WorldState, attacker: CivilizationState, defe
 			c.rivalries[str(other.id)] = {"level": 2, "since": world.year, "cause": "Open war with %s" % other.name}
 		else:
 			var rv: Dictionary = c.rivalries[str(other.id)]
-			rv["level"] = clampi(int(rv.get("level", 1)) + 1, 1, 2)
+			rv["level"] = clampi(int(rv.get("level", 1)) + 1, 1, 3)
 		if c.opinion_issues.has("war"):
 			c.opinion_issues["war"] = clampf(float(c.opinion_issues["war"]) - 0.10, 0.05, 1.0)
 
@@ -1050,12 +1051,15 @@ static func on_peace_made(world: WorldState, war: WarState, peace_event: int = 0
 	# The peace agreement is a treaty in its own right: record the formal pact
 	# alongside the end of hostilities so diplomacy and history both carry it.
 	if peace_event > 0:
+		var truce_until: float = float(attacker.truces.get(str(defender.id), 0.0))
+		var truce_years: int = maxi(1, int(round(truce_until - float(world.year))))
 		world.record_event("diplomacy", "Peace pact signed between %s and %s" % [attacker.name, defender.name],
-			"Envoys of %s and %s have signed a formal peace pact ending %d years of war. Both courts pledge to keep the truce and rebuild." % [attacker.name, defender.name, years],
+			"Envoys of %s and %s have signed a formal peace pact ending %d years of war. The sworn truce runs for %d years, until year %d, while both courts rebuild." % [attacker.name, defender.name, years, truce_years, int(round(truce_until))],
 			3, {"civ_ids": [attacker.id, defender.id], "settlement_id": defender.capital_id,
-				"causes": ["The war ended after %d years and about %d dead." % [years, casualties]],
+				"causes": ["The war ended after %d years and about %d dead." % [years, casualties],
+					"The sworn truce binds both realms for %d years." % truce_years],
 				"cause_ids": [peace_event],
-				"immediate": "The treaty is signed; post-war recovery begins in both realms.",
+				"immediate": "The treaty is signed; the truce is recorded and post-war recovery begins in both realms.",
 				"location": "%s & %s" % [attacker.name, defender.name], "icon": "handshake"})
 
 
@@ -1242,19 +1246,21 @@ static func on_treaty_signed(world: WorldState, a: CivilizationState, b: Civiliz
 		b.cultural_relations[str(a.id)] = clampf(cultural_relation(b, a) + 4.0, 0.0, 100.0)
 
 
-static func on_treaty_ended(world: WorldState, civ: CivilizationState, other: CivilizationState, kind: String) -> void:
+static func on_treaty_ended(world: WorldState, civ: CivilizationState, other: CivilizationState, kind: String, broken: bool = true) -> void:
 	if civ == null or other == null:
 		return
 	for c: CivilizationState in [civ, other]:
 		ensure_civ(world, c)
-		c.diplomatic_influence = clampf(c.diplomatic_influence - 2.5, 0.0, 100.0)
-	if not civ.council.is_empty():
-		civ.council["approval"] = clampf(float(civ.council.get("approval", 0.5)) - 0.025, 0.0, 1.0)
-	# A broken treaty can crystallise into a wider diplomatic crisis.
-	if kind == "alliance" or kind == "non_aggression":
-		if rivalry_level(civ, other.id) == 0 and not civ.rivalries.has(str(other.id)):
-			civ.rivalries[str(other.id)] = {"level": 1, "since": world.year, "cause": "Broken %s" % str(kind).replace("_", " ")}
-			other.rivalries[str(civ.id)] = {"level": 1, "since": world.year, "cause": "Broken %s" % str(kind).replace("_", " ")}
+		# Breaking a pledge costs more standing than letting its term run out.
+		c.diplomatic_influence = clampf(c.diplomatic_influence - (2.5 if broken else 1.0), 0.0, 100.0)
+	if broken:
+		if not civ.council.is_empty():
+			civ.council["approval"] = clampf(float(civ.council.get("approval", 0.5)) - 0.025, 0.0, 1.0)
+		# A broken treaty can crystallise into a wider diplomatic crisis.
+		if kind == "alliance" or kind == "non_aggression":
+			if rivalry_level(civ, other.id) == 0 and not civ.rivalries.has(str(other.id)):
+				civ.rivalries[str(other.id)] = {"level": 1, "since": world.year, "cause": "Broken %s" % str(kind).replace("_", " ")}
+				other.rivalries[str(civ.id)] = {"level": 1, "since": world.year, "cause": "Broken %s" % str(kind).replace("_", " ")}
 	Effects.refresh(civ)
 
 
@@ -1432,12 +1438,13 @@ static func check_subject_loyalty(world: WorldState, senior: CivilizationState, 
 	if float(senior.law_cooldowns.get(cool_key, 0.0)) > float(world.tick_count):
 		return {"ok": false, "outcome": ""}
 	var loyalty: float = float(sub.get("loyalty", 0.6))
-	# Update loyalty from protection, tribute burden and shared identity.
+	# Update loyalty from protection, tribute burden, local autonomy and shared identity.
 	var delta: float = 0.0
 	if float(sub.get("tribute_paid_ratio", 1.0)) >= 0.95:
 		delta += 0.02
 	else:
 		delta -= 0.05
+	delta += (float(sub.get("autonomy", 0.30)) - 0.30) * 0.05
 	var s_pow: float = _civ_army_strength(world, senior)
 	var j_pow: float = _civ_army_strength(world, junior)
 	if senior.war_exhaustion > 0.35 or ConflictSim.civ_at_war(world, senior.id):

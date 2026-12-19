@@ -96,6 +96,9 @@ static func _renounce_pact(world: WorldState, civ: CivilizationState, other: Civ
 			"immediate": "%s and %s are no longer bound by %s." % [civ.name, other.name, str(TREATY_NAMES.get(kind, kind)).to_lower()],
 			"location": "%s & %s" % [civ.name, other.name], "icon": "scroll"
 		})
+	# Tell statecraft whether the pact lapsed or was broken: broken pledges cost
+	# influence, council approval and can start a rivalry.
+	StatecraftSim.on_treaty_ended(world, civ, other, kind, not lapsed)
 
 
 static func _check_pact_lifecycle(world: WorldState, civ: CivilizationState, other: CivilizationState) -> bool:

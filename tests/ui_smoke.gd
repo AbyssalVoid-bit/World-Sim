@@ -403,6 +403,28 @@ func _check_manage_actions(app: WorldseedApp, pc: CivilizationState) -> void:
 			else:
 				actions_done.append("gift")
 			break
+	# Subjection buttons: offer tribute, then release the subject again.
+	for sub_other: CivilizationState in world.alive_civs():
+		if sub_other.id == pc.id or world.at_war(pc.id, sub_other.id):
+			continue
+		if sub_other.overlord_id >= 0 or not sub_other.subjects.is_empty() or pc.overlord_id >= 0:
+			continue
+		sub_other.relations[str(pc.id)] = 80.0
+		pc.relations[str(sub_other.id)] = 80.0
+		pc.military = maxf(pc.military, maxf(sub_other.military, 1.0) * 2.0 + 20.0)
+		if not bool(StatecraftSim.subjection_result(world, pc, sub_other, "tributary").get("ok", false)):
+			continue
+		insp._do_diplomacy("tributary", sub_other.id)
+		if sub_other.overlord_id != pc.id or not pc.subjects.has(str(sub_other.id)):
+			_fail("tributary handler did not bind subject")
+		else:
+			actions_done.append("tributary")
+		insp._do_diplomacy("release_subject", sub_other.id)
+		if sub_other.overlord_id == pc.id or pc.subjects.has(str(sub_other.id)):
+			_fail("release_subject handler did not free subject")
+		else:
+			actions_done.append("release_subject")
+		break
 	# Found a settlement at a valid site (re-stock in case reform and gifts spent gold).
 	pc.treasury = maxf(pc.treasury, 400.0)
 	var settlements_before: int = world.settlements.size()

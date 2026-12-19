@@ -1007,7 +1007,7 @@ func _build_civ(world: WorldState, cid: int) -> void:
 		if not inst_bits.is_empty():
 			pol_card.add_child(UIKit.wrapped("Institutions: " + "; ".join(inst_bits), 11, UITheme.dim()))
 		var issue_bits: Array[String] = []
-		for ipair: Array in [["taxes", "Taxes"], ["war", "War"], ["ruler", "Ruler"], ["order", "Order"], ["economy", "Economy"], ["corruption", "Corruption"]]:
+		for ipair: Array in [["taxes", "Taxes"], ["war", "War"], ["ruler", "Ruler"], ["order", "Order"], ["faith", "Faith"], ["economy", "Economy"], ["corruption", "Corruption"], ["reform", "Reform"]]:
 			var ikey: String = str(ipair[0])
 			if civ.opinion_issues.has(ikey):
 				issue_bits.append("%s %d%%" % [str(ipair[1]), int(round(float(civ.opinion_issues[ikey]) * 100.0))])
@@ -1020,6 +1020,9 @@ func _build_civ(world: WorldState, cid: int) -> void:
 		if bool(civ.succession.get("disputed", false)):
 			succ_text += " · disputed (%d claimants)" % (civ.succession.get("claimants", []) as Array).size()
 		_kv_wrap(pol_card, "Succession", succ_text)
+		var diplo_style: String = str(StatecraftSim.profile_of(civ).get("diplomacy_style", ""))
+		if diplo_style != "":
+			_kv(pol_card, "Diplomatic style", diplo_style)
 		_kv(pol_card, "Diplomatic influence", "%d / 100" % int(round(clampf(civ.diplomatic_influence, 0.0, 100.0))))
 		if civ.overlord_id >= 0:
 			var ov_civ: CivilizationState = world.civ(civ.overlord_id)
@@ -1029,7 +1032,7 @@ func _build_civ(world: WorldState, cid: int) -> void:
 			var sub_civ: CivilizationState = world.civ(int(sub_key))
 			var sub_data: Dictionary = civ.subjects[sub_key]
 			if sub_civ != null:
-				subject_bits.append("%s (%s, %d%% tribute, loyalty %d%%)" % [sub_civ.name, str(sub_data.get("type", "subject")), int(round(float(sub_data.get("tribute_rate", 0.0)) * 100.0)), int(round(float(sub_data.get("loyalty", 0.5)) * 100.0))])
+				subject_bits.append("%s (%s, %d%% tribute, %d%% autonomy, loyalty %d%%)" % [sub_civ.name, str(sub_data.get("type", "subject")), int(round(float(sub_data.get("tribute_rate", 0.0)) * 100.0)), int(round(float(sub_data.get("autonomy", 0.3)) * 100.0)), int(round(float(sub_data.get("loyalty", 0.5)) * 100.0))])
 		if not subject_bits.is_empty():
 			pol_card.add_child(UIKit.wrapped("Subjects: " + "; ".join(subject_bits), 11, UITheme.teal()))
 		var rival_bits: Array[String] = []
@@ -1058,6 +1061,12 @@ func _build_civ(world: WorldState, cid: int) -> void:
 	else:
 		var doc_def: Dictionary = StatecraftSim.doctrine_of(civ)
 		_kv(mil_card, "Doctrine", "%s · %s" % [str(doc_def.get("name", civ.military_doctrine.capitalize())), civ.recruitment_policy])
+		var cmd_structure: String = str(doc_def.get("command_structure", ""))
+		if cmd_structure != "":
+			_kv(mil_card, "Command structure", cmd_structure)
+		var doc_desc: String = str(doc_def.get("description", ""))
+		if doc_desc != "":
+			mil_card.add_child(UIKit.wrapped(doc_desc, 11, UITheme.dim()))
 		_bar_stat(mil_card, "Training", clampf(civ.military_training, 0.0, 1.0), "%d%%" % int(round(civ.military_training * 100.0)), UITheme.value_color(civ.military_training))
 		_bar_stat(mil_card, "Equipment", clampf(civ.military_equipment, 0.0, 1.0), "%d%%" % int(round(civ.military_equipment * 100.0)), UITheme.value_color(civ.military_equipment))
 		_bar_stat(mil_card, "Command", clampf(civ.military_command, 0.0, 1.0), "%d%%" % int(round(civ.military_command * 100.0)), UITheme.value_color(civ.military_command))
