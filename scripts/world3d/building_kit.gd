@@ -27,19 +27,28 @@ static func style_for(civ: CivilizationState) -> Dictionary:
 	var arch: String = str(civ.culture_architecture).to_lower() if civ != null else ""
 	var cid: String = str(civ.culture_id).to_lower() if civ != null else ""
 	var accent: Color = Color(str(civ.color_hex)) if civ != null and Color.html_is_valid(str(civ.color_hex)) else Color(0.79, 0.64, 0.36)
+	var ident: Dictionary = civ.culture_identity if civ != null else {}
+	if civ != null and ident.is_empty():
+		ident = CultureSim.ensure_identity(civ)
+	var faith_col_text: String = str(ident.get("faith_color", ""))
+	if faith_col_text != "" and Color.html_is_valid(faith_col_text):
+		accent = accent.lerp(Color(faith_col_text), 0.28)
+	var style_key: String = str(ident.get("architecture_style", "")).to_lower()
+	if style_key == "" and civ != null:
+		style_key = IdentitySim.style_for_text(arch + " " + cid)
 	var key: String = arch + " " + cid
 	var style: Dictionary = {}
-	if _has_any(key, ["terracotta", "arcade", "limestone", "aurelan"]):
+	if style_key == "stucco" or _has_any(key, ["terracotta", "arcade", "limestone", "aurelan"]):
 		style = {"style": "stucco", "wall": Color(0.90, 0.81, 0.63), "wall2": Color(0.83, 0.72, 0.53), "roof": Color(0.71, 0.35, 0.23), "roof2": Color(0.62, 0.29, 0.19), "trim": Color(0.80, 0.72, 0.56), "beam": WOOD}
-	elif _has_any(key, ["thatch", "timber", "longhouse", "log", "wood", "forest"]):
+	elif style_key == "timber" or _has_any(key, ["thatch", "timber", "longhouse", "log", "wood", "forest"]):
 		style = {"style": "timber", "wall": Color(0.84, 0.77, 0.63), "wall2": Color(0.75, 0.66, 0.52), "roof": Color(0.68, 0.57, 0.30), "roof2": Color(0.55, 0.45, 0.24), "trim": Color(0.62, 0.58, 0.50), "beam": Color(0.32, 0.22, 0.14)}
-	elif _has_any(key, ["adobe", "mud", "clay", "brick", "ochre", "desert"]):
+	elif style_key == "adobe" or _has_any(key, ["adobe", "mud", "clay", "brick", "ochre", "desert"]):
 		style = {"style": "adobe", "wall": Color(0.80, 0.62, 0.42), "wall2": Color(0.72, 0.53, 0.35), "roof": Color(0.54, 0.35, 0.23), "roof2": Color(0.45, 0.28, 0.19), "trim": Color(0.64, 0.50, 0.36), "beam": WOOD}
-	elif _has_any(key, ["tile", "pagoda", "slate", "granite", "marble", "stone", "highland", "mountain"]):
+	elif style_key == "stone" or _has_any(key, ["tile", "pagoda", "slate", "granite", "marble", "stone", "highland", "mountain"]):
 		style = {"style": "stone", "wall": Color(0.79, 0.77, 0.71), "wall2": Color(0.68, 0.66, 0.61), "roof": Color(0.29, 0.33, 0.39), "roof2": Color(0.23, 0.26, 0.31), "trim": Color(0.62, 0.62, 0.60), "beam": Color(0.30, 0.25, 0.20)}
-	elif _has_any(key, ["felt", "yurt", "tent", "nomad", "steppe", "cloth"]):
+	elif style_key == "cloth" or _has_any(key, ["felt", "yurt", "tent", "nomad", "steppe", "cloth"]):
 		style = {"style": "cloth", "wall": Color(0.86, 0.81, 0.70), "wall2": Color(0.74, 0.66, 0.52), "roof": accent.lerp(Color(0.80, 0.75, 0.62), 0.45), "roof2": accent.darkened(0.1), "trim": Color(0.64, 0.50, 0.32), "beam": WOOD}
-	elif _has_any(key, ["saffron", "painted", "mosaic", "river", "delta", "lotus"]):
+	elif style_key == "painted" or _has_any(key, ["saffron", "painted", "mosaic", "river", "delta", "lotus"]):
 		style = {"style": "painted", "wall": Color(0.89, 0.76, 0.52), "wall2": Color(0.80, 0.64, 0.42), "roof": Color(0.30, 0.45, 0.47), "roof2": Color(0.24, 0.36, 0.38), "trim": Color(0.74, 0.62, 0.44), "beam": WOOD}
 	else:
 		# Deterministic palette for any other culture.

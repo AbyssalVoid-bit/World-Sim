@@ -58,6 +58,35 @@ const SCHISM_CAUSES: Array[String] = [
 	"Disagreement over rituals and holy days",
 	"Rival claims to lead the faithful"
 ]
+const SYMBOL_POOL: Array = [
+	{"name": "Radiant Disc", "glyph": "☼", "meaning": "light, harvest and watchfulness"},
+	{"name": "River Spiral", "glyph": "≈", "meaning": "life, memory and return"},
+	{"name": "Silver Moon", "glyph": "☾", "meaning": "rest, tides and hidden knowledge"},
+	{"name": "Seven-Pointed Star", "glyph": "✦", "meaning": "guidance, destiny and covenant"},
+	{"name": "Grove Leaf", "glyph": "❧", "meaning": "growth, healing and renewal"},
+	{"name": "Hearth Flame", "glyph": "▲", "meaning": "home, courage and kinship"},
+	{"name": "Mountain Crown", "glyph": "◈", "meaning": "endurance, law and oath"},
+	{"name": "Turning Circle", "glyph": "◎", "meaning": "wholeness, community and the turning year"}
+]
+const CEREMONY_POOL: Array = [
+	"Name-giving at the first dawn", "Coming-of-age blessing", "Marriage vow over sacred water",
+	"House blessing at the new hearth", "Harvest offering at the first sheaf", "Vigil for the dead",
+	"Welcome rite for strangers", "Oath swearing before the congregation"
+]
+const RELIGIOUS_TRADITION_POOL: Array = [
+	"Rest from heavy work every seventh day", "A shared meal after the high festival", "Charity given before the harvest",
+	"Ancestors are named aloud at family meals", "Pilgrims shelter every traveller for a night",
+	"Debts are forgiven at the turning of the year", "A candle or lamp is kept burning at the shrine",
+	"Sacred songs are taught to every child"
+]
+const ORAL_TRADITION_POOL: Array = [
+	"Song of the First Dawn", "Tales of the River Mother", "The Grandmother's Sayings",
+	"Lay of the Fire Keepers", "Chant of the Turning Stars", "Stories of the Quiet Mountain"
+]
+const INSTITUTION_POOL: Array = [
+	"Houses of Mercy", "Temple Council", "Order of Keepers", "Pilgrim Hostels",
+	"School of Scribes", "Charity Granary", "Missionary Circle", "Court of Sacred Law"
+]
 
 
 static func _str_array(src: Variant) -> Array[String]:
@@ -175,6 +204,8 @@ static func found_religion(world: WorldState, civ: CivilizationState, opts: Dict
 		"history": ["Year %d — Founded by %s among the %s." % [world.year, prophet_name, civ.culture_name]],
 		"color": _faith_color(rid)
 	}
+	var meta_rng: RandomNumberGenerator = IdentitySim.local_rng(world, "found_religion:%d" % rid)
+	ensure_religion_fields(world, rel, meta_rng, civ, prophet_name)
 	world.religions.append(rel)
 	civ.religion_id = rid
 	civ.religion_mix = {str(rid): 1.0}
@@ -218,6 +249,8 @@ static func initialize_world(world: WorldState) -> void:
 			var sc: CivilizationState = world.civ(s.civ_id)
 			if sc != null:
 				s.faith_mix = sc.religion_mix.duplicate(true)
+	for rel: Dictionary in world.religions:
+		ensure_religion_fields(world, rel, null)
 	world.capture_rng_states()
 
 
@@ -238,6 +271,8 @@ static func ensure_world(world: WorldState) -> void:
 			var c: CivilizationState = world.civ(s.civ_id)
 			if c != null:
 				s.faith_mix = c.religion_mix.duplicate(true)
+	for rel: Dictionary in world.religions:
+		ensure_religion_fields(world, rel, null)
 
 
 static func _ensure_civ_faith_fields(civ: CivilizationState) -> void:
@@ -787,7 +822,11 @@ static func _maybe_schism(world: WorldState, rel: Dictionary, rng: RandomNumberG
 	var cause_text: String = SCHISM_CAUSES[rng.randi_range(0, SCHISM_CAUSES.size() - 1)]
 	var split_text: String = "Followers in %s hold that %s. They form the %s." % [host.name, cause_text, dname]
 	var summary_text: String = str(rel.get("doctrines", [""])[0]) + " — interpreted by the %s." % suffix
-	denoms.append({"id": new_did, "name": dname, "parent": 0, "summary": summary_text, "founded_year": world.year, "civ_ids": [host.id], "doctrine": split_text})
+	var base_fests: Array = rel.get("festivals", []) if typeof(rel.get("festivals")) == TYPE_ARRAY else []
+	var denom_fest: String = "%s Festival of %s" % [suffix, str(base_fests[0]) if not base_fests.is_empty() else "Renewal"]
+	var denom_trad: String = "%s households keep the %s fast and read the %s by the %s branch." % [suffix, suffix.to_lower(), str(rel.get("text", "scripture")), suffix.to_lower()]
+	var denom_cer: String = "%s coming-of-age vow spoken before the whole congregation" % suffix
+	denoms.append({"id": new_did, "name": dname, "parent": 0, "summary": summary_text, "founded_year": world.year, "civ_ids": [host.id], "doctrine": split_text, "festival": denom_fest, "tradition": denom_trad, "ceremony": denom_cer})
 	rel["denominations"] = denoms
 	rel["zeal"] = clampf(float(rel.get("zeal", 0.5)) + 0.04, 0.0, 1.0)
 	host.denomination_id = new_did
@@ -1028,6 +1067,138 @@ static func institute_reform(world: WorldState, civ: CivilizationState, rel_id: 
 			"causes": ["The ruler and learned classes judged that the faith must answer a changing society."],
 			"immediate": "Tolerance is now %d%%%s." % [int(round(new_tolerance * 100.0)), "; the realm becomes more secular" if make_secular else ""], "icon": "faith"})
 	return {"ok": true, "message": "%s reformed in %s." % [str(rel.get("name", "The faith")), civ.name]}
+
+
+static func ensure_religion_fields(world: WorldState, rel: Dictionary, rng: RandomNumberGenerator = null, founder_civ: CivilizationState = null, founder_name: String = "") -> void:
+	if rel.is_empty():
+		return
+	var r: RandomNumberGenerator = rng
+	if r == null:
+		r = IdentitySim.local_rng(world, "religion_fields:%d" % int(rel.get("id", -1)))
+	var rid: int = int(rel.get("id", -1))
+	if not rel.has("symbol") or str(rel.get("symbol", "")) == "":
+		var base_name: String = str(rel.get("name", "faith")) + str(rel.get("deity", ""))
+		var idx: int = absi(base_name.hash() + rid * 7) % SYMBOL_POOL.size()
+		var sym: Dictionary = SYMBOL_POOL[idx]
+		rel["symbol"] = str(sym.get("name", "Sacred Circle"))
+		rel["symbol_glyph"] = str(sym.get("glyph", "◎"))
+		rel["symbol_meaning"] = str(sym.get("meaning", "faith and community"))
+	rel["symbol_color"] = str(rel.get("symbol_color", rel.get("color", _faith_color(rid))))
+	if not rel.has("text_mode"):
+		var has_writing: bool = false
+		if founder_civ != null:
+			has_writing = founder_civ.has_tech("writing") or founder_civ.has_tech("printing_press")
+		rel["text_mode"] = "written scripture" if has_writing else "oral tradition"
+	if not rel.has("oral_traditions") or typeof(rel.get("oral_traditions")) != TYPE_ARRAY or (rel.get("oral_traditions") as Array).is_empty():
+		var orals: Array = []
+		var oi: int = r.randi_range(0, ORAL_TRADITION_POOL.size() - 1)
+		orals.append(str(ORAL_TRADITION_POOL[oi]))
+		orals.append("Sayings of %s" % str(founder_name) if str(founder_name) != "" else "Sayings of the first keepers")
+		rel["oral_traditions"] = orals
+	if not rel.has("ceremonies") or typeof(rel.get("ceremonies")) != TYPE_ARRAY or (rel.get("ceremonies") as Array).is_empty():
+		var cerr: Array = CEREMONY_POOL.duplicate()
+		var cer: Array = []
+		for _i: int in range(3):
+			if cerr.is_empty():
+				break
+			var ci: int = r.randi_range(0, cerr.size() - 1)
+			cer.append(str(cerr[ci]))
+			cerr.remove_at(ci)
+		rel["ceremonies"] = cer
+	if not rel.has("traditions") or typeof(rel.get("traditions")) != TYPE_ARRAY or (rel.get("traditions") as Array).is_empty():
+		var trr: Array = RELIGIOUS_TRADITION_POOL.duplicate()
+		var trs: Array = []
+		for _i2: int in range(2):
+			if trr.is_empty():
+				break
+			var ti: int = r.randi_range(0, trr.size() - 1)
+			trs.append(str(trr[ti]))
+			trr.remove_at(ti)
+		rel["traditions"] = trs
+	if not rel.has("institutions") or typeof(rel.get("institutions")) != TYPE_ARRAY or (rel.get("institutions") as Array).is_empty():
+		var inst: Array = []
+		inst.append("College of %s" % str(rel.get("clergy_title", "Keepers")))
+		inst.append("House of the %s" % str(rel.get("symbol", "Circle")))
+		var doc_text: String = " ".join(_str_array(rel.get("doctrines", []))).to_lower()
+		if doc_text.contains("poor") or doc_text.contains("stranger") or doc_text.contains("mercy"):
+			inst.append("Houses of Mercy")
+		else:
+			inst.append(str(INSTITUTION_POOL[r.randi_range(0, INSTITUTION_POOL.size() - 1)]))
+		rel["institutions"] = inst
+	rel["institution_summary"] = ", ".join(_str_array(rel.get("institutions", [])))
+	if not rel.has("dress_code") or str(rel.get("dress_code", "")) == "":
+		var zeal_f: float = float(rel.get("zeal", 0.5))
+		var doc_low: String = " ".join(_str_array(rel.get("doctrines", []))).to_lower()
+		if zeal_f > 0.68:
+			rel["dress_code"] = "modest layered robes, covered hair and a %s amulet" % str(rel.get("symbol_glyph", ""))
+		elif doc_low.contains("poor") or doc_low.contains("stranger") or doc_low.contains("mercy"):
+			rel["dress_code"] = "plain garments with a charity pouch and a %s pin" % str(rel.get("symbol_glyph", ""))
+		else:
+			rel["dress_code"] = "daily dress with a small %s stitch or pendant" % str(rel.get("symbol_glyph", ""))
+	if not rel.has("moral_values") or typeof(rel.get("moral_values")) != TYPE_ARRAY:
+		var mv: Array = []
+		var low_d: String = " ".join(_str_array(rel.get("doctrines", []))).to_lower()
+		if low_d.contains("poor") or low_d.contains("mercy") or low_d.contains("peace"):
+			mv.append("Compassion")
+		if low_d.contains("oath") or low_d.contains("law") or low_d.contains("consent"):
+			mv.append("Justice")
+		if low_d.contains("written") or low_d.contains("star") or low_d.contains("read"):
+			mv.append("Learning")
+		if low_d.contains("work") or low_d.contains("gift") or low_d.contains("land"):
+			mv.append("Stewardship")
+		if mv.is_empty():
+			mv.append("Devotion")
+		rel["moral_values"] = mv
+	if not rel.has("leaders") or typeof(rel.get("leaders")) != TYPE_ARRAY or (rel.get("leaders") as Array).is_empty():
+		var lead_name: String = str(rel.get("leader_name", rel.get("prophet", founder_name)))
+		if lead_name == "":
+			lead_name = "First Keeper"
+		rel["leader_name"] = lead_name
+		rel["leader_title"] = str(rel.get("leader_title", rel.get("clergy_title", "Leader")))
+		rel["leader_since"] = int(rel.get("leader_since", rel.get("founded_year", 1)))
+		rel["leaders"] = [{"name": lead_name, "title": str(rel.get("leader_title", "Leader")), "since": int(rel.get("leader_since", 1)), "until": -1}]
+	if not rel.has("communities") or typeof(rel.get("communities")) != TYPE_ARRAY:
+		rel["communities"] = []
+	if not rel.has("places_of_worship"):
+		rel["places_of_worship"] = 0
+	if not rel.has("temple_settlements"):
+		rel["temple_settlements"] = 0
+	if not rel.has("community_count"):
+		rel["community_count"] = 0
+	if not rel.has("scripture_year"):
+		rel["scripture_year"] = 0
+
+
+static func law_bias(world: WorldState, civ: CivilizationState, lid: String) -> float:
+	if world == null or civ == null:
+		return 0.0
+	var rel: Dictionary = religion_by_id(world, civ.religion_id)
+	if rel.is_empty():
+		return 0.0
+	var doc_text: String = " ".join(_str_array(rel.get("doctrines", []))).to_lower()
+	var share: float = majority_share(civ)
+	var bias: float = 0.0
+	if doc_text.contains("poor") or doc_text.contains("stranger") or doc_text.contains("mercy"):
+		if lid in ["grain_dole", "debt_relief", "communal_granaries", "public_health"]:
+			bias += 0.10
+	if doc_text.contains("written") or doc_text.contains("read") or doc_text.contains("star"):
+		if lid == "public_schooling":
+			bias += 0.12
+	if doc_text.contains("consent") or doc_text.contains("peace"):
+		if lid in ["religious_toleration", "free_cities", "open_borders"]:
+			bias += 0.10
+	if doc_text.contains("work") or doc_text.contains("gift"):
+		if lid == "guild_charters":
+			bias += 0.08
+	if civ.clergy_power > 0.45 and civ.secularism < 0.25:
+		if lid == "religious_toleration":
+			bias += 0.08 if float(rel.get("tolerance", 0.5)) > 0.6 else -0.10
+		if lid == "public_schooling" and civ.clergy_power > 0.62:
+			bias -= 0.08
+	if civ.state_religion_id == civ.religion_id and share > 0.65:
+		if lid in ["military_conscription", "tariff_walls"]:
+			bias += 0.04
+	return clampf(bias, -0.16, 0.16)
 
 
 static func historical_origin(world: WorldState, rel: Dictionary) -> String:

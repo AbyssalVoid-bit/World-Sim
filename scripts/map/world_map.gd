@@ -39,6 +39,8 @@ const SOCIETY_COLORS: Dictionary = {
 	"merchant_republic": "#d9b24c", "agricultural": "#8fb45e", "nomadic": "#c7ae6f",
 	"industrial": "#8d96a3", "centralized_empire": "#b98255", "federation": "#6fae9e",
 	"theocratic": "#d8c37e", "democratic": "#76a9d1", "aristocratic": "#9a7ab5",
+	"chiefdom": "#c98f5e", "monarchy": "#b98255", "republic": "#76a9d1", "city_state": "#d8a85c",
+	"confederation": "#6fae9e",
 	"monarchical": "#b98255"
 }
 const RELIGION_PALETTE: Array[String] = ["#e7ce8a", "#82c4c9", "#d99a8a", "#b7a3df", "#9fd08a", "#e0b46f", "#dba8c4", "#8fb0e0"]
@@ -3453,8 +3455,8 @@ func _draw_settlement_cluster(s: SettlementState, c: Vector2, rad: float, sr: fl
 	var wall_col: Color = Color("#ead9b8")
 	var is_cap: bool = civ != null and civ.capital_id == s.id
 	var rank: int = _tier_rank(s.tier)
-	var tribal: bool = civ != null and (civ.society_type in ["tribal", "clan", "nomadic"] or civ.government in ["tribal_confederation", "clan_chiefdom"])
-	var fortified: bool = rank >= 4 or s.infrastructure >= 68.0 or (civ != null and civ.society_type == "feudal" and rank >= 3)
+	var tribal: bool = civ != null and (civ.society_type in ["tribal", "clan", "chiefdom", "nomadic"] or civ.government in ["tribal_confederation", "clan_chiefdom"])
+	var fortified: bool = rank >= 4 or s.infrastructure >= 68.0 or (civ != null and civ.society_type in ["feudal", "monarchy"] and rank >= 3)
 	var religious_center: bool = civ != null and (civ.government == "theocracy" or civ.clergy_power > 0.48) or s.buildings.has("temple") or s.buildings.has("cathedral") or s.buildings.has("church") or s.buildings.has("shrine")
 	var industrial: bool = civ != null and (civ.society_type == "industrial" or s.buildings.has("workshop") and s.buildings.has("smelter") or s.buildings.has("factory") or s.buildings.has("foundry"))
 	# Clearing and soft shadow.

@@ -29,7 +29,7 @@ an internet connection. Keep the files together in one folder.
 
 ## Highlights
 
-- **Real systems, not fake counters.** 20 resources with physical stocks; 30 buildings across
+- **Real systems, not fake counters.** 20 resources with physical stocks; 31 buildings across
   production chains; food, clothing, and comfort consumed from real inventories; supply-and-demand
   prices; trade routes with cargo; taxes, treasuries, upkeep, and settlement wealth.
 - **People with lives.** Population by age cohort, class structure, needs, satisfaction,
@@ -40,17 +40,21 @@ an internet connection. Keep the files together in one folder.
   They court, marry, raise children, work, learn, change craft, take community roles, migrate
   between towns of their realm, inherit estates, die and enter a town archive. Follow one person
   through years of choices and watch their routine in the 3D street life and map tooltips.
-- **Living cultures.** Every realm develops its own language, traditions, customs, architecture,
-  clothing, cuisine, norms, family structure, education, art, music, values and historical
-  identity. Cultures evolve over generations and spread through trade, diplomacy, migration,
-  education, faith and conquest, with visible architecture and settlement differences.
+- **Living cultures.** Every realm develops its own language, dialect, traditions, holidays, customs,
+  cultural practices, architecture, clothing, cuisine, norms, family structure, education, art, music,
+  values and historical identity. Geography, resources, technology, faith, society and contact shape
+  each culture. Cultures evolve over generations and exchange foods, customs, holidays, loanwords and
+  styles through trade, diplomacy, migration, faith and conquest, with visible architecture and dress.
 - **Religions that grow and split.** Faiths emerge from real conditions with founders, prophets,
-  deities, doctrines, texts, clergy, rituals, festivals and holy sites. They spread through trade,
-  migration, diplomacy and conquest, and can reform, syncretise, clash, tolerate minorities or
-  split into denominations. State faiths, theocracies and secular societies are all modeled.
-- **Deep societies.** Twelve society types — from tribal, clan and feudal to merchant republic,
-  centralized empire, federation, theocratic, democratic, aristocratic, agricultural, nomadic
-  and industrial — shape class wealth, mobility, stability, taxation and development.
+  deities, doctrines, sacred symbols, oral traditions or written scripture, clergy, leaders,
+  institutions, temples and holy sites, ceremonies, traditions, festivals and communities. They spread
+  through trade, migration, diplomacy and conquest, shape architecture, dress, laws and identity, and
+  can reform, syncretise, clash, tolerate minorities or split into denominations. State faiths,
+  theocracies and secular societies are all modeled.
+- **Deep societies.** Twelve society types — tribal, chiefdom, monarchy, republic,
+  city-state, feudal, merchant republic, theocracy, confederation, empire, nomadic and industrial —
+  each with its own institutions, power structure, laws, social relations and cultural traits that
+  shape class power, wealth, mobility, taxation, stability and development.
 - **Politics that reacts.** 13 governments, 13 laws, legitimacy, stability, factions, reforms,
   elections, coups, revolutions, successions, secessions, taxes, and administration capacity.
 - **Rulers with ambitions.** Every ruler adopts a crown ambition from persona and realm needs —
@@ -276,13 +280,13 @@ window.
 The repository ships five headless Godot test entry points:
 
 ```bash
-# 1083 data, simulation, causality, economy, diplomacy, war, armies, civil wars, Great Works,
+# 1138 data, simulation, causality, economy, diplomacy, war, armies, civil wars, Great Works,
 # monuments, crown ambitions, citizen life, determinism, save integrity, realism-doc, save/load
 # and 400-year soak checks (the soak runs three seeded 400-year worlds in parallel and took about
 # 1.5–2 minutes on the shared VM)
 godot --headless --path . --script res://tests/run_tests.gd
 
-# Quick run without the soak during development (about 10 seconds)
+# Quick run without the soak during development (about 15–25 seconds)
 godot --headless --path . --script res://tests/run_tests.gd -- --no-soak
 
 # Boots the real Main scene in an isolated test save folder, opens every dialog, switches roles,
@@ -305,8 +309,8 @@ godot --headless --path . --script res://tests/perf_bench.gd
 
 See `docs/PERF_REPORT.md` for measured before/after results and the profiling method.
 
-Current result on Godot 4.8 Stable (Linux): **1083 passed, 0 failed** (1045 fast checks plus 38
-soak checks, about 1.5–2 minutes on the shared VM), deep-system tests pass (**233 checks**), UI smoke
+Current result on Godot 4.8 Stable (Linux): **1138 passed, 0 failed** (1100 fast checks plus 38
+soak checks, about 2–5 minutes on the shared VM), deep-system tests pass (**233 checks**), UI smoke
 and God UI smoke exit with **0 errors**. The suite covers:
 
 - data pack integrity and cross-references;
@@ -367,6 +371,19 @@ and God UI smoke exit with **0 errors**. The suite covers:
   syncretism, schisms and long-run religious evolution; society types, class wealth, citizens'
   aspirations and personas; government changes; every God Mode action and role guard; population
   limit behavior; deep save round-trips and legacy-save backfill; God Mode UI flows and panels;
+- identity, culture, religion and society (58 checks): all 8 culture data families complete; every
+  living realm carries a full distinct identity with dialect, script, local foods, holidays,
+  practices, traditions, norms, values, dress palette, architecture style, art motifs, music and
+  geography tags; no two realms share the same profile; cultural borrowing adds loanwords and
+  shared traditions; generations refresh historical memory, values and era; knowledge of writing
+  turns oral culture into written script; every faith has symbols, institutions, ceremonies,
+  traditions, scripture mode, leaders and communities; faith shapes holidays, architecture,
+  clothing, music, art and values; a temple is a real place of worship, holy site, community
+  anchor and named clergy post; charity doctrine and tolerance push laws; schisms create
+  denominations with their own festival, tradition and ceremony reflected in identity; all ten
+  requested society types plus nomadic and industrial exist with distinct institutions, laws,
+  class power, modifiers, mobility and law preferences; legacy labels migrate; integrated annual
+  simulation advances an identity generation and keeps a coherent story;
 - citizen life and society (27 checks): household schema and links, six-part routines, seven
   neighborhoods, bounded decisions, deterministic 22-year life runs, estate inheritance and
   archives, save round-trips, legacy-save upgrade, archive lookup, household migration, local

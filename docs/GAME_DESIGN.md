@@ -184,7 +184,8 @@ goods, workers, terrain requirements where relevant, optional technology require
   learning), not a shared cross-domain package.
   Research points keep their value after the last discovery: monthly progress on a realm's active
   Great Work comes from `0.6 + research points × 0.10 + admin_term × 0.7`, where
-  `admin_term = (1 + sum of settlement admin_efficiency) / max(1, settlement count)`
+  `admin_term = (1 + sum of settlement admin_efficiency) / max(1, settlement count)`;
+  the monthly rate is multiplied by 1.22 so late works stay in reach
   (capstones cap the research-point term at 5.0). Each realm
   works on one project at a time. Starting costs gold (scaled by settlement count, with a 50% public-works cost discount)
   plus pooled goods from the realm's settlements. Completion applies permanent modifiers through
@@ -227,25 +228,43 @@ goods, workers, terrain requirements where relevant, optional technology require
 
 ### 4.5 Politics, culture, religion and society
 
-- **Living culture (`CultureSim`):** realm identities track language, traditions, customs,
-  architecture, clothing, cuisine, norms, family structure, education, art, music, values and
-  historical identity. Contact through trade, diplomacy, migration, faith, education and conquest
-  spreads cultural traits and foreign minorities; identities drift across generations, feed
-  architecture/name/society modifiers through `Effects`, and can be transformed in God Mode.
-- **Living religion (`ReligionSim`):** faiths emerge from world conditions with founders,
-  prophets, deities, doctrines, sacred texts, clergy titles, rituals, festivals, holy sites and
-  influence. They spread through trade, migration, diplomacy and conquest, and can reform,
-  syncretise, enter conflict, gain or lose tolerance, become state religions or theocratic rule,
-  or split into denominations after sustained tension. Religious laws and policies feed into
-  politics, culture, education and diplomacy.
-- **Society and individuals (`SocietySim`):** twelve society types (tribal, feudal, clan, merchant
-  republic, agricultural, nomadic, industrial, centralized empire, federation, theocratic,
-  democratic, aristocratic) shape class wealth, mobility and stability. Each settlement keeps
-  2–6 representative core citizens with age, family, occupation, class, wealth, aspiration,
-  personality, values, fear, loyalties, beliefs, culture, faith, relationships and personal
-  history; rulers, governors and notables carry persona fields too. Aspirations cover wealth,
-  leadership, family, scholarship, faith, exploration, land, military distinction, community and
-  political influence.
+- **Living culture (`CultureSim` + `IdentitySim`):** every realm identity tracks language,
+  dialect, script, traditions, holidays, customs, cultural practices, cuisine, clothing and
+  dress palette, architecture and building style, art and motifs, music, norms, family life,
+  learning, greeting, social values, openness, historical memory and an evolving identity story.
+  Each culture data family (8) carries language, dress, foods, customs, norms, holidays and
+  palette. New identities draw local details from capital biome, river, coast and resources:
+  dishes, practices, holidays, architecture styles, motifs, values and temple style. Faith adds
+  its festival, ceremonies, traditions, sacred architecture and dress, symbol motifs and moral
+  values. Contact through trade, diplomacy, migration, faith, education and conquest spreads
+  traits and foreign minorities and records loanwords, shared traditions and exchanged motifs;
+  every 25 years a new generation refreshes dialect, values, era name and historical memory,
+  and knowledge of writing turns oral culture into a written script. Identities feed
+  architecture, clothing and realm modifiers through `Effects`, and God Mode can transform them.
+- **Living religion (`ReligionSim` + `IdentitySim`):** faiths emerge from world conditions with
+  founders, prophets, deities, doctrines, sacred symbols (name, glyph, meaning, colour), oral
+  traditions or written scripture, clergy titles, religious leaders and succession history,
+  institutions (temple councils, orders, charity granaries, courts of sacred law and more),
+  places of worship, temple settlements and holy sites, ceremonies, traditions, festivals,
+  moral values, dress codes, communities and influence. Temples are a real building; they add
+  places of worship, holy sites and faith communities, and devout realms build them. Faiths
+  spread through trade, migration, diplomacy and conquest, reform, syncretise, enter conflict,
+  gain or lose tolerance, become state religions or theocratic rule, push laws through
+  `law_bias` (for example charity doctrine favours poor relief), and split into denominations
+  that carry their own festival, tradition, ceremony and identity. Religious laws and policies
+  feed into politics, culture, education and diplomacy.
+- **Society and individuals (`SocietySim`):** twelve society types — tribal, chiefdom,
+  monarchy, republic, city state, feudal, merchant republic, theocratic, confederation,
+  centralized empire, nomadic and industrial — are real systems with their own institutions,
+  power structure, laws, social relations, cultural traits, government affinity, mobility
+  rules, class weights, law preferences and realm modifiers. Class power follows social
+  structure; different types favour different laws in AI decisions and shape legitimacy,
+  taxation, stability, trade, research and development. Legacy save labels map to canonical
+  types. Each settlement keeps 2–6 representative core citizens with age, family, occupation,
+  class, wealth, aspiration, personality, values, fear, loyalties, beliefs, culture, faith,
+  relationships and personal history; rulers, governors, clergy and notables carry persona
+  fields too. Aspirations cover wealth, leadership, family, scholarship, faith, exploration,
+  land, military distinction, community and political influence.
 - **Deep living citizens (`CitizenLife`):** next to the core roster, each settlement holds up to
   8 household members (`household_members`) and a bounded archive of former residents
   (`citizen_archive`, 40 entries) plus seven neighborhood records (`neighborhoods`). Every core
@@ -488,7 +507,7 @@ and Manage worlds.
 | Content | Count |
 | --- | --- |
 | Resources | 20 (4 categories) |
-| Buildings | 30 (6 categories, up to 3 levels each) |
+| Buildings | 31 (6 categories, up to 3 levels each) |
 | Technologies | 37 across 4 eras |
 | Great Works | 13 (four common works, three per exclusive tradition; branch works at 2 completions, or 5 for the second Commerce/Industry work; capstones at 6) |
 | Governments | 13 |

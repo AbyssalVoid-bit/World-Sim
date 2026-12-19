@@ -17,7 +17,7 @@ const TRADITION_NAMES: Dictionary = {
 # Numbers quoted in docs/REALISM.md. Refactored code reads these keys.
 const WORK_PROGRESS: Dictionary = {
 	"base": 0.6, "research_share": 0.10, "capstone_research_cap": 5.0,
-	"capstone_effort": 6000.0, "admin_share": 0.7,
+	"capstone_effort": 6000.0, "admin_share": 0.7, "monthly_pace": 1.22,
 }
 
 
@@ -310,7 +310,7 @@ static func monthly_progress(world: WorldState, civ: CivilizationState) -> float
 			admin_sum += float(s.services.get("admin_efficiency", 1.0))
 			n += 1
 	var admin_term: float = admin_sum / float(maxi(1, n))
-	return work_progress_for(TechnologySim.research_points(world, civ), admin_term, _is_capstone(civ.active_great_work))
+	return work_progress_for(TechnologySim.research_points(world, civ), admin_term, _is_capstone(civ.active_great_work)) * float(WORK_PROGRESS["monthly_pace"])
 
 
 static func simulate_month(world: WorldState) -> void:

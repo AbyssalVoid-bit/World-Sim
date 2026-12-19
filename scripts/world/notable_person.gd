@@ -1,7 +1,7 @@
 class_name NotablePerson
 extends RefCounted
 ## A named individual whose traits, skills, and choices affect the simulation.
-## Roles: ruler, governor, scholar, merchant, magistrate.
+## Roles: ruler, governor, scholar, merchant, magistrate, clergy.
 
 var id: int = 0
 var name: String = ""
@@ -39,7 +39,7 @@ func trait_names() -> String:
 func role_display() -> String:
 	var names: Dictionary = {
 		"ruler": "Ruler", "governor": "Governor", "scholar": "Court Scholar",
-		"merchant": "Merchant Prince", "magistrate": "Magistrate"
+		"merchant": "Merchant Prince", "magistrate": "Magistrate", "clergy": "Religious Leader"
 	}
 	return str(names.get(role, role.capitalize()))
 

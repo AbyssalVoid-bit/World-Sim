@@ -1,12 +1,644 @@
 {
-  "cultures": {
-    "aurelan": {"name": "Aurelan", "architecture": "Limestone arcades and terracotta roofs", "language_family": "Aurelic", "traditions": ["River Blessings", "Elder Councils", "Star Calendars"], "values": ["Patience", "Stewardship", "Learning"], "color": "#D9A441", "syllables": {"start": ["Au", "Ve", "So", "Ma", "Te", "Li", "Ore"], "mid": ["re", "la", "vi", "na", "to", "se"], "end": ["lia", "nia", "dor", "ven", "thas", "mar"]}},
-    "kaldran": {"name": "Kaldran", "architecture": "Stone keeps and slate-roofed halls", "language_family": "Kaldric", "traditions": ["Clan Moots", "Ancestor Stones", "Iron Oaths"], "values": ["Honour", "Endurance", "Kinship"], "color": "#7C9BB5", "syllables": {"start": ["Kal", "Dro", "Bran", "Thur", "Gar", "Vor"], "mid": ["an", "en", "or", "ul", "im"], "end": ["heim", "gard", "dal", "rock", "fell", "mark"]}},
-    "saphiri": {"name": "Saphiri", "architecture": "Whitewashed quays and blue-tiled roofs", "language_family": "Saphiric", "traditions": ["Tide Readings", "Harbour Festivals", "Navigator Guilds"], "values": ["Curiosity", "Enterprise", "Hospitality"], "color": "#3FB0A8", "syllables": {"start": ["Sa", "Mi", "Lo", "Re", "Na", "Va"], "mid": ["phi", "ra", "li", "no", "ve", "ta"], "end": ["ris", "port", "mere", "lia", "ton", "essa"]}},
-    "veyari": {"name": "Veyari", "architecture": "Painted felt tents and sun-dried brick", "language_family": "Veyaric", "traditions": ["Sun Trials", "Horse Bonds", "Open Hearths"], "values": ["Freedom", "Courage", "Generosity"], "color": "#D67B4A", "syllables": {"start": ["Vey", "Kar", "Tor", "Ash", "Zan", "Rok"], "mid": ["a", "o", "e", "u"], "end": ["ar", "ai", "un", "ek", "or", "ash"]}},
-    "thal_miri": {"name": "Thal'miri", "architecture": "Carved timber halls woven into groves", "language_family": "Thalish", "traditions": ["Grove Keepers", "Seed Feasts", "Moon Tales"], "values": ["Harmony", "Memory", "Craft"], "color": "#6FA76B", "syllables": {"start": ["Thal", "Mi", "Ela", "Yss", "Oru", "Fae"], "mid": ["ri", "ne", "lo", "si", "ma"], "end": ["mir", "dell", "wyn", "oth", "lune", "ara"]}},
-    "solari": {"name": "Solari", "architecture": "Sun-baked domes and shaded courtyards", "language_family": "Solaric", "traditions": ["Dawn Prayers", "Water Courts", "Archive Houses"], "values": ["Order", "Ingenuity", "Devotion"], "color": "#E0C35A", "syllables": {"start": ["Sol", "Az", "Ra", "Khe", "Ori", "Zah"], "mid": ["a", "i", "u", "e"], "end": ["ar", "im", "un", "esh", "ora", "ad"]}},
-    "nordvel": {"name": "Nordvel", "architecture": "Turf longhouses and tarred boathouses", "language_family": "Nordic", "traditions": ["Fire Halls", "Whale Songs", "Winter Courts"], "values": ["Resolve", "Community", "Exploration"], "color": "#A48BD9", "syllables": {"start": ["Nor", "Vik", "Fro", "Ulf", "Sig", "Hel"], "mid": ["a", "e", "i", "o"], "end": ["heim", "fjord", "vik", "gard", "strand", "borg"]}},
-    "qethi": {"name": "Qethi", "architecture": "Stilt houses and leaf-thatched pavilions", "language_family": "Qethic", "traditions": ["Rain Drums", "Kin Gardens", "Spirit Masks"], "values": ["Joy", "Kinship", "Adaptation"], "color": "#D66C9B", "syllables": {"start": ["Qe", "Za", "Ngu", "Lom", "Ari", "Bwe"], "mid": ["ta", "zi", "ma", "lu", "wa"], "end": ["ra", "zi", "mba", "lo", "na", "tu"]}}
+ "cultures": {
+  "aurelan": {
+   "name": "Aurelan",
+   "architecture": "Limestone arcades and terracotta roofs",
+   "language_family": "Aurelic",
+   "traditions": [
+    "River Blessings",
+    "Elder Councils",
+    "Star Calendars"
+   ],
+   "values": [
+    "Patience",
+    "Stewardship",
+    "Learning"
+   ],
+   "color": "#D9A441",
+   "syllables": {
+    "start": [
+     "Au",
+     "Ve",
+     "So",
+     "Ma",
+     "Te",
+     "Li",
+     "Ore"
+    ],
+    "mid": [
+     "re",
+     "la",
+     "vi",
+     "na",
+     "to",
+     "se"
+    ],
+    "end": [
+     "lia",
+     "nia",
+     "dor",
+     "ven",
+     "thas",
+     "mar"
+    ]
+   },
+   "language": "Aurelic",
+   "clothing": "Ochre linen wraps with bronze clasps",
+   "foods": [
+    "Barley flatbread",
+    "River-fish stew",
+    "Fig and honey cakes"
+   ],
+   "customs": [
+    "Elders greet the dawn at the river",
+    "Names are recorded on clay tablets",
+    "Bread and salt seal every oath"
+   ],
+   "norms": [
+    "Hospitality to travellers",
+    "Respect for learned elders",
+    "Debts are paid before the harvest feast"
+   ],
+   "practices": [
+    "Dawn offering at the household hearth",
+    "Bread-and-salt oath at contracts",
+    "Riverbank assembly for disputes"
+   ],
+   "holidays": [
+    "First Flood Festival",
+    "Barley Harvest Feast",
+    "Star Calendar Night"
+   ],
+   "family": "Extended households under a senior couple",
+   "education": "Temple schools teach letters, sums and law",
+   "art": "Painted pottery and carved story friezes",
+   "music": "Reed flutes and measured frame drums",
+   "historical_identity": "Keepers of the first river cities and their star calendars",
+   "symbol": "Sheaf and Star",
+   "symbol_glyph": "✶",
+   "palette": [
+    "#B5653A",
+    "#E0B25C",
+    "#7C4B6B"
+   ]
+  },
+  "kaldran": {
+   "name": "Kaldran",
+   "architecture": "Stone keeps and slate-roofed halls",
+   "language_family": "Kaldric",
+   "traditions": [
+    "Clan Moots",
+    "Ancestor Stones",
+    "Iron Oaths"
+   ],
+   "values": [
+    "Honour",
+    "Endurance",
+    "Kinship"
+   ],
+   "color": "#7C9BB5",
+   "syllables": {
+    "start": [
+     "Kal",
+     "Dro",
+     "Bran",
+     "Thur",
+     "Gar",
+     "Vor"
+    ],
+    "mid": [
+     "an",
+     "en",
+     "or",
+     "ul",
+     "im"
+    ],
+    "end": [
+     "heim",
+     "gard",
+     "dal",
+     "rock",
+     "fell",
+     "mark"
+    ]
+   },
+   "language": "Kaldric",
+   "clothing": "Wool cloaks, iron brooches and clan tartans",
+   "foods": [
+    "Smoked mutton",
+    "Oat porridge",
+    "Sour dark bread"
+   ],
+   "customs": [
+    "Oaths sworn on ancestor stones",
+    "Winter moots settle disputes",
+    "Guests receive the seat nearest the fire"
+   ],
+   "norms": [
+    "Kinship before comfort",
+    "Never break a sworn oath",
+    "Standing together in hardship"
+   ],
+   "practices": [
+    "Stone-ring oath swearing",
+    "Winter law-speaking moot",
+    "Fosterage between allied clans"
+   ],
+   "holidays": [
+    "Winter Moot",
+    "Ancestor Stone Day",
+    "First Thaw Games"
+   ],
+   "family": "Clan compounds with strong bonds of fosterage",
+   "education": "Fosterage and apprenticeship in a lord's hall",
+   "art": "Interlaced stone carving and dyed wool",
+   "music": "War horns, harps and deep-voiced ballads",
+   "historical_identity": "Highland clans who remember every oath and feud",
+   "symbol": "Interlaced Knot",
+   "symbol_glyph": "❖",
+   "palette": [
+    "#3E5C76",
+    "#7A4A3A",
+    "#C7B27A"
+   ]
+  },
+  "saphiri": {
+   "name": "Saphiri",
+   "architecture": "Whitewashed quays and blue-tiled roofs",
+   "language_family": "Saphiric",
+   "traditions": [
+    "Tide Readings",
+    "Harbour Festivals",
+    "Navigator Guilds"
+   ],
+   "values": [
+    "Curiosity",
+    "Enterprise",
+    "Hospitality"
+   ],
+   "color": "#3FB0A8",
+   "syllables": {
+    "start": [
+     "Sa",
+     "Mi",
+     "Lo",
+     "Re",
+     "Na",
+     "Va"
+    ],
+    "mid": [
+     "phi",
+     "ra",
+     "li",
+     "no",
+     "ve",
+     "ta"
+    ],
+    "end": [
+     "ris",
+     "port",
+     "mere",
+     "lia",
+     "ton",
+     "essa"
+    ]
+   },
+   "language": "Saphiran",
+   "clothing": "Bright sashes, loose linen shirts and brass earrings",
+   "foods": [
+    "Grilled reef fish",
+    "Coconut rice",
+    "Salt-dried fruit"
+   ],
+   "customs": [
+    "Tide charts are read at every wedding",
+    "Harbour festival on the first calm swell",
+    "A stranger is offered water before questions"
+   ],
+   "norms": [
+    "Contracts are sacred",
+    "Boasting is forgiven only when true",
+    "Every crew shares the catch"
+   ],
+   "practices": [
+    "Tide-chart reading at weddings",
+    "Water offered before talk with strangers",
+    "Catch shared among the crew"
+   ],
+   "holidays": [
+    "First Calm Swell",
+    "Harbour Lantern Night",
+    "Salt-Wind Regatta"
+   ],
+   "family": "Seafaring households that trace descent through both parents",
+   "education": "Navigator guilds teach charts, stars and account books",
+   "art": "Shell inlay, sail painting and carved mastheads",
+   "music": "Call-and-response work songs and stringed lutes",
+   "historical_identity": "Harbour founders whose ships linked distant shores",
+   "symbol": "Spiral Shell",
+   "symbol_glyph": "≈",
+   "palette": [
+    "#2E8B9A",
+    "#F0C36A",
+    "#C25B4A"
+   ]
+  },
+  "veyari": {
+   "name": "Veyari",
+   "architecture": "Painted felt tents and sun-dried brick",
+   "language_family": "Veyaric",
+   "traditions": [
+    "Sun Trials",
+    "Horse Bonds",
+    "Open Hearths"
+   ],
+   "values": [
+    "Freedom",
+    "Courage",
+    "Generosity"
+   ],
+   "color": "#D67B4A",
+   "syllables": {
+    "start": [
+     "Vey",
+     "Kar",
+     "Tor",
+     "Ash",
+     "Zan",
+     "Rok"
+    ],
+    "mid": [
+     "a",
+     "o",
+     "e",
+     "u"
+    ],
+    "end": [
+     "ar",
+     "ai",
+     "un",
+     "ek",
+     "or",
+     "ash"
+    ]
+   },
+   "language": "Veyari",
+   "clothing": "Layered felt coats, sun veils and silver torques",
+   "foods": [
+    "Milk curds",
+    "Fire-roasted roots",
+    "Honeyed dried meat"
+   ],
+   "customs": [
+    "Every tent keeps an open hearth",
+    "Riders exchange cups before speaking",
+    "The young prove themselves in the Sun Trials"
+   ],
+   "norms": [
+    "Generosity is the mark of rank",
+    "Move before the grass is spent",
+    "A guest's word is as binding as a host's"
+   ],
+   "practices": [
+    "Open hearth for every traveller",
+    "Cup exchange before council",
+    "Sun Trials for young riders"
+   ],
+   "holidays": [
+    "Sun Trials",
+    "Grass Moon Gathering",
+    "First Ride Festival"
+   ],
+   "family": "Large herding bands joined by marriage and blood-brotherhood",
+   "education": "Mentorship in riding, weather-lore and clan law",
+   "art": "Felt applique, dyed saddle cloths and sun-bright tapestries",
+   "music": "Throat singing, frame drums and riding flutes",
+   "historical_identity": "Riders of the open grass who carry their homes with them",
+   "symbol": "Sun Wheel",
+   "symbol_glyph": "☼",
+   "palette": [
+    "#C97B2E",
+    "#7F3F2A",
+    "#E8D6A8"
+   ]
+  },
+  "thal_miri": {
+   "name": "Thal'miri",
+   "architecture": "Carved timber halls woven into groves",
+   "language_family": "Thalish",
+   "traditions": [
+    "Grove Keepers",
+    "Seed Feasts",
+    "Moon Tales"
+   ],
+   "values": [
+    "Harmony",
+    "Memory",
+    "Craft"
+   ],
+   "color": "#6FA76B",
+   "syllables": {
+    "start": [
+     "Thal",
+     "Mi",
+     "Ela",
+     "Yss",
+     "Oru",
+     "Fae"
+    ],
+    "mid": [
+     "ri",
+     "ne",
+     "lo",
+     "si",
+     "ma"
+    ],
+    "end": [
+     "mir",
+     "dell",
+     "wyn",
+     "oth",
+     "lune",
+     "ara"
+    ]
+   },
+   "language": "Thal",
+   "clothing": "Moss-green woven mantles and wooden pendants",
+   "foods": [
+    "Mushroom broth",
+    "Chestnut bread",
+    "Berry and seed cakes"
+   ],
+   "customs": [
+    "A sapling is planted at every birth",
+    "Seasonal seed feasts are shared by whole groves",
+    "Moon tales are told only after dusk"
+   ],
+   "norms": [
+    "Take no more than the grove can give",
+    "Remember the names of the dead",
+    "Craft is a form of prayer"
+   ],
+   "practices": [
+    "Sapling planted at each birth",
+    "Moon-tale telling after dusk",
+    "Seed feast shared by the grove"
+   ],
+   "holidays": [
+    "Seed Feast",
+    "Dusk of Moon Tales",
+    "Green Ring Day"
+   ],
+   "family": "Grove-kin villages where child-rearing is shared",
+   "education": "Grove schools teach herbal lore, letters and carving",
+   "art": "Living-wood sculpture and moss mosaics",
+   "music": "Leaf-pipes, low bells and whispered round-songs",
+   "historical_identity": "Woodland stewards who measure history in rings of old trees",
+   "symbol": "Living Leaf",
+   "symbol_glyph": "❧",
+   "palette": [
+    "#4F6F3A",
+    "#A7B56B",
+    "#6B4F35"
+   ]
+  },
+  "solari": {
+   "name": "Solari",
+   "architecture": "Sun-baked domes and shaded courtyards",
+   "language_family": "Solaric",
+   "traditions": [
+    "Dawn Prayers",
+    "Water Courts",
+    "Archive Houses"
+   ],
+   "values": [
+    "Order",
+    "Ingenuity",
+    "Devotion"
+   ],
+   "color": "#E0C35A",
+   "syllables": {
+    "start": [
+     "Sol",
+     "Az",
+     "Ra",
+     "Khe",
+     "Ori",
+     "Zah"
+    ],
+    "mid": [
+     "a",
+     "i",
+     "u",
+     "e"
+    ],
+    "end": [
+     "ar",
+     "im",
+     "un",
+     "esh",
+     "ora",
+     "ad"
+    ]
+   },
+   "language": "Solaric",
+   "clothing": "Sand-coloured robes, indigo headwraps and bronze amulets",
+   "foods": [
+    "Date porridge",
+    "Spiced chickpeas",
+    "Sesame flatbread"
+   ],
+   "customs": [
+    "Dawn prayers face the eastern terrace",
+    "Water courts meet at the cistern",
+    "Scribes copy one old text each year"
+   ],
+   "norms": [
+    "Order is the root of mercy",
+    "Water is never wasted",
+    "Records outlive rulers"
+   ],
+   "practices": [
+    "Dawn prayer toward the east",
+    "Water court at the cistern",
+    "Annual copying of an old text"
+   ],
+   "holidays": [
+    "Cistern Opening",
+    "East Terrace Dawn",
+    "Date Harvest Fair"
+   ],
+   "family": "Shaded courtyard households with strong paternal duty",
+   "education": "Archive houses teach reading, astronomy and water law",
+   "art": "Glazed tiles, geometric plaster and illuminated scrolls",
+   "music": "Oud-like lutes, reeds and modal devotional songs",
+   "historical_identity": "Builders of arches, cisterns and archive houses in the dry lands",
+   "symbol": "Radiant Arch",
+   "symbol_glyph": "◈",
+   "palette": [
+    "#C79A4B",
+    "#2F4A7A",
+    "#D9C6A0"
+   ]
+  },
+  "nordvel": {
+   "name": "Nordvel",
+   "architecture": "Turf longhouses and tarred boathouses",
+   "language_family": "Nordic",
+   "traditions": [
+    "Fire Halls",
+    "Whale Songs",
+    "Winter Courts"
+   ],
+   "values": [
+    "Resolve",
+    "Community",
+    "Exploration"
+   ],
+   "color": "#A48BD9",
+   "syllables": {
+    "start": [
+     "Nor",
+     "Vik",
+     "Fro",
+     "Ulf",
+     "Sig",
+     "Hel"
+    ],
+    "mid": [
+     "a",
+     "e",
+     "i",
+     "o"
+    ],
+    "end": [
+     "heim",
+     "fjord",
+     "vik",
+     "gard",
+     "strand",
+     "borg"
+    ]
+   },
+   "language": "Nordvel",
+   "clothing": "Oiled sea-coats, fur-lined hoods and whalebone pins",
+   "foods": [
+    "Salted cod",
+    "Rye hardtack",
+    "Root and mutton stew"
+   ],
+   "customs": [
+    "Fire halls host law-speakers each winter",
+    "Whale songs are sung before a long voyage",
+    "The eldest keel is kept as a hearth-beam"
+   ],
+   "norms": [
+    "Community survives the long winter",
+    "Keep faith with shipmates",
+    "Explore beyond the charted coast"
+   ],
+   "practices": [
+    "Whale song before a long voyage",
+    "Winter fire-hall law speaking",
+    "Keel beam kept as a hearth"
+   ],
+   "holidays": [
+    "Long Night Fire",
+    "Keel Day",
+    "First Catch Festival"
+   ],
+   "family": "Longhouse households of several related families",
+   "education": "Rune masters and shipmasters train the young",
+   "art": "Tarred wood carving, whalebone scrimshaw and woven sails",
+   "music": "Droning fiddles, bone flutes and rowing chants",
+   "historical_identity": "Fjord explorers who name every cape and storm",
+   "symbol": "Longship Keel",
+   "symbol_glyph": "▲",
+   "palette": [
+    "#2C4A5A",
+    "#8A6A4A",
+    "#D6D0BC"
+   ]
+  },
+  "qethi": {
+   "name": "Qethi",
+   "architecture": "Stilt houses and leaf-thatched pavilions",
+   "language_family": "Qethic",
+   "traditions": [
+    "Rain Drums",
+    "Kin Gardens",
+    "Spirit Masks"
+   ],
+   "values": [
+    "Joy",
+    "Kinship",
+    "Adaptation"
+   ],
+   "color": "#D66C9B",
+   "syllables": {
+    "start": [
+     "Qe",
+     "Za",
+     "Ngu",
+     "Lom",
+     "Ari",
+     "Bwe"
+    ],
+    "mid": [
+     "ta",
+     "zi",
+     "ma",
+     "lu",
+     "wa"
+    ],
+    "end": [
+     "ra",
+     "zi",
+     "mba",
+     "lo",
+     "na",
+     "tu"
+    ]
+   },
+   "language": "Qethi",
+   "clothing": "Leaf-fibre skirts, painted wraps and shell necklaces",
+   "foods": [
+    "Taro mash",
+    "Palm-fruit salad",
+    "Grilled river prawns"
+   ],
+   "customs": [
+    "Rain drums call the planting season",
+    "Masks carry a family's stories at festivals",
+    "Neighbours share a garden plot"
+   ],
+   "norms": [
+    "Joy is a duty to the living",
+    "Kin and neighbours stand together",
+    "Learn from every river and stranger"
+   ],
+   "practices": [
+    "Rain drums at planting",
+    "Mask-play at family festivals",
+    "Shared garden plots among neighbours"
+   ],
+   "holidays": [
+    "Rain Drum Planting",
+    "Mask Festival",
+    "River Prawn Feast"
+   ],
+   "family": "Matrilineal house-clusters grouped around a kin garden",
+   "education": "Story houses teach through mask-play, songs and counting sticks",
+   "art": "Carved spirit masks, leaf weaving and bright murals",
+   "music": "Rain drums, stamping dances and bamboo xylophones",
+   "historical_identity": "Forest and river kin who turned every flood into a festival",
+   "symbol": "Rain Drum",
+   "symbol_glyph": "◎",
+   "palette": [
+    "#3D8A5A",
+    "#D9843B",
+    "#E4C65A"
+   ]
   }
+ }
 }

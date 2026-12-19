@@ -514,6 +514,22 @@ static func appearance(cit: Dictionary, civ: CivilizationState, region: RegionSt
 			secondary = _pick(rng, [Color(0.36, 0.3, 0.24), Color(0.3, 0.32, 0.32), Color(0.4, 0.34, 0.26)])
 			accent_col = Color(0.5, 0.38, 0.24)
 			hat_col = primary.lerp(Color(0.8, 0.7, 0.45), 0.4)
+	# Culture palette and faith accent give each realm its own visible dress.
+	if civ != null:
+		var ident: Dictionary = civ.culture_identity
+		if ident.is_empty():
+			ident = CultureSim.ensure_identity(civ)
+		var pal_v: Variant = ident.get("clothing_palette", [])
+		if typeof(pal_v) == TYPE_ARRAY and not (pal_v as Array).is_empty():
+			var pal: Array = pal_v
+			var phex: String = str(pal[(look + role.hash()) % pal.size()] if (look + role.hash()) % pal.size() >= 0 else pal[0])
+			if Color.html_is_valid(phex):
+				var pcol: Color = Color(phex)
+				primary = primary.lerp(pcol, 0.42)
+				secondary = secondary.lerp(pcol.darkened(0.28), 0.25)
+		var fhex: String = str(ident.get("faith_color", ""))
+		if fhex != "" and Color.html_is_valid(fhex):
+			accent_col = accent_col.lerp(Color(fhex), 0.35)
 	# Cloth variation, climate adaptation, wealth polish.
 	var jitter: float = rng.randf_range(-0.05, 0.05)
 	primary = Color(clampf(primary.r + jitter, 0.04, 0.96), clampf(primary.g + jitter * 0.8, 0.04, 0.96), clampf(primary.b + jitter * 0.6, 0.04, 0.96))

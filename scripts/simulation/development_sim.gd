@@ -42,7 +42,7 @@ static func sector_for_building(bid: String) -> String:
 		return "extract"
 	if bid == "market" or bid == "warehouse":
 		return "trade"
-	if bid in ["well", "waterworks", "school", "hospital", "council_hall", "library"]:
+	if bid in ["well", "waterworks", "school", "hospital", "council_hall", "library", "temple"]:
 		return "civic"
 	return "industry"
 

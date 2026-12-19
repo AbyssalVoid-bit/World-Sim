@@ -1916,3 +1916,89 @@ seven classes with fixed weights, not per-household portfolios. There is no cent
 credit system. The exact balances are tuned for the 400-year soak and remain a model, not an
 econometric estimate. No hardware GPU performance was measured for this pass; browser
 preview checks are paint and load checks only.
+
+## 16. Culture, religion, traditions and civilization identity verification (Prompt 3)
+
+**Feature.** A new `IdentitySim` layer sits beside `CultureSim`, `ReligionSim` and `SocietySim` and
+gives every realm a distinct, evolving identity. Each realm now has a language, dialect, script,
+greeting, local foods and cuisine, holidays, customs, cultural practices, traditions, norms,
+family and learning customs, dress, dress details and clothing palette, architecture and building
+style, art motifs, music, social values, openness, geography tags, era, generation, historical
+memory and a composed identity story. Local details come from capital biome (10 biome tables),
+river, coast and resources (14 resource cultures); faith adds its festival, ceremonies,
+traditions, sacred architecture, dress, emblem motif and moral value; every 25 years a generation
+refreshes dialect, values, era and memory; knowing writing changes an oral culture to a written
+script. Contact through exchange records loanwords, shared traditions and borrowed motifs, and
+architecture style, dress palette and sacred colours reach the 3D building and character kits.
+
+Religions gain a sacred symbol (8 designs with glyph, meaning and colour), oral traditions or
+written scripture, 6 oral texts, 8 ceremonies, 8 traditions, 8 institutions, a dress code, moral
+values, a named leader with succession history, communities, counted places of worship and holy
+sites. A new real Civic `temple` building (31 buildings total) gives jobs, counts as a place of
+worship, makes its settlement a holy site and anchors a faith community; devout realms build
+temples. Faith doctrine and clergy feed realm modifiers and AI law choices, and schisms create
+denominations with their own festival, tradition and ceremony that also enter culture identity.
+A new `clergy` notable role serves strong faiths.
+
+Society types are now exactly twelve canonical, functioning systems: tribal, chiefdom, monarchy,
+republic, city state, feudal, merchant republic, theocratic, confederation, centralized empire,
+nomadic and industrial. Each profile defines institutions, power structure, laws, social
+relations, cultural traits, government affinity, mobility, class weights, realm modifiers and
+law affinities. Class power uses the profile weights (plus a public-schooling bonus for
+scholars), effects apply the profile modifiers, AI law scoring uses society and faith law bias,
+and legacy save labels migrate. The inspector shows the new realm, settlement, faith and society
+fields, and God Mode's society label bug is fixed.
+
+**Files.** `scripts/simulation/identity_sim.gd` (new); `scripts/simulation/culture_sim.gd`,
+`religion_sim.gd`, `society_sim.gd`, `effects.gd`, `civilization_ai.gd`, `development_sim.gd`,
+`god_mode.gd`, `simulation.gd`, `progress_sim.gd`; `scripts/world/world_gen.gd`,
+`scripts/world/civilization_state.gd`, `scripts/world/notable_person.gd`,
+`scripts/civilizations/notable_factory.gd`, `scripts/saving/save_manager.gd`;
+`scripts/world3d/building_kit.gd`, `scripts/world3d/character_kit.gd`,
+`scripts/map/world_map.gd`, `scripts/ui/inspector.gd`; `data/cultures/cultures.json`,
+`data/buildings/buildings.json` (temple); `tests/run_tests.gd` (new 58-check identity group);
+docs: `README.md`, `docs/GAME_DESIGN.md`, `docs/REALISM.md` section 13, this section.
+
+**Checks run.**
+- Fast suite: **1100 passed, 0 failed** in 23.4 s on 2 VM CPUs (new group: 58 checks).
+- Full suite including the 38-check 400-year soak: **1138 passed, 0 failed** in 341.1 s (1100 fast checks plus 38 soak checks; all three soak workers passed).
+- Deep-system tests: **233 passed, 0 failed**.
+- UI smoke and God UI smoke: **0 errors** (`UI SMOKE DONE errors=0`); **0 errors** (`year=3 civs=6`).
+- 3D smoke: **PASS** (`world3d_smoke: PASS`).
+- Web export and Windows ZIP: Web export rebuilt with Godot 4.8 and served on port 3000 (HTTP 200); rebuilt. `Worldseed-Windows-x64.zip` is 37.8 MiB with SHA-256 `015d458d681d1f4027d9c8a807342d2d1dd8796c279d6804958a1c0529011482`.
+
+**Historical soak results (400 years per profile, final pace and profiles).**
+
+| Profile | Population | Living realms | Cities at end (ever) | Max settlement | Wars | Last-century wars / treaties | Great Works ended / active | Full tree year | All checks |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| small_harsh (seed 4242) | 32,345 | 4 | 4 (4) | 7,152 | 15 | 4 / 4 | 23 / 3 | 219 | pass |
+| small_gentle (seed 777) | 23,746 | 4 | 1 (2) | 3,613 | 46 | 13 / 21 | 24 / 4 | 214 | pass |
+| large_harsh (seed 2027) | 27,368 | 4 | 1 (2) | 5,743 | 32 | 8 / 15 | 27 / 1 | 228 | pass |
+
+The individual workers took 166.7 s, 151.7 s and 193.8 s on 2 VM CPUs; every profile passes
+all 11 local checks and the soak aggregate passes all 38 checks.
+
+**Problems found and fixed during verification.**
+- Loading a current save changed a realm's faith communities and added a clergy notable, which
+  broke the exact save round trip in the soak. `IdentitySim.ensure_world` now backfills only
+  legacy identities or religions, so current saves load unchanged.
+- A generation history record stored an Array after a save round trip, and
+  `CivilizationState.from_dict` tried to cast every non-string history value to float. The
+  record now stores a joined string and the loader preserves arrays/dictionaries for legacy data.
+- Some new realms had empty greetings because the biome table lacked one.
+- Faith values were capped before "Devotion" could be added; the value cap for faith additions is
+  now 6.
+- The first descriptor run moved long-run trajectories enough to break city, war and Great Work
+  soak targets. Society class power now comes only from profile weights (the old separate
+  government bonus was removed, not multiplied twice), profile weights and modifiers were
+  recalibrated toward the previous baseline, society/faith law bias is weighted at 0.4 in AI
+  scoring, temples are built mainly by devout or theocratic realms, and the Great Work monthly
+  rate has a 1.22 pace multiplier. With these changes all three 400-year profiles pass every
+  check, including late Great Work completions after year 375 and active works at year 400.
+
+**Limits.** Culture and faith content comes from finite authored tables, not full historical
+linguistics or theology; denominations use one schism path and a small pool of names; there are
+no cathedrals, monasteries or seminaries; God Mode transforms a whole culture or faith rather
+than editing individual traits; extrapolation is annual for society and identity generations.
+The cloud VM has no GPU or display, so browser screenshots and software WebGL checks are paint
+and load checks only, not hardware frame rates.

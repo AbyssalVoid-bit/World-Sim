@@ -311,7 +311,9 @@ on the number of scholars rather than one aggregate service score.
   are those with effort at least 6000.0.
 - **Progress.** Once a realm has mastered all sciences, its active Great Work gains monthly
   progress of `0.6 + research_points × 0.1 + admin_term × 0.7`, where
-  `admin_term = (1.0 + sum of settlement admin_efficiency) / max(1, settlement count)`; on
+  `admin_term = (1.0 + sum of settlement admin_efficiency) / max(1, settlement count)`. The
+  result is multiplied by 1.22 (`WORK_PROGRESS["monthly_pace"]`) so late campaigns still see
+  completions after year 375 while keeping active works at year 400. On
   capstone works the research term is capped at 5.0 so the last works of a tradition remain
   long projects. Completion costs gold and goods up front, adds prestige, applies the work's
   effects as realm modifiers, and raises a monument in the capital that stays with the place
@@ -391,7 +393,7 @@ constants.
 | `biomes` | 10 |
 | `resources` | 20 |
 | `resource_categories` | 4 |
-| `buildings` | 30 |
+| `buildings` | 31 |
 | `building_categories` | 6 |
 | `technologies` | 37 |
 | `tech_eras` | 4 |
@@ -660,3 +662,65 @@ household-level data.
 **Limits.** Deep lives cover at most 14 living people per settlement (6 core + 8 household
 members) plus 40 archived residents; migration is limited to household members within one realm;
 there is no player action that directly steers an individual's choices yet.
+
+
+## 13. Culture, religion and social organization
+
+**Implemented.** Prompt 3 adds an interconnected identity layer beside the existing culture,
+religion and society systems. All new rolls use local deterministic RNGs seeded from the world
+seed and purpose strings, so the shared RNG streams and old save counts do not change.
+
+- **Culture (`IdentitySim`, `CultureSim`, `data/cultures/cultures.json`).** The 8 culture data
+  families each carry language, clothing, foods, customs, norms, practices, holidays, family,
+  education, art, music, historical identity, sacred symbol and a colour palette. Every realm's
+  living identity adds dialect, script (oral tradition, then written script after knowledge of
+  writing), local foods, holidays, practices, traditions, customs, greeting, norms, family and
+  learning customs, cuisine, dress details, clothing palette, architecture and building style,
+  art and motifs, music, social values, openness, era name, generation, geography tags,
+  historical memory and a generated identity story. New identities enrich from capital biome
+  (10 biome culture tables plus coast and river details and 14 resource cultures), religion
+  and history. Every 25 simulated years a generation refreshes dialect, values, era name and
+  historical memory. Cultural exchange records loanwords, shared traditions and borrowed
+  motifs. Architecture style and dress palette feed 3D buildings and clothing, and values and
+  openness feed realm modifiers through `Effects`.
+- **Religion (`ReligionSim`, `IdentitySim`).** Faith records gain a sacred symbol (8 symbol
+  designs with glyph, meaning and colour), text mode (oral tradition or written scripture),
+  6 oral tradition texts, 8 ceremonies, 8 religious traditions, 8 institutions, dress code,
+  moral values, a leader name and succession history (`leaders`), communities and places of
+  worship. Temples are real Civic buildings (`data/buildings/buildings.json`, 31 buildings,
+  up to level 3, 6 jobs): each temple adds places of worship, marks the settlement as a holy
+  site and is tracked in the faith's community list. Devout realms build temples. Faith
+  festivals, ceremonies, traditions, sacred architecture, dress and emblem enter each realm's
+  culture identity. Faith `law_bias` lets doctrine and clergy nudge AI law choices (for
+  example charity doctrine supports poor relief; tolerant faith supports toleration).
+  Denominations created by schisms carry their own festival, tradition, ceremony and name in
+  identity.
+- **Social organization (`SocietySim`).** Exactly 12 canonical society types: `tribal`,
+  `chiefdom`, `monarchy`, `republic`, `city_state`, `feudal`, `merchant_republic`,
+  `theocratic`, `confederation`, `centralized_empire`, `nomadic`, `industrial`. Each
+  `SOCIETY_PROFILES` entry defines institutions, power structure, laws, social relations,
+  cultural traits, government affinity, mobility modifier, class weights, realm modifiers and
+  law affinities. Class power uses the profile class weights (with a public-schooling bonus for
+  scholars), mobility uses the profile modifier, effects apply profile modifiers, the AI adds
+  society law bias to law choices, and society type follows government, land, urbanisation,
+  technology and settlement size. Legacy save labels (`clan`, `federation`, `democratic`,
+  `aristocratic`, `agricultural`) map to canonical types. A new `clergy` notable role exists
+  for realms whose faith has a strong share.
+
+**Where the model departs from reality.** Cultures and faiths are generated from finite
+authored tables (10 biomes, 2 water features, 14 resources, 8 culture families, 8 symbol
+designs and smaller pools) rather than a full historical simulation of language change or
+theology. The identity story is a composed summary, not a per-year chronicle. Temples are one
+building type; there are no cathedrals, monasteries or seminaries. Denominations arise through
+one schism path with a small pool of names. Society profiles are authored balance profiles,
+not emergent constitutions; a realm changes type only when government, class or technology
+thresholds move. The 1.22 Great Work pace multiplier is a late-game balance adjustment made
+after the new society modifiers changed long-run trajectories; it keeps completions after
+year 375 while leaving active works at year 400 across the three soak profiles.
+
+**Limits.** Cultural exchange is a trait-level borrow with a small cap on stored loanwords and
+shared traditions. God Mode can transform a culture and a faith, not edit individual traits.
+Religion has no separate scripture text corpus beyond the stored text plus oral tradition
+titles. Society types change only at annual steps. The 400-year soak passes with the new
+systems; hardware GPU rendering of the updated dress and architecture accents is not measured
+here.

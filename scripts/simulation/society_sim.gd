@@ -6,26 +6,176 @@ const Prof = preload("res://scripts/simulation/sim_profiler.gd")
 ## personalities, fears, loyalties, beliefs and aspirations that shape events.
 
 const SOCIETY_NAMES: Dictionary = {
-	"tribal": "Tribal Society", "feudal": "Feudal Society", "clan": "Clan Society",
-	"merchant_republic": "Merchant Republic", "agricultural": "Agricultural Society",
-	"nomadic": "Nomadic Society", "industrial": "Industrial Society",
-	"centralized_empire": "Centralized Empire", "federation": "Decentralized Federation",
-	"theocratic": "Theocratic Society", "democratic": "Democratic Society",
-	"aristocratic": "Aristocratic Society"
+	"tribal": "Tribal Society", "chiefdom": "Chiefdom", "monarchy": "Monarchy",
+	"republic": "Republic", "city_state": "City-State", "feudal": "Feudal Society",
+	"merchant_republic": "Merchant Republic", "theocratic": "Theocracy",
+	"confederation": "Confederation", "centralized_empire": "Empire",
+	"nomadic": "Nomadic Society", "industrial": "Industrial Society"
 }
+const SOCIETY_ORDER: Array[String] = [
+	"tribal", "chiefdom", "monarchy", "republic", "city_state", "feudal",
+	"merchant_republic", "theocratic", "confederation", "centralized_empire", "nomadic", "industrial"
+]
 const SOCIETY_DESCRIPTIONS: Dictionary = {
 	"tribal": "Custom and kinship bind villages together; councils of elders hold authority.",
-	"feudal": "Landed lords owe military service to a crown, and peasants work their estates.",
-	"clan": "Extended clans and their chiefs govern land, marriage and dispute.",
-	"merchant_republic": "Chartered merchants and guilds steer a wealthy, urban commonwealth.",
-	"agricultural": "Most households till the land; harvests set the rhythm of power and wealth.",
-	"nomadic": "Herding bands move with the seasons, carrying their law and gods with them.",
-	"industrial": "Mills, workshops and wage labour transform classes, cities and politics.",
-	"centralized_empire": "A salaried bureaucracy and standing army answer to a single sovereign.",
-	"federation": "Self-governing provinces or cities share a charter and a common assembly.",
-	"theocratic": "Clergy and sacred law stand above secular authority.",
-	"democratic": "Broad assemblies and elected offices give citizens a direct political voice.",
-	"aristocratic": "Old noble houses monopolise office, land and military command."
+	"chiefdom": "A paramount chief rules through hereditary headmen and a council of leading families.",
+	"monarchy": "A crowned sovereign rules through a royal court, appointed officers and a standing household.",
+	"republic": "Citizens elect magistrates and pass laws in an assembly checked by courts and a public treasury.",
+	"city_state": "A walled city and its hinterland are ruled by a council of leading families, guilds and magistrates.",
+	"feudal": "Landed lords owe military service to a crown, and peasants work their estates under manorial custom.",
+	"merchant_republic": "Chartered merchant houses and guilds steer a wealthy, urban commonwealth.",
+	"theocratic": "Clergy and sacred law stand above secular magistrates and interpret the divine will.",
+	"confederation": "Self-governing provinces or cities share a charter, a common assembly and a weak centre.",
+	"centralized_empire": "A sovereign and salaried bureaucracy govern provinces through uniform taxes and a standing army.",
+	"nomadic": "Herding bands move with the seasons, carrying their law, herds and gods with them.",
+	"industrial": "Mills, mines, finance and organised wage labour transform classes, cities and politics."
+}
+const LEGACY_TYPES: Dictionary = {"clan": "chiefdom", "federation": "confederation", "democratic": "republic", "aristocratic": "monarchy", "agricultural": "monarchy"}
+const SOCIETY_PROFILES: Dictionary = {
+	"tribal": {
+		"institutions": ["Village councils", "Elder assembly", "Kinship war bands", "Hearth shrines"],
+		"power_structure": "Elders and clan heads govern by custom and open council; chiefs persuade rather than command.",
+		"laws": ["Custom and elder precedent", "Shared land and kin obligation", "Blood-price and oath settlement"],
+		"social_relations": "Kin ties bind households; strangers join through adoption, marriage or guest-right.",
+		"cultural_traits": ["Oral memory", "Consensus rule", "Hospitality law"],
+		"class_weights": {"landowners": 0.92, "merchants": 0.88, "officials": 0.9, "farmers": 1.12, "laborers": 1.08, "artisans": 1.0, "scholars": 0.92},
+		"government_affinity": ["tribal_confederation"], "mobility_mod": -0.08,
+		"modifiers": {"stability": 0.03, "research_rate": -0.04, "expansion": 0.05},
+		"law_affinity": {"communal_granaries": 0.12, "open_borders": 0.05, "land_reform": -0.08, "military_conscription": -0.05},
+		"wealth_bias": {"farmers": 0.02, "laborers": 0.01, "merchants": -0.02}
+	},
+	"chiefdom": {
+		"institutions": ["Chief's court", "Hereditary headmen", "Moot of kinsmen", "Tribute storehouse"],
+		"power_structure": "A paramount chief rules with hereditary headmen and a council of leading families.",
+		"laws": ["Chief's edict and kin custom", "Tribute owed to the chief", "Rank fixed by birth and gift"],
+		"social_relations": "Rank follows lineage and generosity; commoners owe tribute, labour and warrior service.",
+		"cultural_traits": ["Chiefly gift-giving", "Rank by lineage", "Headman councils"],
+		"class_weights": {"landowners": 1.06, "merchants": 0.9, "officials": 0.88, "farmers": 1.04, "laborers": 0.98, "artisans": 0.98, "scholars": 0.9},
+		"government_affinity": ["clan_chiefdom", "tribal_confederation"], "mobility_mod": -0.05,
+		"modifiers": {"legitimacy": 0.01, "landowner_satisfaction": 0.01, "research_rate": -0.01},
+		"law_affinity": {"communal_granaries": 0.06, "grain_dole": 0.04, "land_reform": -0.05},
+		"wealth_bias": {"landowners": 0.025, "merchants": -0.01}
+	},
+	"monarchy": {
+		"institutions": ["Royal court", "Crown council", "Appointed sheriffs", "Royal household guard"],
+		"power_structure": "A crowned sovereign rules through a court, appointed officers and a standing household.",
+		"laws": ["Royal decree and charter", "Tax levied by the crown", "Nobles hold court office"],
+		"social_relations": "The crown stands above nobles and commons, granting privilege in return for service and loyalty.",
+		"cultural_traits": ["Court ceremony", "Hereditary succession", "Patronage and honour"],
+		"class_weights": {"landowners": 1.4, "merchants": 0.95, "officials": 1.28, "farmers": 0.98, "laborers": 0.95, "artisans": 0.96, "scholars": 0.98},
+		"government_affinity": ["monarchy", "feudal_monarchy", "centralized_empire", "oligarchy"], "mobility_mod": -0.04,
+		"modifiers": {"admin": 0.015, "legitimacy": 0.01, "landowner_satisfaction": 0.01, "lower_satisfaction": -0.005},
+		"law_affinity": {"tariff_walls": 0.05, "military_conscription": 0.05, "land_reform": -0.05, "free_cities": -0.03},
+		"wealth_bias": {"landowners": 0.02, "officials": 0.02}
+	},
+	"republic": {
+		"institutions": ["Elected assembly", "Magistrate colleges", "Citizen courts", "Public treasury"],
+		"power_structure": "Propertied citizens elect magistrates and pass laws in an assembly checked by courts.",
+		"laws": ["Written constitution and civic rights", "Elected magistrates on fixed terms", "Public treasury audited by council"],
+		"social_relations": "Citizenship makes legal equals among the propertied; clients, women and outsiders remain dependants.",
+		"cultural_traits": ["Public debate", "Civic office", "Rule of law"],
+		"class_weights": {"landowners": 0.88, "merchants": 1.28, "officials": 1.02, "farmers": 1.1, "laborers": 1.1, "artisans": 1.04, "scholars": 1.08},
+		"government_affinity": ["republic", "democratic_republic", "merchant_republic"], "mobility_mod": 0.12,
+		"modifiers": {"research_rate": 0.015, "education": 0.01, "lower_satisfaction": 0.015, "commerce": 0.01, "tax_efficiency": -0.005},
+		"law_affinity": {"public_schooling": 0.1, "religious_toleration": 0.08, "open_borders": 0.05, "free_cities": 0.06, "military_conscription": -0.05},
+		"wealth_bias": {"merchants": 0.02, "scholars": 0.02, "laborers": 0.02}
+	},
+	"city_state": {
+		"institutions": ["Citadel and walls", "Citizens' council", "Guild courts", "Harbour or market board"],
+		"power_structure": "A walled city and its hinterland are ruled by a council of leading families, guilds and magistrates.",
+		"laws": ["City charter and market law", "Guild privileges and tolls", "Citizen militia duty"],
+		"social_relations": "Urban citizenship and guild membership decide status; farmers and labourers depend on the city market.",
+		"cultural_traits": ["Urban pride", "Market law", "Civic militia"],
+		"class_weights": {"landowners": 0.96, "merchants": 1.32, "officials": 1.04, "farmers": 0.98, "laborers": 0.98, "artisans": 1.12, "scholars": 1.04},
+		"government_affinity": ["city_state", "merchant_republic", "republic", "oligarchy"], "mobility_mod": 0.04,
+		"modifiers": {"commerce": 0.03, "trade_capacity": 0.02, "culture": 0.015, "research_rate": 0.01, "expansion": -0.01},
+		"law_affinity": {"guild_charters": 0.1, "free_cities": 0.08, "open_borders": 0.05, "tariff_walls": 0.02},
+		"wealth_bias": {"merchants": 0.025, "artisans": 0.02}
+	},
+	"feudal": {
+		"institutions": ["Landed manors", "Lord's court", "Knightly retinues", "Parish and castle"],
+		"power_structure": "Landed lords hold estates, courts and armed retinues, bound to a crown by oaths of service.",
+		"laws": ["Manorial custom and lord's court", "Service owed in exchange for land", "Tithes and labour dues"],
+		"social_relations": "Lords, vassals and peasants are tied by land and homage; commoners rarely leave their manor.",
+		"cultural_traits": ["Land and honour", "Vassalage", "Local justice"],
+		"class_weights": {"landowners": 1.5, "merchants": 0.82, "officials": 0.96, "farmers": 0.96, "laborers": 0.9, "artisans": 0.92, "scholars": 0.9},
+		"government_affinity": ["feudal_monarchy", "monarchy", "oligarchy"], "mobility_mod": -0.08,
+		"modifiers": {"military": 0.05, "landowner_satisfaction": 0.05, "lower_satisfaction": -0.03, "commerce": -0.03},
+		"law_affinity": {"land_reform": -0.12, "military_conscription": 0.06, "guild_charters": -0.04, "communal_granaries": -0.03},
+		"wealth_bias": {"landowners": 0.04, "farmers": -0.01, "laborers": -0.015}
+	},
+	"merchant_republic": {
+		"institutions": ["Chartered guilds", "Merchant senate", "Exchange and mint", "Company fleets"],
+		"power_structure": "Chartered merchant houses and guilds steer the state through a senate, courts and trading companies.",
+		"laws": ["Guild charters and commercial code", "Contracts enforced by city courts", "Tolls and trade treaties"],
+		"social_relations": "Wealth and guild standing open power; waged artisans and sailors serve the trading houses.",
+		"cultural_traits": ["Contract law", "Commercial ambition", "Urban patronage"],
+		"class_weights": {"landowners": 0.8, "merchants": 1.45, "officials": 1.02, "farmers": 0.88, "laborers": 0.94, "artisans": 1.08, "scholars": 1.0},
+		"government_affinity": ["merchant_republic", "merchant_commonwealth", "city_state", "republic", "oligarchy"], "mobility_mod": 0.12,
+		"modifiers": {"commerce": 0.08, "trade_capacity": 0.06, "merchant_satisfaction": 0.06, "sea_trade": 0.03},
+		"law_affinity": {"guild_charters": 0.11, "free_cities": 0.08, "open_borders": 0.08, "tariff_walls": -0.06, "land_reform": -0.04},
+		"wealth_bias": {"merchants": 0.035, "artisans": 0.02, "laborers": 0.01}
+	},
+	"theocratic": {
+		"institutions": ["High temple council", "Priestly courts", "Seminary and scriptorium", "Charity houses"],
+		"power_structure": "Clergy and sacred law stand above secular magistrates; the high priest or council interprets divine will.",
+		"laws": ["Sacred law and canon court", "Tithes and temple estates", "Feast and fast days kept by law"],
+		"social_relations": "Clergy hold the highest rank; the faithful form one community under priestly guidance, while heretics stand outside protection.",
+		"cultural_traits": ["Sacred law", "Clerical hierarchy", "Pilgrimage and charity"],
+		"class_weights": {"landowners": 1.0, "merchants": 0.9, "officials": 1.32, "farmers": 0.96, "laborers": 0.94, "artisans": 0.95, "scholars": 1.18},
+		"government_affinity": ["theocracy", "monarchy", "oligarchy"], "mobility_mod": 0.0,
+		"modifiers": {"legitimacy": 0.04, "research_rate": -0.03, "culture": 0.03, "education": 0.01},
+		"law_affinity": {"religious_toleration": -0.08, "public_schooling": -0.03, "grain_dole": 0.08, "communal_granaries": 0.06, "tariff_walls": 0.03},
+		"wealth_bias": {"landowners": 0.015, "merchants": -0.02}
+	},
+	"confederation": {
+		"institutions": ["Common assembly", "Provincial estates", "Charter of union", "Boundary and arbitration council"],
+		"power_structure": "Self-governing provinces or cities send delegates to a common assembly with limited central powers.",
+		"laws": ["Charter of union and provincial rights", "Delegates bound by local mandates", "Shared defence and tariff rules"],
+		"social_relations": "Local citizenship and estate assemblies hold real power; central offices are weak and decisions come by compromise.",
+		"cultural_traits": ["Local autonomy", "Charter and compromise", "Militia defence"],
+		"class_weights": {"landowners": 1.0, "merchants": 1.2, "officials": 0.96, "farmers": 1.04, "laborers": 0.98, "artisans": 0.98, "scholars": 0.96},
+		"government_affinity": ["federation", "tribal_confederation", "republic"], "mobility_mod": 0.02,
+		"modifiers": {"stability": 0.02, "culture": 0.02, "tax_efficiency": -0.015, "admin": -0.01},
+		"law_affinity": {"free_cities": 0.1, "religious_toleration": 0.06, "open_borders": 0.05, "land_reform": -0.03},
+		"wealth_bias": {"farmers": 0.025, "merchants": 0.015, "laborers": 0.015}
+	},
+	"centralized_empire": {
+		"institutions": ["Imperial chancery", "Salaried provinces", "Standing army", "Census and post roads"],
+		"power_structure": "A sovereign and salaried bureaucracy govern provinces through appointed governors, uniform taxes and a standing army.",
+		"laws": ["Imperial code and uniform taxes", "Appointed governors and censuses", "Standing army and garrison duty"],
+		"social_relations": "All subjects answer to the emperor; local elites are absorbed as officials, and military rank opens power.",
+		"cultural_traits": ["Bureaucratic order", "Imperial citizenship", "Roads and garrisons"],
+		"class_weights": {"landowners": 1.42, "merchants": 1.0, "officials": 1.34, "farmers": 0.98, "laborers": 0.96, "artisans": 0.98, "scholars": 1.0},
+		"government_affinity": ["centralized_empire", "monarchy", "dictatorship"], "mobility_mod": 0.0,
+		"modifiers": {"admin": 0.08, "military": 0.04, "tax_efficiency": 0.04},
+		"law_affinity": {"military_conscription": 0.1, "tariff_walls": 0.04, "free_cities": -0.05, "land_reform": -0.03, "religious_toleration": 0.03},
+		"wealth_bias": {"officials": 0.025, "merchants": 0.01, "laborers": 0.005}
+	},
+	"nomadic": {
+		"institutions": ["Herd bands", "Riding council", "Blood-brotherhoods", "Seasonal camp law"],
+		"power_structure": "Herding bands and their captains follow pasture, water and customary law under a movable council.",
+		"laws": ["Camp law and pasture rights", "Blood-price and hospitality", "Military service of every rider"],
+		"social_relations": "Households and bands are mobile and armed; wealth is counted in herds and the loyalty of riders.",
+		"cultural_traits": ["Mobility", "Hospitality", "Horse-archer service"],
+		"class_weights": {"landowners": 1.0, "merchants": 0.92, "officials": 0.8, "farmers": 0.88, "laborers": 0.96, "artisans": 0.92, "scholars": 0.82},
+		"government_affinity": ["clan_chiefdom", "tribal_confederation", "monarchy"], "mobility_mod": 0.02,
+		"modifiers": {"migration": 0.06, "livestock_output": 0.06},
+		"law_affinity": {"open_borders": 0.08, "military_conscription": 0.06, "land_reform": -0.06},
+		"wealth_bias": {"landowners": 0.01, "farmers": 0.01}
+	},
+	"industrial": {
+		"institutions": ["Joint-stock companies", "Factory boards", "Trades unions", "Municipal commissions"],
+		"power_structure": "Mill and mine owners, financiers and organised wage workers contend through parliaments, boards and unions.",
+		"laws": ["Factory acts and limited liability", "Wage contracts and company charters", "Public utilities and health boards"],
+		"social_relations": "Owners, managers and wage earners form new classes; organised labour and shareholders both press the state.",
+		"cultural_traits": ["Industrial time", "Public societies", "Urban spectacle"],
+		"class_weights": {"landowners": 0.9, "merchants": 1.25, "officials": 1.04, "farmers": 0.85, "laborers": 1.12, "artisans": 1.08, "scholars": 1.04},
+		"government_affinity": ["republic", "democratic_republic", "oligarchy", "monarchy", "merchant_republic"], "mobility_mod": 0.12,
+		"modifiers": {"industry_efficiency": 0.10, "research_rate": 0.05, "lower_satisfaction": -0.04, "health": -0.03},
+		"law_affinity": {"guild_charters": 0.06, "public_schooling": 0.08, "public_health": 0.08, "land_reform": 0.04, "tariff_walls": 0.03},
+		"wealth_bias": {"merchants": 0.03, "laborers": 0.015, "artisans": 0.015}
+	}
 }
 const ASPIRATIONS: Dictionary = {
 	"wealth": {"name": "Become wealthy", "desc": "Build a fortune through trade, craft or land."},
@@ -99,7 +249,56 @@ static func society_name(sid: String) -> String:
 
 
 static func society_desc(sid: String) -> String:
-	return str(SOCIETY_DESCRIPTIONS.get(sid, ""))
+	var canon: String = canonical_type(sid)
+	return str(SOCIETY_DESCRIPTIONS.get(canon, ""))
+
+
+static func canonical_type(sid: String) -> String:
+	var c: String = str(LEGACY_TYPES.get(sid, sid))
+	if SOCIETY_NAMES.has(c):
+		return c
+	return sid
+
+
+static func profile_of(sid: String) -> Dictionary:
+	var c: String = canonical_type(sid)
+	var v: Variant = SOCIETY_PROFILES.get(c, {})
+	return v if typeof(v) == TYPE_DICTIONARY else {}
+
+
+static func society_institutions(sid: String) -> Array:
+	return _profile_list(sid, "institutions")
+
+
+static func society_laws(sid: String) -> Array:
+	return _profile_list(sid, "laws")
+
+
+static func society_traits(sid: String) -> Array:
+	return _profile_list(sid, "cultural_traits")
+
+
+static func _profile_list(sid: String, key: String) -> Array:
+	var p: Dictionary = profile_of(sid)
+	var v: Variant = p.get(key, [])
+	return v if typeof(v) == TYPE_ARRAY else []
+
+
+static func power_structure(sid: String) -> String:
+	return str(profile_of(sid).get("power_structure", ""))
+
+
+static func social_relations(sid: String) -> String:
+	return str(profile_of(sid).get("social_relations", ""))
+
+
+static func law_bias(civ: CivilizationState, lid: String) -> float:
+	if civ == null:
+		return 0.0
+	var aff: Variant = profile_of(civ.society_type).get("law_affinity", {})
+	if typeof(aff) == TYPE_DICTIONARY:
+		return float((aff as Dictionary).get(lid, 0.0))
+	return 0.0
 
 
 static func make_citizen(world: WorldState, civ: CivilizationState, s: SettlementState, rng: RandomNumberGenerator, age_range: Vector2i = Vector2i(18, 62), faith_cache: Dictionary = {}) -> Dictionary:
@@ -230,6 +429,8 @@ static func initialize_world(world: WorldState) -> void:
 	var rng: RandomNumberGenerator = world.rng("society")
 	for civ: CivilizationState in world.civs:
 		if civ.alive:
+			if civ.society_type != "":
+				civ.society_type = canonical_type(civ.society_type)
 			_update_society_type(world, civ, true, rng)
 			if civ.social_mobility <= 0.0:
 				civ.social_mobility = 0.35
@@ -251,7 +452,9 @@ static func ensure_world(world: WorldState) -> void:
 	for civ: CivilizationState in world.civs:
 		if not civ.alive:
 			continue
-		if civ.society_type == "":
+		if civ.society_type != "":
+			civ.society_type = canonical_type(civ.society_type)
+		if civ.society_type == "" or not SOCIETY_NAMES.has(civ.society_type):
 			_update_society_type(world, civ, true, rng)
 		if civ.social_mobility <= 0.0:
 			civ.social_mobility = 0.35
@@ -338,36 +541,24 @@ static func citizen_settlement(world: WorldState, citizen_id: int) -> Settlement
 
 
 static func class_power(civ: CivilizationState, class_id: String) -> float:
-	# Power blends population share, wealth and the government's favour.
+	# Power blends population share, wealth, and the realm's social structure:
+	# who owns land, offices, guilds or votes. Weights live in SOCIETY_PROFILES.
 	var share: float = float(civ.classes.get(class_id, 0.0))
 	var wealth_factor: float = float(FACTION_WEALTH.get(class_id, 1.0))
-	var gov_bonus: float = 1.0
-	match class_id:
-		"landowners":
-			if civ.government in ["monarchy", "feudal_monarchy", "oligarchy", "aristocratic", "centralized_empire"]:
-				gov_bonus = 1.45
-			elif civ.society_type in ["democratic", "merchant_republic"]:
-				gov_bonus = 0.75
-		"merchants":
-			if civ.government in ["republic", "merchant_republic", "city_state", "democratic_republic", "federation"]:
-				gov_bonus = 1.35
-		"officials":
-			if civ.government in ["centralized_empire", "monarchy", "theocracy", "dictatorship"]:
-				gov_bonus = 1.3
-		"farmers", "laborers":
-			if civ.government in ["democratic_republic", "republic", "tribal_confederation"]:
-				gov_bonus = 1.12
-		"scholars":
-			if civ.has_law("public_schooling"):
-				gov_bonus = 1.2
-	return clampf(share * wealth_factor * gov_bonus * 1.4, 0.0, 1.0)
+	var wmap: Variant = profile_of(civ.society_type).get("class_weights", {})
+	var sw: float = 1.0
+	if typeof(wmap) == TYPE_DICTIONARY:
+		sw = float((wmap as Dictionary).get(class_id, 1.0))
+	if class_id == "scholars" and civ.has_law("public_schooling"):
+		sw += 0.12
+	return clampf(share * wealth_factor * sw * 1.4, 0.0, 1.0)
 
 
 const FACTION_WEALTH: Dictionary = {"farmers": 0.8, "laborers": 0.6, "artisans": 0.95, "merchants": 1.75, "scholars": 1.05, "officials": 1.35, "landowners": 1.8}
 
 
 static func _update_society_type(world: WorldState, civ: CivilizationState, silent: bool, rng: RandomNumberGenerator) -> void:
-	var old: String = civ.society_type
+	var old: String = canonical_type(civ.society_type) if civ.society_type != "" else ""
 	var total_pop: float = 0.0
 	var urban_pop: float = 0.0
 	var edu_sum: float = 0.0
@@ -381,49 +572,85 @@ static func _update_society_type(world: WorldState, civ: CivilizationState, sile
 		edu_sum += float(s.services.get("education", 0.3)) * s.population
 	var techs: int = _tech_count(civ)
 	var chem: bool = civ.has_tech("currency")
-	var sector: String = "agricultural"
-	if civ.government in ["tribal_confederation", "clan_chiefdom"] and civ.settlement_ids.size() <= 2 and techs < 7:
-		sector = "tribal"
-	elif civ.government in ["tribal_confederation", "clan_chiefdom"] and civ.settlement_ids.size() >= 3 and techs < 12:
-		sector = "clan"
-	elif civ.government == "theocracy":
+	var gov: String = civ.government
+	var n_set: int = civ.settlement_ids.size()
+	var landowner: float = float(civ.classes.get("landowners", 0.0))
+	var merchant: float = float(civ.classes.get("merchants", 0.0))
+	var avg_edu: float = edu_sum / maxf(1.0, total_pop)
+	var sector: String = ""
+	if gov == "tribal_confederation":
+		if n_set <= 2 and techs < 7:
+			sector = "tribal"
+		elif n_set <= 4 and techs < 14:
+			sector = "chiefdom"
+		else:
+			sector = "confederation"
+	elif gov == "clan_chiefdom":
+		sector = "tribal" if (n_set <= 1 and techs < 5) else "chiefdom"
+	elif gov == "theocracy":
 		sector = "theocratic"
-	elif civ.government == "feudal_monarchy" or (civ.government == "monarchy" and float(civ.classes.get("landowners", 0.0)) > 0.10 and techs < 18):
-		sector = "feudal"
-	elif civ.government == "centralized_empire" or (civ.government == "monarchy" and world.region_count(civ.id) >= 15 and techs >= 18):
+	elif gov == "centralized_empire":
 		sector = "centralized_empire"
-	elif civ.government in ["merchant_republic", "merchant_commonwealth"] or (civ.government == "city_state" and float(civ.classes.get("merchants", 0.0)) > 0.085 and chem):
+	elif gov == "dictatorship":
+		sector = "centralized_empire" if (world.region_count(civ.id) >= 12 and techs >= 16) else "monarchy"
+	elif gov in ["merchant_republic", "merchant_commonwealth"]:
 		sector = "merchant_republic"
-	elif civ.government == "federation":
-		sector = "federation"
-	elif civ.government in ["democratic_republic", "republic"] and techs >= 16 and edu_sum / maxf(1.0, total_pop) > 0.38:
-		sector = "democratic"
-	elif civ.government == "oligarchy" and float(civ.classes.get("landowners", 0.0)) + float(civ.classes.get("merchants", 0.0)) > 0.16:
-		sector = "aristocratic"
-	elif civ.has_tech("steam_power") or civ.has_tech("steelmaking") and civ.has_tech("joint_stock"):
-		sector = "industrial"
-	elif urban_pop > total_pop * 0.55 and civilian_techs(civ) >= 20:
-		sector = "merchant_republic"
-	elif float(civ.classes.get("farmers", 0.0)) > 0.25:
-		sector = "agricultural"
-	elif civ.society_type != "":
-		sector = civ.society_type
-	# A nomadic label fits cultures with tiny settlement footprints and herding.
-	if sector in ["agricultural", "clan", "tribal"] and civ.culture_id == "veyari" and civ.settlement_ids.size() <= 2:
+	elif gov == "city_state":
+		sector = "merchant_republic" if (merchant > 0.085 and chem and urban_pop >= total_pop * 0.45) else "city_state"
+	elif gov == "federation":
+		sector = "confederation"
+	elif gov in ["republic", "democratic_republic"]:
+		sector = "republic"
+	elif gov == "oligarchy":
+		if merchant > landowner and merchant > 0.1 and chem:
+			sector = "merchant_republic"
+		elif landowner > 0.13:
+			sector = "feudal"
+		else:
+			sector = "monarchy"
+	elif gov == "feudal_monarchy":
+		sector = "feudal" if (landowner > 0.06 or n_set >= 3 or techs < 12) else "monarchy"
+	elif gov == "monarchy":
+		if world.region_count(civ.id) >= 15 and techs >= 18:
+			sector = "centralized_empire"
+		elif landowner > 0.14 and techs < 12:
+			sector = "feudal"
+		elif techs >= 14 and (civ.has_tech("steam_power") or (civ.has_tech("steelmaking") and civ.has_tech("joint_stock"))):
+			sector = "industrial"
+		else:
+			sector = "monarchy"
+	if sector == "":
+		if civ.has_tech("steam_power") or (civ.has_tech("steelmaking") and civ.has_tech("joint_stock")):
+			sector = "industrial"
+		elif urban_pop > total_pop * 0.55 and techs >= 20:
+			sector = "merchant_republic"
+		elif old != "" and SOCIETY_NAMES.has(old):
+			sector = old
+		elif avg_edu > 0.45 and techs >= 14:
+			sector = "republic"
+		elif techs < 7:
+			sector = "tribal" if (old == "" or old == "tribal") else "chiefdom"
+		else:
+			sector = "monarchy"
+	# A nomadic label fits herding cultures with tiny settlement footprints.
+	if sector in ["tribal", "chiefdom", "monarchy", "feudal"] and civ.culture_id == "veyari" and n_set <= 2:
 		sector = "nomadic"
 	if sector == "":
-		sector = "agricultural"
+		sector = "monarchy"
 	if sector == old:
+		civ.society_type = sector
 		return
 	civ.society_type = sector
 	if old == "":
 		return
 	# Society type changes have real institutional effects.
-	civ.social_mobility = clampf(civ.social_mobility + (0.12 if sector in ["democratic", "merchant_republic", "industrial"] else -0.06 if sector in ["aristocratic", "feudal", "tribal"] else 0.0), 0.1, 0.9)
+	var prof: Dictionary = profile_of(sector)
+	var mob_mod: float = float(prof.get("mobility_mod", 0.0))
+	civ.social_mobility = clampf(civ.social_mobility + mob_mod * 0.6, 0.1, 0.9)
 	civ.stability = clampf(civ.stability - 0.035, 0.0, 1.0)
 	if not silent:
 		world.record_event("society", "%s becomes a %s" % [civ.name, society_name(sector)],
-			"Slow changes in work, wealth and law have reshaped %s into a %s. %s" % [civ.name, society_name(sector).to_lower(), society_desc(sector)],
+			"Slow changes in work, wealth and law have reshaped %s into a %s. %s Its key institutions are: %s." % [civ.name, society_name(sector).to_lower(), society_desc(sector), ", ".join(_profile_list(sector, "institutions"))],
 			3, {"civ_ids": [civ.id], "settlement_id": civ.capital_id, "location": civ.name,
 				"causes": ["Urban population, technology, class structure and the form of government shifted enough to change the realm's social order.",
 					"The realm is now ruled as a %s." % GameData.government_name(civ.government)],
@@ -506,8 +733,8 @@ static func _update_mobility(world: WorldState, civ: CivilizationState) -> void:
 			pop += s.population
 	edu /= maxf(1.0, pop)
 	var target: float = 0.28 + edu * 0.40 + (0.12 if civ.laws.get("public_schooling", false) else 0.0) + (0.10 if civ.has_tech("printing_press") else 0.0)
-	var stype: String = civ.society_type
-	target += 0.12 if stype in ["democratic", "merchant_republic", "industrial"] else -0.08 if stype in ["feudal", "aristocratic", "tribal", "clan"] else 0.0
+	var stype: String = canonical_type(civ.society_type)
+	target += float(profile_of(stype).get("mobility_mod", 0.0))
 	if civ.laws.get("land_reform", false):
 		target += 0.06
 	civ.social_mobility = clampf(civ.social_mobility + (clampf(target, 0.08, 0.88) - civ.social_mobility) * 0.10, 0.05, 0.95)
@@ -527,13 +754,16 @@ static func _update_class_wealth(world: WorldState, civ: CivilizationState, rng:
 	var base_wealth: Dictionary = _base_class_wealth()
 	var upper_cut: bool = bool(civ.laws.get("land_reform", false)) or bool(civ.laws.get("debt_relief", false))
 	var lower_boost: bool = bool(civ.laws.get("grain_dole", false)) or bool(civ.laws.get("public_health", false))
-	var merchant_rep: bool = civ.society_type == "merchant_republic"
+	var stype: String = canonical_type(civ.society_type)
+	var merchant_rep: bool = stype == "merchant_republic"
 	var mobile: bool = civ.social_mobility > 0.5
 	var wal: Dictionary = civ.class_wealth
+	var wbias_v: Variant = profile_of(stype).get("wealth_bias", {})
+	var wbias: Dictionary = wbias_v if typeof(wbias_v) == TYPE_DICTIONARY else {}
 	for cid: String in GameData.CLASS_IDS:
 		var base: float = float(base_wealth.get(cid, 1.0))
 		var drift: float = (rng.randf() - 0.5) * 0.03
-		var trend: float = 0.0
+		var trend: float = float(wbias.get(cid, 0.0)) * 0.6
 		if cid == "merchants" or cid == "landowners":
 			trend = 0.035 * inequality + (0.03 if merchant_rep else 0.0)
 			if upper_cut:

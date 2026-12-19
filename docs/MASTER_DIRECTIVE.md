@@ -85,3 +85,19 @@ Workflow the user asked for:
   patches, river channels, touched towns and vegetation in place while the God Mode window
   is open (no save and load is needed).
 - `tests/world3d_smoke.gd`, `tests/perf_3d_probe.gd` - 3D correctness and CPU benchmark.
+- `docs/REALISM.md` (section 13) and `docs/PLAYTESTING.md` section 16 - culture, religion,
+  traditions and civilization identity: a new `scripts/simulation/identity_sim.gd` layer adds
+  languages/dialects/scripts, local foods, holidays, customs, practices, traditions, dress
+  palettes and details, architecture styles, art motifs, music, values, generations, historical
+  memory, identity stories, loanwords/shared traditions and faith-shaped daily life. Religions
+  gain sacred symbols, oral traditions or written scripture, ceremonies, traditions,
+  institutions, dress codes, moral values, named leaders and succession, communities, places of
+  worship and a real `temple` building (31 buildings total); faith shapes architecture, dress,
+  art, music, law bias and identity, and schisms create denominations with their own festival,
+  tradition and ceremony. Exactly twelve canonical society types (tribal, chiefdom, monarchy,
+  republic, city state, feudal, merchant republic, theocratic, confederation, centralized
+  empire, nomadic, industrial) carry authored institutions, power structures, laws, social
+  relations, cultural traits, government affinity, mobility, class weights, law affinities and
+  realm modifiers; legacy labels migrate. Inspector, 3D building/character kits and God Mode are
+  wired to the new fields, and Great Work pace is multiplied by 1.22 to keep late completions
+  after year 375 with active works at year 400. Final counts: **1138/1138** full tests (1100 fast + 38 soak), 233 deep checks, UI smoke and God UI smoke 0 errors, 3D smoke PASS; Web export and Windows ZIP rebuilt (37.8 MiB, SHA-256 `015d458d681d1f4027d9c8a807342d2d1dd8796c279d6804958a1c0529011482`); see section 16.

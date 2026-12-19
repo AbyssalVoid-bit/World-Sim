@@ -694,6 +694,16 @@ func _build_settlement(world: WorldState, sid: int) -> void:
 		var frid2: int = int(fi.get("id", -1))
 		_list_button(cf_card, "%s — %d%%" % [str(fi.get("name", "Faith")), int(round(float(fi.get("share", 0.0)) * 100.0))], "Local worshippers", func() -> void: app.set_selection({"type": "religion", "id": frid2}), "Faith")
 	if civ != null:
+		var local_ident: Dictionary = civ.culture_identity
+		if not local_ident.is_empty():
+			cf_card.add_child(UIKit.wrapped("Local ways: %s (%s). Holidays: %s. Cuisine: %s. Dress: %s." % [
+				str(local_ident.get("dialect", local_ident.get("language", "local speech"))),
+				str(local_ident.get("script", "oral tradition")),
+				_join_strings(local_ident.get("holidays", [])),
+				_join_strings(local_ident.get("foods", [])),
+				str(local_ident.get("clothing", ""))
+			], 11, UITheme.dim()))
+			_kv(cf_card, "Temples and shrines here", "%d levels across %s" % [int(s.buildings.get("temple", 0)), civ.name])
 		var cid_l: int = civ.id
 		_list_button(cf_card, civ.name + " — culture & society", "%s · %s" % [SocietySim.society_name(civ.society_type), civ.culture_name], func() -> void: app.set_selection({"type": "civ", "id": cid_l}), "Realm")
 	if typeof(s.neighborhoods) == TYPE_DICTIONARY and not s.neighborhoods.is_empty():
@@ -1046,8 +1056,8 @@ func _build_civ(world: WorldState, cid: int) -> void:
 	if ident.is_empty():
 		cult_card.add_child(UIKit.dim_label("No detailed cultural identity recorded yet."))
 	else:
-		_kv(cult_card, "Culture", "%s · %s" % [str(ident.get("name", civ.culture_name)), str(ident.get("language", civ.language_family))])
-		_kv(cult_card, "Architecture", str(ident.get("architecture", civ.culture_architecture)))
+		_kv(cult_card, "Culture", "%s · %s era · generation %d" % [str(ident.get("name", civ.culture_name)), str(ident.get("era_name", "Founding Age")), int(ident.get("generation", 1))])
+		_kv(cult_card, "Language", "%s (%s) · %s · dialect: %s" % [str(ident.get("language", civ.language_family)), str(ident.get("language_family", "")), str(ident.get("script", "oral tradition")), str(ident.get("dialect", "local speech"))])
 		_kv(cult_card, "Openness to others", "%d%%" % int(round(float(ident.get("openness", 0.5)) * 100.0)))
 		var val_chips: Array = []
 		if typeof(ident.get("values")) == TYPE_ARRAY:
@@ -1055,19 +1065,43 @@ func _build_civ(world: WorldState, cid: int) -> void:
 				val_chips.append(str(vv))
 		if not val_chips.is_empty():
 			_chip_flow(cult_card, val_chips)
-		var customs: Dictionary = ident.get("customs", {}) if typeof(ident.get("customs")) == TYPE_DICTIONARY else {}
-		if not customs.is_empty():
-			var cparts: Array[String] = []
-			for ck: Variant in customs:
-				cparts.append("%s: %s" % [str(ck).capitalize(), str(customs[ck])])
-			cult_card.add_child(UIKit.wrapped(" · ".join(cparts), 11, UITheme.dim()))
-		for hkey: Array in [["food", "Cuisine"], ["clothing", "Dress"], ["art", "Art"], ["music", "Music"], ["family", "Family"], ["education", "Learning"], ["norms", "Social norms"], ["historical_identity", "Historical memory"]]:
-			var hv: String = str(ident.get(str(hkey[0]), ""))
-			if hv != "":
-				cult_card.add_child(UIKit.wrapped("%s: %s" % [str(hkey[1]), hv], 11, UITheme.dim()))
+		var customs: Array = []
+		if typeof(ident.get("customs")) == TYPE_ARRAY:
+			customs = ident["customs"]
+		elif typeof(ident.get("customs")) == TYPE_DICTIONARY:
+			for ck: Variant in (ident["customs"] as Dictionary):
+				customs.append(str(ck))
+		var rows: Array = [
+			["Traditions", _join_strings(ident.get("traditions", []))],
+			["Holidays", _join_strings(ident.get("holidays", []))],
+			["Customs", _join_strings(customs)],
+			["Cultural practices", _join_strings(ident.get("practices", []))],
+			["Cuisine", _join_strings(ident.get("foods", []))],
+			["Clothing", str(ident.get("clothing", "")) + ((" · " + str(ident.get("dress_details", ""))) if str(ident.get("dress_details", "")) != "" else "")],
+			["Architecture", str(ident.get("architecture", civ.culture_architecture))],
+			["Art", str(ident.get("art", "")) + ((" · motifs: " + _join_strings(ident.get("art_motifs", []))) if typeof(ident.get("art_motifs")) == TYPE_ARRAY else "")],
+			["Music", str(ident.get("music", ""))],
+			["Social norms", _join_strings(ident.get("norms", []))],
+			["Family", str(ident.get("family", ""))],
+			["Learning", str(ident.get("education", ""))],
+			["Greeting", str(ident.get("greeting", ""))]
+		]
+		for hrow: Array in rows:
+			if str(hrow[1]) != "":
+				cult_card.add_child(UIKit.wrapped("%s: %s" % [str(hrow[0]), str(hrow[1])], 11, UITheme.dim()))
+		var loans_txt: String = _join_strings(ident.get("loanwords", []))
+		if loans_txt != "":
+			cult_card.add_child(UIKit.wrapped("Loanwords and borrowed ideas: " + loans_txt, 11, UITheme.faint()))
 		var shared: Array = ident.get("shared_traditions", []) if typeof(ident.get("shared_traditions")) == TYPE_ARRAY else []
 		if not shared.is_empty():
-			cult_card.add_child(UIKit.wrapped("Borrowed and shared traditions: " + ", ".join(shared), 11, UITheme.faint()))
+			cult_card.add_child(UIKit.wrapped("Cultural exchange: " + ", ".join(shared), 11, UITheme.faint()))
+		if str(ident.get("historical_identity", "")) != "":
+			cult_card.add_child(UIKit.wrapped("Historical memory: " + str(ident.get("historical_identity", "")), 11, UITheme.dim()))
+		if str(ident.get("identity_story", "")) != "":
+			cult_card.add_child(UIKit.wrapped(str(ident.get("identity_story", "")), 11, UITheme.faint()))
+		if str(ident.get("faith_name", "")) != "":
+			var dn: String = str(ident.get("denomination_name", ""))
+			_kv(cult_card, "Faith in daily life", "%s%s · symbol %s %s" % [str(ident.get("faith_name", "")), (" (" + dn + ")") if dn != "" else "", str(ident.get("faith_glyph", "")), str(ident.get("faith_symbol", ""))])
 		cult_card.add_child(UIKit.wrapped("Cultural influence: %d" % int(round(civ.culture_influence)), 11, UITheme.faint()))
 	_section("Faith and belief")
 	var faith_card: VBoxContainer = _card_vbox(12, 10)
@@ -1083,6 +1117,11 @@ func _build_civ(world: WorldState, cid: int) -> void:
 		var frid: int = int(fitem.get("id", -1))
 		var fshare: float = float(fitem.get("share", 0.0))
 		_list_button(faith_card, "%s — %s" % [str(fitem.get("name", "Faith")), ReligionSim.denomination_name(world, frid, civ.denomination_id) if frid == civ.religion_id else ""], "%d%% of people follow this faith" % int(round(fshare * 100.0)), func() -> void: app.set_selection({"type": "religion", "id": frid}), "Open")
+	var maj_rel: Dictionary = ReligionSim.religion_by_id(world, civ.religion_id)
+	if not maj_rel.is_empty():
+		_kv(faith_card, "Majority symbol", "%s %s — %s" % [str(maj_rel.get("symbol_glyph", "")), str(maj_rel.get("symbol", "")), str(maj_rel.get("symbol_meaning", ""))])
+		_kv(faith_card, "Religious leader", "%s (%s)" % [str(maj_rel.get("leader_name", maj_rel.get("prophet", "Unknown"))), str(maj_rel.get("leader_title", maj_rel.get("clergy_title", "Leader")))])
+		_kv(faith_card, "Places of worship", "%d temple levels in %d settlements" % [int(maj_rel.get("places_of_worship", 0)), int(maj_rel.get("temple_settlements", 0))])
 	_bar_stat(faith_card, "Religious tolerance", clampf(civ.religious_tolerance, 0.0, 1.0), "%d%%" % int(round(civ.religious_tolerance * 100.0)), UITheme.value_color(civ.religious_tolerance))
 	_bar_stat(faith_card, "Secularism", clampf(civ.secularism, 0.0, 1.0), "%d%%" % int(round(civ.secularism * 100.0)), UITheme.info())
 	_bar_stat(faith_card, "Clergy power", clampf(civ.clergy_power, 0.0, 1.0), "%d%%" % int(round(civ.clergy_power * 100.0)), UITheme.warn())
@@ -1091,6 +1130,13 @@ func _build_civ(world: WorldState, cid: int) -> void:
 	var soc_card: VBoxContainer = _card_vbox(12, 10)
 	_kv(soc_card, "Society type", SocietySim.society_name(civ.society_type), UITheme.teal())
 	soc_card.add_child(UIKit.wrapped(SocietySim.society_desc(civ.society_type), 11, UITheme.dim()))
+	_kv(soc_card, "Institutions", _join_strings(SocietySim.society_institutions(civ.society_type)))
+	_kv(soc_card, "Power structure", SocietySim.power_structure(civ.society_type))
+	_kv(soc_card, "Laws and custom", _join_strings(SocietySim.society_laws(civ.society_type)))
+	_kv(soc_card, "Social relations", SocietySim.social_relations(civ.society_type))
+	var soc_traits: Array = SocietySim.society_traits(civ.society_type)
+	if not soc_traits.is_empty():
+		_chip_flow(soc_card, soc_traits)
 	_bar_stat(soc_card, "Social mobility", clampf(civ.social_mobility, 0.0, 1.0), "%d%%" % int(round(civ.social_mobility * 100.0)), UITheme.value_color(civ.social_mobility))
 	var wealth_flow: HFlowContainer = HFlowContainer.new()
 	wealth_flow.add_theme_constant_override("h_separation", 4)
@@ -1775,7 +1821,14 @@ func _build_religion(world: WorldState, rid: int) -> void:
 	if fc != null:
 		_kv(card, "Found among", "%s (Year %d)" % [fc.name, int(rel.get("founded_year", 1))])
 	_kv(card, "Clergy", str(rel.get("clergy_title", "Clergy")))
-	_kv(card, "Sacred text", str(rel.get("text", "Oral tradition")))
+	_kv(card, "Sacred symbol", "%s %s — %s" % [str(rel.get("symbol_glyph", "◎")), str(rel.get("symbol", "Sacred sign")), str(rel.get("symbol_meaning", ""))])
+	_kv(card, "Current leader", "%s (%s, since Year %d)" % [str(rel.get("leader_name", rel.get("prophet", "Unknown"))), str(rel.get("leader_title", rel.get("clergy_title", "Leader"))), int(rel.get("leader_since", 1))])
+	_kv(card, "Institutions", _join_strings(rel.get("institutions", [])))
+	_kv(card, "Places of worship", "%d temple levels across %d settlements" % [int(rel.get("places_of_worship", 0)), int(rel.get("temple_settlements", 0))])
+	_kv(card, "Sacred text", "%s (%s)" % [str(rel.get("text", "Oral tradition")), str(rel.get("text_mode", "oral tradition"))])
+	var oral_txt: String = _join_strings(rel.get("oral_traditions", []))
+	if oral_txt != "":
+		_kv(card, "Oral traditions", oral_txt)
 	_bar_stat(card, "Tolerance", clampf(float(rel.get("tolerance", 0.5)), 0.0, 1.0), "%d%%" % int(round(float(rel.get("tolerance", 0.5)) * 100.0)), UITheme.value_color(float(rel.get("tolerance", 0.5))))
 	_bar_stat(card, "Zeal", clampf(float(rel.get("zeal", 0.5)), 0.0, 1.0), "%d%%" % int(round(float(rel.get("zeal", 0.5)) * 100.0)), UITheme.warn())
 	_bar_stat(card, "Religious influence", clampf(float(rel.get("influence", 0.0)) / 100.0, 0.0, 1.0), "%d" % int(round(float(rel.get("influence", 0.0)))), UITheme.accent())
@@ -1787,6 +1840,18 @@ func _build_religion(world: WorldState, rid: int) -> void:
 	var rit_txt: String = _join_strings(rel.get("rituals", []))
 	if rit_txt != "":
 		_kv(dcard, "Rituals", rit_txt)
+	var cer_txt: String = _join_strings(rel.get("ceremonies", []))
+	if cer_txt != "":
+		_kv(dcard, "Ceremonies", cer_txt)
+	var rel_trad_txt: String = _join_strings(rel.get("traditions", []))
+	if rel_trad_txt != "":
+		_kv(dcard, "Religious traditions", rel_trad_txt)
+	var moral_txt: String = _join_strings(rel.get("moral_values", []))
+	if moral_txt != "":
+		_kv(dcard, "Moral values", moral_txt)
+	var dress_txt: String = str(rel.get("dress_code", ""))
+	if dress_txt != "":
+		_kv(dcard, "Dress and daily mark", dress_txt)
 	var fest_txt: String = _join_strings(rel.get("festivals", []))
 	if fest_txt != "":
 		_kv(dcard, "Festivals", fest_txt)
@@ -1807,6 +1872,26 @@ func _build_religion(world: WorldState, rid: int) -> void:
 			var dd: Dictionary = dv
 			hist_sec.add_child(UIKit.label("%s — founded Year %d" % [str(dd.get("name", "Denomination")), int(dd.get("founded_year", 1))], 12, UITheme.text()))
 			hist_sec.add_child(UIKit.wrapped(str(dd.get("summary", dd.get("doctrine", ""))), 11, UITheme.dim()))
+			if str(dd.get("festival", "")) != "":
+				hist_sec.add_child(UIKit.wrapped("Festival: %s · Tradition: %s" % [str(dd.get("festival", "")), str(dd.get("tradition", ""))], 11, UITheme.faint()))
+	var lead_sec: VBoxContainer = _section_follow(dcard, "Religious leaders")
+	var leaders: Array = rel.get("leaders", []) if typeof(rel.get("leaders")) == TYPE_ARRAY else []
+	if leaders.is_empty():
+		lead_sec.add_child(UIKit.dim_label("No leaders recorded."))
+	for lv: Variant in leaders:
+		if typeof(lv) == TYPE_DICTIONARY:
+			var ld: Dictionary = lv
+			lead_sec.add_child(UIKit.wrapped("%s — Year %d to %s" % [str(ld.get("name", "Leader")), int(ld.get("since", 1)), ("Year %d" % int(ld.get("until", 1))) if int(ld.get("until", -1)) >= 0 else "present"], 11, UITheme.dim()))
+	_section("Religious communities")
+	var comm_card: VBoxContainer = _card_vbox()
+	var comms: Array = rel.get("communities", []) if typeof(rel.get("communities")) == TYPE_ARRAY else []
+	if comms.is_empty():
+		comm_card.add_child(UIKit.dim_label("No organized communities recorded yet."))
+	for cv: Variant in comms:
+		if typeof(cv) == TYPE_DICTIONARY:
+			var cm: Dictionary = cv
+			var cm_id: int = int(cm.get("civ_id", -1))
+			_list_button(comm_card, "%s — %d%% of realm" % [str(cm.get("name", "Realm")), int(round(float(cm.get("share", 0.0)) * 100.0))], "%d believers · %d temple levels" % [int(round(float(cm.get("population", 0.0)) * float(cm.get("share", 0.0)))), int(cm.get("temples", 0))], func() -> void: app.set_selection({"type": "civ", "id": cm_id}), "Realm")
 	_section("Realms that follow this faith")
 	var fcard: VBoxContainer = _card_vbox()
 	var followers: int = 0

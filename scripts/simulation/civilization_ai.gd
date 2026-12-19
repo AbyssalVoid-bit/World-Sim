@@ -264,6 +264,8 @@ static func _goal_for_building(bid: String) -> String:
 		return "Advance knowledge and public health"
 	if bid in ["council_hall"]:
 		return "Strengthen administration"
+	if bid == "temple":
+		return "Honour the faith and raise public order"
 	return "Develop the realm"
 
 
@@ -1003,6 +1005,8 @@ static func _law_utility_for_meta(world: WorldState, civ: CivilizationState, lid
 		score += float(faction_vec[int(cls_idx[i])]) * float(cls_vals[i]) * 1.6
 	if bool(meta["landowners_neg"]) and bool(lctx["landowners_high"]):
 		score -= 0.12
+	# Social structure and faith shape which laws a realm favours.
+	score += (SocietySim.law_bias(civ, lid) + ReligionSim.law_bias(world, civ, lid)) * 0.4
 	return score
 
 

@@ -134,6 +134,7 @@ static func _annual_step(world: WorldState) -> void:
 	if Prof.enabled: Prof.add("annual.religion", _pt)
 	_pt = Time.get_ticks_usec() if Prof.enabled else 0
 	SocietySim.annual_step(world)
+	IdentitySim.annual_step(world)
 	if Prof.enabled: Prof.add("annual.society", _pt)
 	_pt = Time.get_ticks_usec() if Prof.enabled else 0
 	TechnologySim.update_world_era(world, true)

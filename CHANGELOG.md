@@ -8,6 +8,29 @@ All notable changes to WORLDSEED are recorded here. The format follows
 
 ### Added
 
+- **Culture, religion, traditions and civilization identity (Prompt 3):** a new identity layer
+  (`scripts/simulation/identity_sim.gd`) works beside `CultureSim`, `ReligionSim` and
+  `SocietySim` with local deterministic RNGs. Every realm now has a distinct language, dialect,
+  script, traditions, holidays, customs, practices, cuisine, clothing palette and dress details,
+  architecture style, art motifs, music, norms, family and learning customs, values, era,
+  generation, historical memory and identity story. Local details come from capital biome,
+  river, coast, resources, technology, faith and contact; generations refresh identity every
+  25 years; cultural exchange records loanwords, shared traditions and borrowed motifs.
+  Religions gain sacred symbols (name, glyph, meaning, colour), oral traditions or written
+  scripture, ceremonies, traditions, institutions, dress codes, moral values, leaders with
+  succession history, communities and counted places of worship. A new Civic `temple` building
+  (31 buildings total) becomes a real place of worship; devout realms build temples. Faith
+  doctrine and clergy feed realm modifiers and AI law choices, and faith shapes architecture,
+  dress, music, art, holidays and identity. Society types are now exactly twelve canonical,
+  functioning systems — tribal, chiefdom, monarchy, republic, city state, feudal, merchant
+  republic, theocratic, confederation, centralized empire, nomadic, industrial — each with
+  authored institutions, power structure, laws, social relations, cultural traits, government
+  affinity, mobility, class weights, law affinities and realm modifiers. Legacy save labels
+  migrate automatically. A `clergy` notable role serves strong faiths, 3D buildings and
+  characters use culture/faith architecture, colour and dress, the inspector shows the new
+  culture, faith, temple and society details, and the God Mode society label bug is fixed.
+  Great Work monthly progress gets a 1.22 pace multiplier after the new modifiers changed
+  late-game timing, keeping completions after year 375 and active works at year 400.
 - **Real economy, trade, industry and logistics:** the monthly economy is now a physical chain of
   production, storage, labor, freight and money. Each building is staffed from the settlement
   workforce (`staffing`, `sector_employment`, `labor_supply`, `labor_demand`, `labor_shortage`),

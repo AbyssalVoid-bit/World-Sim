@@ -165,7 +165,7 @@ static func create_civilization(world: WorldState, args: Dictionary = {}) -> Dic
 	civ.religious_tolerance = 0.5
 	civ.social_mobility = 0.35
 	civ.class_wealth = SocietySim._base_class_wealth()
-	civ.society_type = "tribal" if civ.government in ["tribal_confederation", "clan_chiefdom"] else "monarchical"
+	civ.society_type = "tribal" if civ.government in ["tribal_confederation", "clan_chiefdom"] else "monarchy"
 	SocietySim._update_society_type(world, civ, true, rng)
 	for member: NotablePerson in [civ.ruler, s.governor] + civ.notables:
 		_populate_notable_persona(civ, member)

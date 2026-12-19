@@ -21,7 +21,8 @@ static func _assign_persona(civ: CivilizationState, n: NotablePerson, role: Stri
 		"governor": ["community", "leader", "wealth", "influence", "land"],
 		"scholar": ["scholar", "influence", "community", "faith"],
 		"merchant": ["wealth", "influence", "explore", "leader"],
-		"magistrate": ["influence", "leader", "community", "wealth"]
+		"magistrate": ["influence", "leader", "community", "wealth"],
+		"clergy": ["faith", "community", "leader", "influence"]
 	}
 	var pool: Array = pools.get(role, ["community", "wealth", "family"])
 	n.aspiration = str(pool[r.randi_range(0, pool.size() - 1)])
@@ -38,6 +39,8 @@ static func _assign_persona(civ: CivilizationState, n: NotablePerson, role: Stri
 	n.values = [str(val_pool[r.randi_range(0, val_pool.size() - 1)]), str(val_pool[r.randi_range(0, val_pool.size() - 1)])]
 	var loy_pool: Array = ["the realm", "their house", "the faith", "the ruler", "their craft", "the common people"]
 	n.loyalties = [str(loy_pool[r.randi_range(0, loy_pool.size() - 1)])]
+	if role == "clergy":
+		n.loyalties = ["the faith", "the common people"]
 	n.religion_id = civ.religion_id
 	n.culture_name = civ.culture_name
 	n.wealth = float(40 + n.age * 2 + (r.randf() * 60.0))
@@ -126,6 +129,9 @@ static func courtier(world: WorldState, civ: CivilizationState, rng: RandomNumbe
 	elif role == "merchant":
 		pool = ["greedy", "diplomatic", "pragmatic", "ambitious", "cautious", "charismatic"]
 		n.skills = {"statecraft": clampf(rng.randf_range(0.5, 0.94), 0.1, 0.99), "martial": rng.randf_range(0.05, 0.4), "learning": rng.randf_range(0.25, 0.7), "charm": rng.randf_range(0.35, 0.85)}
+	elif role == "clergy":
+		pool = ["pious", "charismatic", "just", "diplomatic", "pragmatic", "scholarly"]
+		n.skills = {"statecraft": rng.randf_range(0.25, 0.8), "martial": rng.randf_range(0.05, 0.3), "learning": clampf(rng.randf_range(0.4, 0.94), 0.1, 0.99), "charm": clampf(rng.randf_range(0.4, 0.92), 0.1, 0.99)}
 	else:
 		pool = ["just", "pragmatic", "ambitious", "cautious", "greedy"]
 		n.skills = {"statecraft": clampf(rng.randf_range(0.45, 0.9), 0.1, 0.99), "martial": rng.randf_range(0.15, 0.55), "learning": rng.randf_range(0.3, 0.75), "charm": rng.randf_range(0.25, 0.75)}
@@ -136,7 +142,8 @@ static func courtier(world: WorldState, civ: CivilizationState, rng: RandomNumbe
 	n.background = {
 		"scholar": "Keeper of chronicles and patient reader of old charts.",
 		"merchant": "Runs trading houses in three towns and knows the price of everything.",
-		"magistrate": "Hears disputes and remembers who paid whom."
+		"magistrate": "Hears disputes and remembers who paid whom.",
+		"clergy": "Keeps the rites, teaches the faithful and speaks for the temple."
 	}.get(role, "")
 	_assign_persona(civ, n, role)
 	return n

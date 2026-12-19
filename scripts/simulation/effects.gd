@@ -192,6 +192,9 @@ static func refresh(civ: CivilizationState) -> Dictionary:
 			mods["commerce"] += (n.skill("statecraft") - 0.4) * 0.06
 		elif n.role == "magistrate":
 			mods["stability"] += (n.skill("statecraft") - 0.4) * 0.03
+		elif n.role == "clergy":
+			mods["legitimacy"] += (n.skill("learning") - 0.5) * 0.03
+			mods["culture"] += (n.skill("charm") - 0.5) * 0.04
 	# Living culture: values and openness shape learning, trade and cohesion.
 	if _refresh_cache.size() > 512:
 		_refresh_cache.clear()
@@ -233,48 +236,10 @@ static func _apply_culture_mods(mods: Dictionary, civ: CivilizationState) -> voi
 
 
 static func _apply_society_mods(mods: Dictionary, civ: CivilizationState) -> void:
-	match civ.society_type:
-		"tribal", "clan":
-			mods["stability"] += 0.03
-			mods["research_rate"] -= 0.04
-			mods["expansion"] += 0.05
-		"feudal":
-			mods["military"] += 0.05
-			mods["landowner_satisfaction"] += 0.05
-			mods["lower_satisfaction"] -= 0.03
-			mods["commerce"] -= 0.03
-		"merchant_republic":
-			mods["commerce"] += 0.08
-			mods["trade_capacity"] += 0.06
-			mods["merchant_satisfaction"] += 0.06
-		"industrial":
-			mods["industry_efficiency"] += 0.10
-			mods["research_rate"] += 0.05
-			mods["lower_satisfaction"] -= 0.04
-			mods["health"] -= 0.03
-		"centralized_empire":
-			mods["admin"] += 0.08
-			mods["military"] += 0.04
-			mods["tax_efficiency"] += 0.04
-		"federation":
-			mods["stability"] += 0.04
-			mods["culture"] += 0.04
-			mods["tax_efficiency"] -= 0.03
-		"theocratic":
-			mods["legitimacy"] += 0.06
-			mods["research_rate"] -= 0.05
-			mods["culture"] += 0.05
-		"democratic":
-			mods["research_rate"] += 0.06
-			mods["education"] += 0.04
-			mods["lower_satisfaction"] += 0.04
-		"aristocratic":
-			mods["landowner_satisfaction"] += 0.06
-			mods["military"] += 0.03
-			mods["lower_satisfaction"] -= 0.04
-		"nomadic":
-			mods["migration"] += 0.06
-			mods["livestock_output"] += 0.06
+	# Each society type carries its own institutions, power structure and
+	# trade-offs. Profiles live in SocietySim.SOCIETY_PROFILES.
+	var prof: Dictionary = SocietySim.profile_of(civ.society_type)
+	_add_effects(mods, prof.get("modifiers", {}))
 	mods["lower_satisfaction"] += clampf((civ.social_mobility - 0.35) * 0.06, -0.02, 0.03)
 
 
@@ -288,6 +253,11 @@ static func _apply_faith_mods(mods: Dictionary, civ: CivilizationState) -> void:
 	mods["legitimacy"] += clampf((civ.clergy_power - 0.25) * 0.08, -0.02, 0.05)
 	mods["research_rate"] -= clampf(civ.clergy_power * 0.06, 0.0, 0.05)
 	mods["culture"] += clampf(civ.religious_tolerance * 0.04, 0.0, 0.04)
+	# An official faith and active temples strengthen the government's claim.
+	if civ.state_religion_id >= 0 and civ.state_religion_id == civ.religion_id:
+		mods["legitimacy"] += 0.008
+	if civ.religious_tolerance > 0.55 and civ.religious_tension < 0.15:
+		mods["stability"] += 0.005
 
 
 static func _add_effects(mods: Dictionary, effects: Variant) -> void:

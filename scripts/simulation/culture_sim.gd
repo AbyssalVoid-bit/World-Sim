@@ -5,10 +5,11 @@ extends RefCounted
 ## historical identity) that evolves over generations and borrows from other
 ## cultures through trade, diplomacy, borders, migration and conquest.
 
-const CATEGORIES: Array[String] = ["traditions", "customs", "foods", "art", "music", "norms"]
+const CATEGORIES: Array[String] = ["traditions", "customs", "foods", "art", "music", "norms", "holidays", "practices"]
 const CATEGORY_LABELS: Dictionary = {
 	"traditions": "tradition", "customs": "custom", "foods": "dish",
-	"art": "art form", "music": "musical style", "norms": "social norm"
+	"art": "art form", "music": "musical style", "norms": "social norm",
+	"holidays": "holiday", "practices": "cultural practice"
 }
 const CULTURE_EXTRAS: Dictionary = {
 	"aurelan": {
@@ -105,10 +106,10 @@ static func make_identity(civ: CivilizationState, rng: RandomNumberGenerator) ->
 	var traditions: Array = _str_array(def.get("traditions", DEFAULT_TRADITIONS))
 	var customs: Array = _str_array(extras.get("customs", ["Seasonal feasts mark the turning year", "Elders settle disputes in open assembly", "Neighbours exchange gifts at first harvest"]))
 	var values: Array = _str_array(def.get("values", DEFAULT_VALUES))
-	var foods: Array = _str_array(extras.get("foods", ["Hearth bread", "River stew", "Seed porridge"]))
-	return {
+	var foods: Array = _str_array(extras.get("foods", def.get("foods", ["Hearth bread", "River stew", "Seed porridge"])))
+	var ident: Dictionary = {
 		"name": cname,
-		"language": str(extras.get("language", def.get("language_family", "Common tongue") + " tongue")),
+		"language": str(def.get("language", extras.get("language", str(def.get("language_family", "Common tongue")) + " tongue"))),
 		"language_family": str(def.get("language_family", "Unknown")),
 		"traditions": traditions,
 		"customs": customs,
@@ -129,8 +130,33 @@ static func make_identity(civ: CivilizationState, rng: RandomNumberGenerator) ->
 		"last_borrow_year": -99,
 		"last_movement_year": -99,
 		"last_generation_year": 1,
-		"movements": []
+		"movements": [],
+		"holidays": _str_array(def.get("holidays", ["Hearth Feast", "Seasonal Market", "Story Night"])),
+		"practices": _str_array(def.get("practices", ["Shared seasonal meals", "Elders settle local disputes", "Craft taught by apprenticeship"])),
+		"dialect": "",
+		"script": "oral tradition",
+		"loanwords": [],
+		"shared_traditions": [],
+		"art_motifs": [],
+		"geo_tags": [],
+		"clothing_palette": _str_array(def.get("palette", ["#B5653A", "#E0B25C", "#6B4F35"])),
+		"architecture_style": "",
+		"faith_name": "",
+		"denomination_name": "",
+		"faith_symbol": "",
+		"faith_glyph": "",
+		"faith_color": "",
+		"era_name": "Founding Age",
+		"identity_story": "",
+		"last_identity_generation": 1,
+		"sacred_architecture": "",
+		"greeting": "",
+		"cuisine": "",
+		"dress_details": "",
+		"temple_style": ""
 	}
+	IdentitySim.fill_defaults(civ, ident)
+	return ident
 
 
 static func ensure_identity(civ: CivilizationState, rng: RandomNumberGenerator = null) -> Dictionary:
@@ -153,6 +179,7 @@ static func ensure_identity(civ: CivilizationState, rng: RandomNumberGenerator =
 			civ.culture_identity["customs"] = _str_array(fallback.get("customs", ["Seasonal feasts", "Open assembly"]))
 		if not civ.culture_identity.has("norms"):
 			civ.culture_identity["norms"] = _str_array(fallback.get("norms", ["Honour guests", "Share in hard seasons"]))
+		IdentitySim.fill_defaults(civ, civ.culture_identity)
 		return civ.culture_identity
 	var r: RandomNumberGenerator = rng if rng != null else RandomNumberGenerator.new()
 	if rng == null:
@@ -335,6 +362,7 @@ static func _borrow(world: WorldState, receiver: CivilizationState, giver: Civil
 		rid[key2] = gval
 		value_text = gval
 	rid["last_borrow_year"] = world.year
+	IdentitySim.on_cultural_borrow(world, receiver, giver, rid, gid, key2, value_text)
 	# Sync top-level fields used by the older UI and narrative.
 	if key2 == "traditions":
 		var tr: Array[String] = []
@@ -401,6 +429,7 @@ static func annual_step(world: WorldState) -> void:
 			if world.year >= 25 and str(ident.get("historical_identity", "")).find("Generation") < 0:
 				var place: String = "the river valleys" if civ.has_tech("irrigation") else "the hearthlands"
 				ident["historical_identity"] = "%s. By generation %d, the %s remember their long story in %s." % [str(ident.get("historical_identity", "")), int(ident.get("generation", 1)), str(ident.get("name", civ.culture_name)), place]
+			IdentitySim.on_generation_change(world, civ, ident)
 		# Intermarriage and long contact produce a genuine cultural movement.
 		var admix: float = total_admixture(ident)
 		if admix > 0.14 and float(ident.get("openness", 0.5)) > 0.58 and int(ident.get("last_movement_year", -99)) <= world.year - 24:
@@ -512,6 +541,17 @@ static func create_or_transform(world: WorldState, civ: CivilizationState, new_n
 			parents.append(old_name)
 		ident["parent_cultures"] = parents
 	ident["last_movement_year"] = world.year
+	IdentitySim.fill_defaults(civ, ident)
+	IdentitySim.sync_faith(world, civ, ident)
+	# The reformer's chosen architecture and language stand at the front of the
+	# new identity; faith still adds its sacred details around them.
+	if architecture.strip_edges() != "":
+		ident["architecture"] = architecture.strip_edges()
+		ident["architecture_style"] = IdentitySim.style_for_text(architecture.strip_edges())
+		civ.culture_architecture = architecture.strip_edges()
+	if language.strip_edges() != "":
+		ident["language"] = language.strip_edges()
+	ident["identity_story"] = IdentitySim._compose_story(civ, ident)
 	civ.culture_name = str(ident["name"])
 	var tr: Array[String] = []
 	for tv: Variant in ident.get("traditions", []):

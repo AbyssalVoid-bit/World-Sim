@@ -56,6 +56,7 @@ func _init() -> void:
 		["save, load, recovery, rejection", Callable(self, "_test_save_load")],
 		["bookkeeping cache regressions", Callable(self, "_test_bookkeeping_caches")],
 		["citizen life and society", Callable(self, "_test_citizen_life")],
+		["identity, culture, religion and society", Callable(self, "_test_identity_system")],
 		["realism doc and version claims", Callable(self, "_test_realism_docs")],
 	]
 	# The 400-year historical soak is part of the normal suite; developers can
@@ -3544,6 +3545,186 @@ func _test_citizen_life() -> void:
 	_ok(child_ok, "newborn children have no income or possessions")
 
 
+func _test_identity_system() -> void:
+	GameData.load_all()
+	var w: WorldState = WorldGen.generate(6161, {"size": "small", "mode": "observer"})
+	var alive: Array[CivilizationState] = w.alive_civs()
+	_ok(alive.size() >= 2, "identity test world has living realms")
+	_ok(GameData.buildings.has("temple"), "temple building exists as a real place of worship")
+	for cid: String in GameData.cultures:
+		var cdef: Dictionary = GameData.cultures[cid]
+		var data_ok: bool = str(cdef.get("language", "")) != "" and str(cdef.get("clothing", "")) != "" and str(cdef.get("symbol", "")) != "" \
+			and typeof(cdef.get("holidays")) == TYPE_ARRAY and (cdef["holidays"] as Array).size() >= 3 \
+			and typeof(cdef.get("practices")) == TYPE_ARRAY and (cdef["practices"] as Array).size() >= 3 \
+			and typeof(cdef.get("palette")) == TYPE_ARRAY and (cdef["palette"] as Array).size() >= 3
+		_ok(data_ok, "culture data %s carries language, dress, symbol, holidays, practices and palette" % cid)
+	var distinct: Dictionary = {}
+	for c: CivilizationState in alive:
+		var ident: Dictionary = c.culture_identity
+		var fields_ok: bool = str(ident.get("language", "")) != "" and str(ident.get("dialect", "")) != "" and str(ident.get("script", "")) != ""
+		for fkey: String in ["holidays", "practices", "foods", "traditions", "customs", "norms", "values"]:
+			if typeof(ident.get(fkey)) != TYPE_ARRAY or (ident[fkey] as Array).is_empty():
+				fields_ok = false
+		for skey: String in ["clothing", "architecture", "architecture_style", "art", "music", "historical_identity", "identity_story", "era_name", "greeting", "cuisine", "temple_style"]:
+			if str(ident.get(skey, "")) == "":
+				fields_ok = false
+		_ok(fields_ok, "%s carries a full culture profile" % c.name)
+		_ok(typeof(ident.get("clothing_palette")) == TYPE_ARRAY and (ident["clothing_palette"] as Array).size() >= 3, "%s has a dress palette" % c.name)
+		_ok(typeof(ident.get("geo_tags")) == TYPE_ARRAY and not (ident["geo_tags"] as Array).is_empty(), "%s culture reflects real geography (%s)" % [c.name, ", ".join(PackedStringArray(ident.get("geo_tags", [])))])
+		var sig: String = "%s|%s|%s|%s" % [str(ident.get("dialect", "")), str(ident.get("identity_story", "")), str(ident.get("holidays", [])), str(ident.get("foods", []))]
+		distinct[sig] = int(distinct.get(sig, 0)) + 1
+	_ok(distinct.size() == alive.size(), "no two living realms share an identical culture profile (%d distinct)" % distinct.size())
+	var c0: CivilizationState = alive[0]
+	var c1: CivilizationState = alive[1]
+	var id0: Dictionary = c0.culture_identity
+	var id1: Dictionary = c1.culture_identity
+	var h0: int = (id0.get("holidays", []) as Array).size()
+	var p0: int = (id0.get("practices", []) as Array).size()
+	# Cultural exchange carries concrete traits, loanwords and a shared tradition record.
+	var loans_before: int = (id0.get("loanwords", []) as Array).size()
+	IdentitySim.on_cultural_borrow(w, c0, c1, id0, id1, "holidays", "Lantern Night")
+	_ok((id0.get("loanwords", []) as Array).size() > loans_before, "cultural borrowing adds a loanword")
+	_ok((id0.get("shared_traditions", []) as Array).size() >= 1 and str(id0["shared_traditions"][0]).contains("Lantern Night"), "cultural exchange records a shared tradition from the giver")
+	# Generations evolve identity: language dialect, era, values and history.
+	c0.techs["writing"] = true
+	var gen_before: int = int(id0.get("generation", 1))
+	id0["generation"] = gen_before + 1
+	id0["traditions"] = (id0.get("traditions", []) as Array)
+	var values_before: int = (id0.get("values", []) as Array).size()
+	IdentitySim.on_generation_change(w, c0, id0)
+	_ok(int(id0.get("generation", 1)) > gen_before and str(id0.get("historical_identity", "")).contains("generation"), "a new generation rewrites historical memory")
+	_ok((id0.get("values", []) as Array).size() >= values_before and str(id0.get("era_name", "")) != "", "values and era update with generations")
+	id0["script"] = "oral tradition"
+	IdentitySim.annual_step(w)
+	_ok(str(c0.culture_identity.get("script", "")) == "written script", "knowledge of writing turns oral culture into written record")
+	_ok((c0.culture_identity.get("holidays", []) as Array).size() >= h0 and (c0.culture_identity.get("practices", []) as Array).size() >= p0, "culture keeps holidays and practices as it grows")
+	# Every religion has full institutional, symbolic and communal fields.
+	for rel: Dictionary in w.religions:
+		var rel_ok: bool = str(rel.get("symbol", "")) != "" and str(rel.get("symbol_glyph", "")) != "" and str(rel.get("symbol_meaning", "")) != ""
+		rel_ok = rel_ok and str(rel.get("dress_code", "")) != "" and str(rel.get("text_mode", "")) in ["oral tradition", "written scripture"]
+		for rkey: String in ["institutions", "ceremonies", "traditions", "leaders", "oral_traditions", "communities"]:
+			if typeof(rel.get(rkey)) != TYPE_ARRAY:
+				rel_ok = false
+		if (rel.get("institutions", []) as Array).size() < 3 or (rel.get("ceremonies", []) as Array).size() < 3 or (rel.get("traditions", []) as Array).size() < 2:
+			rel_ok = false
+		if (rel.get("leaders", []) as Array).is_empty() or str(rel.get("leader_name", "")) == "":
+			rel_ok = false
+		_ok(rel_ok, "faith %s has symbols, institutions, ceremonies, traditions, scripture mode, leaders and communities" % str(rel.get("name", "?")))
+	var maj0: Dictionary = ReligionSim.religion_by_id(w, ReligionSim.majority_id(c0))
+	_ok(str(id0.get("faith_name", "")) == str(maj0.get("name", "")), "faith is woven into the realm's culture identity")
+	_ok((id0.get("holidays", []) as Array).has((maj0.get("festivals", [""]) as Array)[0]), "faith festival enters the cultural calendar")
+	_ok(str(id0.get("architecture", "")).contains("sacred halls") and str(id0.get("clothing", "")).contains("sacred " + str(maj0.get("symbol", ""))), "faith reshapes architecture and clothing")
+	_ok(str(id0.get("music", "")).contains("devotional") and (id0.get("art_motifs", []) as Array).has(str(maj0.get("symbol", "")).to_lower() + " motif"), "faith reshapes music and art")
+	_ok((id0.get("values", []) as Array).has("Devotion"), "faith adds a moral value")
+	# Temple building is a real place of worship and community anchor.
+	var cap0: SettlementState = w.settlement(c0.capital_id)
+	cap0.buildings["temple"] = 2
+	ReligionSim.ensure_world(w)
+	IdentitySim.annual_step(w)
+	maj0 = ReligionSim.religion_by_id(w, ReligionSim.majority_id(c0))
+	_ok(int(maj0.get("places_of_worship", 0)) >= 2 and int(maj0.get("temple_settlements", 0)) >= 1, "temples count as real places of worship for the faith")
+	_ok((maj0.get("holy_sites", []) as Array).has(cap0.id), "a settlement with a temple becomes a holy site")
+	var has_comm: bool = false
+	for cm: Variant in (maj0.get("communities", []) as Array):
+		if typeof(cm) == TYPE_DICTIONARY and int((cm as Dictionary).get("civ_id", -1)) == c0.id and int((cm as Dictionary).get("temples", 0)) >= 2:
+			has_comm = true
+	_ok(has_comm, "religious community lists the realm and its temples")
+	var has_clergy: bool = false
+	for n: NotablePerson in c0.notables:
+		if n.alive and n.role == "clergy":
+			has_clergy = true
+	_ok(has_clergy, "a named religious leader serves the realm")
+	# Faith shapes laws and government: charity doctrine favors poor relief.
+	var rel_res: Dictionary = ReligionSim.create_state_religion(w, c1, "Way of Mercy", "the Merciful", ["The poor and the stranger sit nearest the altar."], "Sister Ila", 1.0, true, 0.7)
+	_ok(bool(rel_res.get("ok", false)), "test faith with charity doctrine is founded")
+	_ok(ReligionSim.law_bias(w, c1, "grain_dole") > 0.0, "faith doctrine pushes the realm toward poor relief laws")
+	_ok(ReligionSim.law_bias(w, c1, "religious_toleration") >= 0.0, "tolerant faith supports religious toleration")
+	# Denominations keep their own festival, tradition and ceremony fields.
+	var rel_a: Dictionary = ReligionSim.religion_by_id(w, c0.religion_id)
+	c1.religion_mix = {str(rel_a.get("id", -1)): 1.0}
+	c1.religion_id = int(rel_a.get("id", -1))
+	c1.government = "republic"
+	c1.denomination_id = 0
+	rel_a["last_schism_year"] = -999
+	rel_a["influence"] = 80.0
+	c0.religious_tolerance = 0.2
+	c0.secularism = 0.2
+	var split_ok: bool = false
+	for si: int in range(60):
+		var srng: RandomNumberGenerator = RandomNumberGenerator.new()
+		srng.seed = 500 + si
+		if (rel_a.get("denominations", []) as Array).size() >= 2:
+			break
+		ReligionSim._maybe_schism(w, rel_a, srng, w.alive_civs())
+	var denoms_a: Array = rel_a.get("denominations", []) as Array
+	if denoms_a.size() >= 2:
+		var dn: Dictionary = denoms_a[denoms_a.size() - 1]
+		split_ok = str(dn.get("festival", "")) != "" and str(dn.get("tradition", "")) != "" and str(dn.get("ceremony", "")) != ""
+	_ok(split_ok, "a schism creates a denomination with its own festival, tradition and ceremony")
+	IdentitySim.annual_step(w)
+	_ok(c0.denomination_id >= 0 and str(c0.culture_identity.get("denomination_name", "")) != "", "denomination is reflected in the realm's identity")
+	# Social organization: all requested types exist with real institutions and laws.
+	var required_types: Array[String] = ["tribal", "chiefdom", "monarchy", "republic", "city_state", "feudal", "merchant_republic", "theocratic", "confederation", "centralized_empire"]
+	var types_ok: bool = true
+	for st: String in required_types:
+		if not SocietySim.SOCIETY_NAMES.has(st):
+			types_ok = false
+			continue
+		var prof: Dictionary = SocietySim.profile_of(st)
+		if str(prof.get("power_structure", "")) == "" or str(prof.get("social_relations", "")) == "":
+			types_ok = false
+		for pkey: String in ["institutions", "laws", "cultural_traits"]:
+			if typeof(prof.get(pkey)) != TYPE_ARRAY or (prof[pkey] as Array).size() < 3:
+				types_ok = false
+	_ok(types_ok, "tribal, chiefdom, monarchy, republic, city-state, feudal, merchant, theocracy, confederation and empire are real society types")
+	_ok(SocietySim.SOCIETY_NAMES.size() == 12 and SocietySim.society_institutions("feudal").has("Landed manors") and SocietySim.society_institutions("republic").has("Elected assembly"), "society types define distinct institutions")
+	_ok(SocietySim.law_bias(_dummy_civ("feudal"), "land_reform") < 0.0 and SocietySim.law_bias(_dummy_civ("tribal"), "communal_granaries") > 0.0, "societies favour different laws")
+	var tribal_civ: CivilizationState = _dummy_civ("tribal")
+	var empire_civ: CivilizationState = _dummy_civ("centralized_empire")
+	for cls: String in GameData.CLASS_IDS:
+		tribal_civ.classes[cls] = 1.0 / float(GameData.CLASS_IDS.size())
+		empire_civ.classes[cls] = 1.0 / float(GameData.CLASS_IDS.size())
+	_ok(SocietySim.class_power(tribal_civ, "farmers") > SocietySim.class_power(empire_civ, "farmers") and SocietySim.class_power(empire_civ, "officials") > SocietySim.class_power(tribal_civ, "officials"), "class power differs with social structure")
+	var tmods: Dictionary = Effects.refresh(tribal_civ)
+	var emods: Dictionary = Effects.refresh(empire_civ)
+	_ok(absf(float(tmods.get("expansion", 0.0)) - float(emods.get("expansion", 0.0))) > 0.01 and absf(float(tmods.get("admin", 0.0)) - float(emods.get("admin", 0.0))) > 0.01, "society types apply different real modifiers")
+	var mob_prof: float = float(SocietySim.profile_of("republic").get("mobility_mod", 0.0))
+	var feu_prof: float = float(SocietySim.profile_of("feudal").get("mobility_mod", 0.0))
+	_ok(mob_prof > feu_prof, "republics and feudal realms set different mobility rules")
+	_ok(SocietySim.canonical_type("clan") == "chiefdom" and SocietySim.canonical_type("federation") == "confederation" and SocietySim.canonical_type("democratic") == "republic", "legacy save society labels migrate to canonical types")
+	_ok(SocietySim.society_institutions("theocratic").size() >= 3 and SocietySim.society_laws("feudal").size() >= 3, "theocracy and feudal realms define real institutions and laws")
+	_ok(SocietySim.society_laws("merchant_republic").size() >= 3 and SocietySim.society_traits("confederation").size() >= 3, "merchant and confederation societies carry laws and cultural traits")
+	# Integrated 25-year evolution: generation advances through the real annual step.
+	var wg: WorldState = WorldGen.generate(7171, {"size": "small", "mode": "observer"})
+	var cg: CivilizationState = wg.alive_civs()[0]
+	var idg: Dictionary = cg.culture_identity
+	var gen_start: int = int(idg.get("generation", 1))
+	idg["last_generation_year"] = wg.year - 25
+	for _m: int in range(12):
+		Simulation.advance_month(wg)
+	_ok(int(cg.culture_identity.get("generation", 1)) > gen_start and int(cg.culture_identity.get("last_identity_generation", 0)) == int(cg.culture_identity.get("generation", 1)), "annual simulation advances a new identity generation")
+	_ok(str(cg.culture_identity.get("identity_story", "")).contains(str(cg.culture_identity.get("name", ""))) and str(cg.culture_identity.get("historical_identity", "")).contains("generation"), "evolved identity keeps a coherent story and historical memory")
+
+
+func _dummy_civ(stype: String) -> CivilizationState:
+	var c: CivilizationState = CivilizationState.new()
+	c.id = 99
+	c.alive = true
+	c.name = "Test Realm"
+	c.culture_id = str(GameData.cultures.keys()[0])
+	c.culture_name = str(GameData.cultures[c.culture_id].get("name", "Folk"))
+	c.government = "monarchy"
+	c.society_type = stype
+	c.social_mobility = 0.35
+	c.classes = {}
+	for cls: String in GameData.CLASS_IDS:
+		c.classes[cls] = 0.14
+	c.class_wealth = {}
+	c.culture_identity = {}
+	c.religion_mix = {}
+	return c
+
+
 func _test_realism_docs() -> void:
 	# docs/REALISM.md carries a machine-checked table; every row must match the
 	# live data packs and constants, and version claims must agree everywhere.
@@ -3754,9 +3935,9 @@ func _test_realism_docs() -> void:
 		"%d-row number table" % actual.size(),
 		"%d stored formula samples" % samples_parsed.size(),
 		"98-check realism-doc group",
-		"# 1083 data",
-		"**1083 passed, 0 failed**",
-		"1045 fast checks plus 38",
+		"# 1138 data",
+		"**1138 passed, 0 failed**",
+		"1100 fast checks plus 38",
 		"**233 checks**",
 	]
 	var readme_missing: Array[String] = []
